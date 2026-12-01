@@ -1,11 +1,13 @@
 // Connecting the test runner to a running Foundry server: reading its status, switching the
 // active world, and joining that world as a Game Master in a Playwright-controlled browser.
 //
-// Settings come from the environment:
+// Settings come from the environment, or from tests/.env (see settings.mjs):
 //   FOUNDRY_URL        the server (default http://localhost:30000)
 //   FOUNDRY_USER       the GM user to join as (default: the first user whose name looks like a GM)
 //   FOUNDRY_PASSWORD   that user's password (default: none)
 //   FOUNDRY_ADMIN_KEY  the server's administrator password, needed only to switch worlds when one is set
+// The settings import must stay first, so tests/.env is loaded before any setting is read.
+import { SETTINGS_FILE } from "./settings.mjs";
 
 export const FOUNDRY_URL = (process.env.FOUNDRY_URL ?? "http://localhost:30000").replace(/\/$/, "");
 
@@ -75,7 +77,7 @@ async function authoriseSetup(page) {
     await page.goto(`${FOUNDRY_URL}/setup`);
     if (!page.url().includes("/auth")) return;
     const key = process.env.FOUNDRY_ADMIN_KEY;
-    if (!key) throw new Error("Foundry asks for its administrator password: set FOUNDRY_ADMIN_KEY to switch worlds.");
+    if (!key) throw new Error(`Foundry asks for its administrator password to switch worlds. Set FOUNDRY_ADMIN_KEY in ${SETTINGS_FILE} (start from tests/.env.example) or in the environment.`);
     await page.locator('input[name="adminPassword"], input[name="adminKey"]').first().fill(key);
     await page.locator('button[type="submit"], button[name="action"]').first().click();
     await page.waitForURL(/\/setup/, { timeout: JOIN_TIMEOUT_MS });
