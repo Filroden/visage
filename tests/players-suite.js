@@ -91,7 +91,7 @@
         await removeLeftovers();
         const context = await fixtures.beforeAll();
         await context.actor.update({ [`ownership.${player.id}`]: foundry.CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER });
-        await kit.runAsPlayer(({ sceneId }) => globalThis.VisageTestKit.waitForScene(sceneId), { sceneId: context.scene.id });
+        await kit.runAsPlayer(({ sceneId }) => globalThis.VisageTestKit.showScene(sceneId), { sceneId: context.scene.id });
         return { ...context, player };
     }
 

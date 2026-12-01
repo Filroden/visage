@@ -1,11 +1,12 @@
 # Visage integration tests
 
-These tests run Visage inside real Foundry worlds. There are five suites, and `npm test` runs them all in each world:
+These tests run Visage inside real Foundry worlds. There are six suites, and `npm test` runs them all in each world:
 
 - **Token behaviour** (`visage-suite.js`) applies Visages through the public API and then does what core Foundry, game systems and other modules do to a token while a Visage is active: move it, save Token Config without changes, and resize or re-texture it from outside Visage. After each step it checks what the token shows and the original state that Visage restores when its stack is cleared.
 - **Appearance** (`appearance-suite.js`) applies, stacks, removes and reverts each appearance property: light, scale, mirroring, anchors, dynamic rings, disposition, opacity, rotation lock, depth, portraits, wildcard textures and switching identity. Every scenario checks that the token ends up exactly as it started. It also covers a game system resizing a token while a Visage is active, and PF2e's link between token size and creature size.
 - **Automation** (`automation-suite.js`) saves Visages with automation rules and checks that Visage applies and removes them as the conditions change: statuses, attributes (every operator, percentages, text and true/false values, and the system's hit points), and every event (combat, targeting, facing, elevation, global light, darkness, regions, time of day, weather and visibility). It also covers AND and OR, disabled conditions, priority, rapid changes, editing or switching off an active rule, linked tokens and global Visages. Anything a scenario changes outside the test scene (world time, Visage's calendar settings, combats, targets) is put back afterwards.
 - **Players and permissions** (`players-suite.js`) acts as a player, through a second browser session, on tokens the player owns. It checks what a player can apply, remove, switch off and revert, and what their list shows, for visible and hidden local Visages and public and private global Visages; that Visages the GM applied and hid from players stay in place; that GM-only mode stops players using Visage through the API; that a player can't create global Visages; that a player's own moves and resizes keep the base size right while a Visage is active; and that a status the player adds triggers the GM's automation.
+- **Effects** (`effects-suite.js`) checks Visage's effects with Sequencer (visual effects and sounds), Token Magic FX and Dylan's Animated Tokens: effects, sounds and filters start and stop with their layer, follow delays, disabled effects, switching a layer off and on, switching identity and revert, and leave effects and filters added outside Visage alone; Dylan's Animated Tokens settings are recorded, replaced, switched off and restored as they should be, and Visage sets the sprite sheet's anchors. A few scenarios check the player's client too. Each group is skipped when its module isn't active.
 - **Data and migration** (`data-suite.js`) checks Visage's storage: repairing legacy local data, saving, deleting, restoring and destroying local and global Visages, single writes per change, ownership checks, and recovery from an interrupted migration.
 
 The tests are not part of the module and are excluded from `npm run pack`.
@@ -18,6 +19,7 @@ The tests are not part of the module and are excluded from `npm run pack`.
 | `appearance-suite.js` | The appearance scenarios. Runs in the browser. |
 | `automation-suite.js` | The automation scenarios. Runs in the browser. |
 | `players-suite.js` | The players and permissions scenarios. Runs in the browser, with a second session joined as the player. |
+| `effects-suite.js` | The effects scenarios. Runs in the browser. |
 | `data-suite.js` | The data and migration tests. Runs in the browser. |
 | `run.mjs` | The runner. Opens a browser with Playwright, joins each world as the GM, loads the helpers, the system's profile and the suites, and prints the results. When a suite first asks to act as a player, it opens a second session joined as the player. |
 | `lib/foundry.mjs` | Connecting to Foundry: server status, switching worlds, and joining a world as the GM or the player. |
@@ -50,6 +52,8 @@ Each result is `PASS`, `FAIL`, `SKIP` or `KNOWN`:
 - A **known** failure is a test that fails because of a bug that has been found but not yet fixed. It shows the issue and the failure, and doesn't fail the run. If a test marked this way passes, it is reported as a failure, so the mark is removed once the bug is fixed.
 
 The runner exits with code 1 if any test fails or a world can't be tested.
+
+When a run switches worlds (`test:all`, `--worlds`), the runner puts the server back as it found it at the end: the world that was running before is launched again, or the server returns to its setup screen if no world was running. Any Foundry window you had open lost its connection when the worlds changed, so refresh it after the run.
 
 Every run also writes a full report to `design/test-results/<time>.json`: each world's system, Foundry and Visage versions, active modules, every result, and any console errors that mention Visage.
 
@@ -88,6 +92,8 @@ The token suite creates a scene called "Visage Test Scene" (a square grid with n
 
 The players suite activates its test scene, so the player's canvas shows it, and activates the previously active scene again at the end. It gives the player user ownership of its temporary actor ("Visage Test Player Actor"), and while it checks GM-only mode it switches that setting on and then back.
 
+The effects suite plays short sounds from Foundry's own `sounds/` folder, so a headed run is audible. It also adds a Sequencer effect and a Token Magic FX filter of its own to a test token, to check that Visage leaves them alone; both go with the token. The runner launches the browser with sound allowed and presses Shift once after joining, because Foundry only plays sound after the user has interacted with the page.
+
 The data suite creates temporary actors called "Visage Test Data Actor" and one temporary global Visage.
 
 Everything is deleted when a run ends. If a run is interrupted, the leftovers (including the test scene) are removed at the start of the next run.
@@ -100,9 +106,9 @@ Paste these files, in this order, into one Script macro and execute it as a GM:
 
 1. `lib/browser-helpers.js`
 2. the profile for the world's system from `systems/` (optional; without it, system-specific tests are skipped)
-3. `visage-suite.js`, `appearance-suite.js`, `automation-suite.js`, `players-suite.js` or `data-suite.js`
+3. `visage-suite.js`, `appearance-suite.js`, `automation-suite.js`, `players-suite.js`, `effects-suite.js` or `data-suite.js`
 
-Results go to the browser console, and a notification gives the totals. The players suite needs the runner's second session, so as a macro all its tests are skipped.
+Results go to the browser console, and a notification gives the totals. The players suite needs the runner's second session, so as a macro all its tests are skipped, as are the effects scenarios that check the player's client.
 
 ## System profiles
 
@@ -121,7 +127,7 @@ For a token scenario, add an entry to `SCENARIOS`. Each scenario receives a fres
 - Use the outside-interaction helpers (`moveToken`, `resaveUnchanged`, `resizeExternally`, `retextureExternally`) to reproduce what other code does to a token. Add a helper there for any new kind of interaction.
 - Call `kit.skip(reason)` when a test can't apply in the current world. Calling it in a suite's `beforeAll` skips every test in the suite.
 - To act as the player, call `kit.runAsPlayer(fn, args)`. The function runs in the player's session, so it can only use its argument and the player's globals (including `globalThis.VisageTestKit`); its argument and result must be plain data. Use `kit.drawnToken(tokenId)` there to get the player's copy of a token.
-- For a bug that has been found but not yet fixed, mark the test with `knownFailure: { systems: ["pf2e"], issue: "what is wrong" }`, listing the systems where it fails (leave out `systems` if it fails in every system). Remove the mark when the bug is fixed; the runner reports a failure if a marked test passes.
+- For a bug that has been found but not yet fixed, mark the test with `knownFailure: { systems: ["pf2e"], issue: "what is wrong" }`, listing the systems where it fails (leave out `systems` if it fails in every system). Add `intermittent: true` for a bug that only shows some of the time, so a pass isn't reported as a failure. Remove the mark when the bug is fixed; the runner reports a failure if a marked test passes.
 - If a scenario needs a new Visage, add it to `FIXTURE_VISAGES` with a fixed 16-character id starting `VisageTest`.
 - To check that a scenario leaves nothing behind, record `kit.appearanceOf(token.document)` at the start and finish with `kit.expectAppearance(token, original)`.
 - Use only core Foundry assets (`icons/svg/...`), so the suites work in every installation.

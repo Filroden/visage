@@ -131,6 +131,24 @@ async function launchWorld(page, worldId) {
 }
 
 /**
+ * Puts the server back as it was before a run that switched worlds: the world that was running
+ * then is launched again, or, if the server was on its setup screen, the running world is shut
+ * down.
+ * @param {import("playwright").Page} page
+ * @param {Object|null} before - serverStatus() from before the run.
+ * @returns {Promise<string>} What the server was returned to, in words.
+ */
+export async function restoreServer(page, before) {
+    if (before?.active && before.world) {
+        await ensureWorld(page, before.world);
+        return before.world;
+    }
+    const status = await serverStatus();
+    if (status?.active) await shutDownActiveWorld(page);
+    return "its setup screen";
+}
+
+/**
  * Makes `worldId` the active world, shutting down whichever world is running first.
  * Does nothing when that world is already active.
  */

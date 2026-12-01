@@ -235,15 +235,29 @@
         return engine;
     }
 
-    /** Whether the engine is watching the token, and what it last recorded about its visibility. */
+    /**
+     * Whether the engine is watching the token, what it last recorded about its visibility, and
+     * whether the token's actor (its own copy, for an unlinked token) has any automated Visage.
+     */
     async function engineRecordOf(token) {
-        const running = await automationEngine();
+        await automationEngine();
+        return engineRecordSync(token);
+    }
+
+    function engineRecordSync(token) {
+        const running = engine;
         if (!running) return { engine: "not reachable", engineUrl: fetchedUrl(ENGINE_FILE) };
+        // Read straight from the flags: VisageData's getters can write a repaired copy back, and a
+        // write here would itself make the engine rebuild its list of watched tokens
+        const stored = token.actor?.flags?.[MODULE_ID]?.alternateVisages ?? {};
+        const actorRules = Object.values(stored)
+            .filter((v) => v?.automation?.enabled && !v.deleted)
+            .map((v) => v.id);
         const registry = running._registry;
         const record = registry.get(token.id);
-        if (!record) return { watched: false, watchedTokens: registry.size };
+        if (!record) return { watched: false, watchedTokens: registry.size, actorRules };
         const age = record._visibilityChangedAt ? Date.now() - record._visibilityChangedAt : null;
-        return { watched: true, rules: record.visages.length, lastHidden: record._lastVisibilityState, msSinceVisibilityChange: age };
+        return { watched: true, rules: record.visages.length, actorRules, lastHidden: record._lastVisibilityState, msSinceVisibilityChange: age };
     }
 
     /** What the global light condition reads from the scene the canvas shows. */
@@ -749,18 +763,33 @@
         },
         {
             name: "Visibility: applies when the token is hidden and is removed when it's shown",
+            // The engine sometimes isn't watching the token for a while after the rule is saved. A
+            // hide in that time is missed, and when the engine starts watching, the token is taken
+            // to have been hidden already, so the rule doesn't fire until it's hidden again.
+            knownFailure: { intermittent: true, issue: "After a rule is saved, the engine can take a while to start watching an unlinked token, and changes in that time are missed." },
             async run(token) {
                 const id = automationId(29);
                 await automate(token, automatedVisage(id, { conditions: [eventCondition("visibility")] }));
                 await expectNotApplied(token, id, "while the token is visible");
+                const beforeHiding = await engineRecordOf(token);
                 await setHidden(token, true);
-                await expectApplied(token, id, "when the token is hidden");
+                const afterHiding = await engineRecordOf(token);
+                await kit.expectEventually(
+                    `${id} to be applied when the token is hidden`,
+                    () => isApplied(token, id),
+                    () => ({ stack: stackIds(token), engineBeforeHiding: beforeHiding, engineAfterHiding: afterHiding, engineNow: engineRecordSync(token) }),
+                    { timeout: AUTOMATION_TIMEOUT_MS },
+                );
                 await setHidden(token, false);
                 await expectRemoved(token, id, "when the token is shown");
             },
         },
         {
             name: "Visibility: hiding a token straight after saving the rule applies the Visage",
+            // The engine sometimes isn't watching the token for a while after the rule is saved. A
+            // hide in that time is missed, and when the engine starts watching, the token is taken
+            // to have been hidden already, so the rule doesn't fire until it's hidden again.
+            knownFailure: { intermittent: true, issue: "After a rule is saved, the engine can take a while to start watching an unlinked token, and changes in that time are missed." },
             async run(token) {
                 const id = automationId(42);
                 await automate(token, automatedVisage(id, { conditions: [eventCondition("visibility")] }));

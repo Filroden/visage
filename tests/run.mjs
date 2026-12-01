@@ -1,7 +1,7 @@
 // Runs the Visage integration test suites in one or more Foundry worlds: token behaviour
 // (tests/visage-suite.js), appearance (tests/appearance-suite.js), automation
-// (tests/automation-suite.js), players and permissions (tests/players-suite.js), then data and
-// migration (tests/data-suite.js). The players suite works through a second browser session joined
+// (tests/automation-suite.js), players and permissions (tests/players-suite.js), effects
+// (tests/effects-suite.js), then data and migration (tests/data-suite.js). The players suite works through a second browser session joined
 // as a player, which the runner opens the first time a suite asks for it.
 //
 //   npm test                                   the world that is already launched
@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { FOUNDRY_URL, PLAYER_USER, ensureWorld, joinAsPlayer, joinWorld, serverStatus } from "./lib/foundry.mjs";
+import { FOUNDRY_URL, PLAYER_USER, ensureWorld, joinAsPlayer, joinWorld, restoreServer, serverStatus } from "./lib/foundry.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RESULTS_DIR = join(HERE, "..", "design", "test-results");
@@ -37,6 +37,7 @@ const SUITES = [
     { file: "appearance-suite.js", global: "VisageAppearanceSuite" },
     { file: "automation-suite.js", global: "VisageAutomationSuite" },
     { file: "players-suite.js", global: "VisagePlayersSuite" },
+    { file: "effects-suite.js", global: "VisageEffectsSuite" },
     { file: "data-suite.js", global: "VisageDataSuite" },
 ].map((suite) => ({ ...suite, source: read(suite.file) }));
 
@@ -51,6 +52,15 @@ const VIEWPORT = { width: 1600, height: 900 };
  * SwiftShader software renderer. A headed run uses the real GPU and needs no flags.
  */
 const HEADLESS_GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+
+/** Browsers block sound until the user interacts with the page; the effects tests need sound. */
+const AUDIO_ARGS = ["--autoplay-policy=no-user-gesture-required"];
+
+/**
+ * Foundry also holds back sound until it sees the user interact with the page. A key press that
+ * no Foundry shortcut uses stands in for that interaction.
+ */
+const unlockAudio = (page) => page.keyboard.press("Shift");
 
 function parseArguments(argv) {
     const options = { worlds: [], only: "", headed: false, describe: false };
@@ -112,6 +122,7 @@ function playerSession(browser, consoleErrors) {
         const page = await context.newPage();
         watchConsole(page, consoleErrors, `[${PLAYER_USER}] `);
         await joinAsPlayer(page);
+        await unlockAudio(page);
         page.setDefaultTimeout(SUITE_TIMEOUT_MS);
         await page.addScriptTag({ content: HELPERS_SOURCE });
         return page;
@@ -145,6 +156,7 @@ async function exposePlayer(page, player) {
 async function prepareWorld(page, worldId) {
     if (worldId) await ensureWorld(page, worldId);
     await joinWorld(page);
+    await unlockAudio(page);
     await page.evaluate(() => {
         globalThis.VISAGE_TEST_RUNNER = true;
     });
@@ -287,16 +299,35 @@ async function runDescribe(browser, targets) {
     return problems;
 }
 
+/**
+ * After a run that switched worlds, puts the server back as it was before the run (see
+ * restoreServer). Any Foundry window that was open during the run lost its connection when the
+ * worlds changed, so it needs a refresh either way; this makes the refresh land where it was.
+ */
+async function returnServer(browser, before) {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    try {
+        const where = await restoreServer(await context.newPage(), before);
+        console.log(`Returned the server to ${where}.`);
+    } catch (error) {
+        console.log(`Could not return the server to how it was before the run: ${error.message}`);
+    } finally {
+        await context.close();
+    }
+}
+
 async function main() {
     const options = parseArguments(process.argv.slice(2));
-    if (!(await serverStatus())) throw new Error(`Foundry is not responding at ${FOUNDRY_URL}. Start it first.`);
+    const before = await serverStatus();
+    if (!before) throw new Error(`Foundry is not responding at ${FOUNDRY_URL}. Start it first.`);
 
-    const browser = await chromium.launch({ headless: !options.headed, args: options.headed ? [] : HEADLESS_GL_ARGS });
+    const browser = await chromium.launch({ headless: !options.headed, args: options.headed ? AUDIO_ARGS : [...HEADLESS_GL_ARGS, ...AUDIO_ARGS] });
     const targets = options.worlds.length ? options.worlds : [null];
     try {
         const problems = options.describe ? await runDescribe(browser, targets) : await runTests(browser, options, targets);
         process.exitCode = problems ? 1 : 0;
     } finally {
+        if (options.worlds.length) await returnServer(browser, before);
         await browser.close();
     }
 }

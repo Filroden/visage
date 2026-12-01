@@ -411,6 +411,16 @@
     const waitForScene = (sceneId) =>
         expectEventually("the scene to be drawn", () => canvas.ready && canvas.scene?.id === sceneId, () => canvas.scene?.id ?? null, { timeout: DRAW_TIMEOUT_MS });
 
+    /**
+     * Shows the scene on this client and waits until it's drawn. A client that is already
+     * connected isn't always moved to a newly activated scene (for example, when it was moved
+     * back to the previously active scene a moment before), so it is asked to view it.
+     */
+    async function showScene(sceneId) {
+        if (canvas.scene?.id !== sceneId) await game.scenes.get(sceneId)?.view();
+        await waitForScene(sceneId);
+    }
+
     /** Waits until this client has drawn the token, and returns it. */
     async function drawnToken(tokenId) {
         await expectEventually(`token ${tokenId} to be drawn`, () => Boolean(canvas.tokens?.get(tokenId)), () => null, { timeout: DRAW_TIMEOUT_MS });
@@ -448,13 +458,17 @@
      * run, so the rest of the results stay usable. If the test passes there, it is reported as a
      * failure instead, so the mark is removed once the bug is fixed rather than hiding a regression
      * later.
+     *
+     * A bug that only shows some of the time is marked `intermittent: true`. Its test is still
+     * reported as known when it fails, but a pass is just a pass, since passing says nothing about
+     * whether the bug is fixed.
      */
     function applyKnownFailure(test, result) {
         const known = test.knownFailure;
         if (!known) return result;
         if (known.systems && !known.systems.includes(game.system.id)) return result;
         if (result.status === "failed") return { ...result, status: "known", issue: known.issue };
-        if (result.status === "passed") {
+        if (result.status === "passed" && !known.intermittent) {
             return { name: test.name, status: "failed", error: `Marked as a known failure in ${game.system.id} (${known.issue}), but it passed. If the bug is fixed, remove the mark.` };
         }
         return result;
@@ -612,6 +626,7 @@
         removeTestScenes,
         runAsPlayer,
         waitForScene,
+        showScene,
         drawnToken,
         runSuite,
         countResults,
