@@ -1,18 +1,30 @@
 # Visage integration tests
 
-These tests run Visage inside real Foundry worlds. There are two suites, and `npm test` runs both in each world:
+These tests run Visage inside real Foundry worlds. There are six suites, and `npm test` runs them all in each world:
 
 - **Token behaviour** (`visage-suite.js`) applies Visages through the public API and then does what core Foundry, game systems and other modules do to a token while a Visage is active: move it, save Token Config without changes, and resize or re-texture it from outside Visage. After each step it checks what the token shows and the original state that Visage restores when its stack is cleared.
+- **Appearance** (`appearance-suite.js`) applies, stacks, removes and reverts each appearance property: light, scale, mirroring, anchors, dynamic rings, disposition, opacity, rotation lock, depth, portraits, wildcard textures and switching identity. Every scenario checks that the token ends up exactly as it started. It also covers a game system resizing a token while a Visage is active, and PF2e's link between token size and creature size.
+- **Automation** (`automation-suite.js`) saves Visages with automation rules and checks that Visage applies and removes them as the conditions change: statuses, attributes (every operator, percentages, text and true/false values, and the system's hit points), and every event (combat, targeting, facing, elevation, global light, darkness, regions, time of day, weather and visibility). It also covers AND and OR, disabled conditions, priority, rapid changes, editing or switching off an active rule, linked tokens and global Visages. Anything a scenario changes outside the test scene (world time, Visage's calendar settings, combats, targets) is put back afterwards.
+- **Players and permissions** (`players-suite.js`) acts as a player, through a second browser session, on tokens the player owns. It checks what a player can apply, remove, switch off and revert, and what their list shows, for visible and hidden local Visages and public and private global Visages; that Visages the GM applied and hid from players stay in place; that GM-only mode stops players using Visage through the API; that a player can't create global Visages; that a player's own moves and resizes keep the base size right while a Visage is active; and that a status the player adds triggers the GM's automation.
+- **Effects** (`effects-suite.js`) checks Visage's effects with Sequencer (visual effects and sounds), Token Magic FX and Dylan's Animated Tokens: effects, sounds and filters start and stop with their layer, follow delays, disabled effects, switching a layer off and on, switching identity and revert, and leave effects and filters added outside Visage alone; Dylan's Animated Tokens settings are recorded, replaced, switched off and restored as they should be, and Visage sets the sprite sheet's anchors. A few scenarios check the player's client too. Each group is skipped when its module isn't active.
 - **Data and migration** (`data-suite.js`) checks Visage's storage: repairing legacy local data, saving, deleting, restoring and destroying local and global Visages, single writes per change, ownership checks, and recovery from an interrupted migration.
 
 The tests are not part of the module and are excluded from `npm run pack`.
 
 | File | Purpose |
 | :--- | :--- |
-| `visage-suite.js` | The token behaviour scenarios. Runs in the browser, inside Foundry. |
-| `data-suite.js` | The data and migration tests. Runs in the browser, inside Foundry. |
-| `run.mjs` | The runner. Opens a browser with Playwright, joins each world as the GM, runs the suite and prints the results. |
-| `lib/foundry.mjs` | Connecting to Foundry: server status, switching worlds and joining a world. |
+| `lib/browser-helpers.js` | Shared helpers for every suite (`globalThis.VisageTestKit`): checks, token interactions, fixtures, the test scene, and the test engine. Runs in the browser, inside Foundry. |
+| `systems/` | One profile per game system (`rmu.js`, `pf2e.js`, `dnd5e.js`), plus `default.js` for any other system. Holds the values that differ between systems. |
+| `visage-suite.js` | The token behaviour scenarios. Runs in the browser. |
+| `appearance-suite.js` | The appearance scenarios. Runs in the browser. |
+| `automation-suite.js` | The automation scenarios. Runs in the browser. |
+| `players-suite.js` | The players and permissions scenarios. Runs in the browser, with a second session joined as the player. |
+| `effects-suite.js` | The effects scenarios. Runs in the browser. |
+| `data-suite.js` | The data and migration tests. Runs in the browser. |
+| `run.mjs` | The runner. Opens a browser with Playwright, joins each world as the GM, loads the helpers, the system's profile and the suites, and prints the results. When a suite first asks to act as a player, it opens a second session joined as the player. |
+| `lib/foundry.mjs` | Connecting to Foundry: server status, switching worlds, and joining a world as the GM or the player. |
+| `lib/settings.mjs` | Loads your local settings from `tests/.env` (see Settings). |
+| `.env.example` | The settings the runner reads, to copy to `tests/.env`. |
 | `macros/` | Script macros for hands-on testing in a world (see `macros/README.md`). |
 
 ## Setting up (once)
@@ -26,42 +38,96 @@ Start Foundry first. The runner connects to a running server; it does not start 
 
 | Command | What it does |
 | :--- | :--- |
-| `npm test` | Runs every scenario in the world that is already launched. |
-| `npm test -- --worlds world-a,world-b` | Runs every scenario in each listed world, switching worlds as it goes. Use the world ids (folder names), not their titles. |
-| `npm test -- --only "move"` | Runs only the tests (in either suite) whose name contains the text. |
+| `npm test` | Runs every test in the world that is already launched. |
+| `npm run test:all` | Runs every test in each of the three test worlds (`character-tracker-test-world`, `pf2e-test`, `dnd5e-test-world`), switching worlds as it goes. |
+| `npm test -- --worlds world-a,world-b` | Runs every test in each listed world. Use the world ids (folder names), not their titles. |
+| `npm test -- --only "move"` | Runs only the tests (in any suite) whose name contains the text. |
 | `npm test -- --headed` | Shows the browser window. Use it if the canvas fails to start headless, or to watch a run. |
+| `npm test -- --describe` | Runs no tests. Prints each world's actor types, status effect ids, and the hit point and size data paths on a new actor, for writing a system profile. |
+| `npm run release-check` | Runs lint, pack, a check of `dist`, and `test:all`, stopping at the first failure (see below). |
 
-The runner exits with code 1 if any scenario fails or a world can't be tested.
+Each result is `PASS`, `FAIL`, `SKIP` or `KNOWN`:
+
+- A **skipped** test couldn't apply in that world (for example, a module that isn't active, or a value the system's profile doesn't provide) and gives its reason. Skips don't count as failures, but the totals show them so a world that skips everything stands out.
+- A **known** failure is a test that fails because of a bug that has been found but not yet fixed. It shows the issue and the failure, and doesn't fail the run. If a test marked this way passes, it is reported as a failure, so the mark is removed once the bug is fixed.
+
+The runner exits with code 1 if any test fails or a world can't be tested.
+
+When a run switches worlds (`test:all`, `--worlds`), the runner puts the server back as it found it at the end: the world that was running before is launched again, or the server returns to its setup screen if no world was running. Any Foundry window you had open lost its connection when the worlds changed, so refresh it after the run.
+
+Every run also writes a full report to `design/test-results/<time>.json`: each world's system, Foundry and Visage versions, active modules, every result, and any console errors that mention Visage.
+
+### Release check
+
+`npm run release-check` runs:
+
+1. `npm run lint`
+2. `npm run pack`
+3. a check that `dist` contains nothing that belongs only to the working copy (`tests`, `design`, `wiki`, `.venv`, `node_modules`, `eslint.config.js`, `E2E-test-macro.js`), and that `VERSION.md` has a row for the version in `dist/module.json`
+4. `npm run test:all`
+
+Use `npm run release-check -- --skip-tests` to run steps 1 to 3 without Foundry.
 
 ### Settings
 
-| Environment variable | Default | Meaning |
+Put your settings in `tests/.env`, which git ignores, so passwords never reach the repository. Start from `tests/.env.example`, which lists them all. Each line is `NAME=value`; leave a value empty to keep its default. A setting given in the environment takes priority over the file, for a one-off change.
+
+`npm run test:all` and `--worlds` switch worlds through Foundry's setup screen, so they need `FOUNDRY_ADMIN_KEY` when the server has an administrator password.
+
+| Setting | Default | Meaning |
 | :--- | :--- | :--- |
 | `FOUNDRY_URL` | `http://localhost:30000` | The Foundry server. |
 | `FOUNDRY_USER` | The first user whose name looks like a GM | The Game Master user to join as. |
 | `FOUNDRY_PASSWORD` | None | That user's password. |
+| `FOUNDRY_PLAYER` | `Player 2` | The player user the players suite joins as, in a second session. It must not be a GM. User names are matched ignoring case and spaces, so `Player 2` also finds `Player2`. |
+| `FOUNDRY_PLAYER_PASSWORD` | None | That user's password. |
 | `FOUNDRY_ADMIN_KEY` | None | The server's administrator password. Needed only to switch worlds, and only if one is set. |
-| `VISAGE_TEST_WORLDS` | None | A comma-separated list of world ids, used when `--worlds` isn't given. |
+| `VISAGE_TEST_WORLDS` | None | A comma-separated list of world ids, used when `--worlds` isn't given. Can also go in `tests/.env`. |
 
-The GM user must not be logged in anywhere else (including the Foundry app's own window), because Foundry allows each user only one session.
+The GM user and the player user must not be logged in anywhere else (including the Foundry app's own window), because Foundry allows each user only one session.
 
 ## What the tests change in a world
 
-The token suite creates a temporary actor called "Visage Test Actor", places tokens for it at the top-left of the scene being viewed, and saves test Visages: most are local to that actor, plus one global Visage called "Visage Test Global Shrink". The data suite creates temporary actors called "Visage Test Data Actor" and one temporary global Visage. Everything is deleted when a run ends. If a run is interrupted, the leftovers are removed at the start of the next run.
+The token suite creates a scene called "Visage Test Scene" (a square grid with no walls, lights or regions, darkness 0 and global light on) and views it, so the tests never touch the world's own scenes. On it, the suite places tokens for a temporary actor called "Visage Test Actor", and it saves test Visages: most are local to that actor, plus one global Visage called "Visage Test Global Shrink". At the end, the GM returns to the scene they were viewing before.
+
+The players suite activates its test scene, so the player's canvas shows it, and activates the previously active scene again at the end. It gives the player user ownership of its temporary actor ("Visage Test Player Actor"), and while it checks GM-only mode it switches that setting on and then back.
+
+The effects suite plays short sounds from Foundry's own `sounds/` folder, so a headed run is audible. It also adds a Sequencer effect and a Token Magic FX filter of its own to a test token, to check that Visage leaves them alone; both go with the token. The runner launches the browser with sound allowed and presses Shift once after joining, because Foundry only plays sound after the user has interacted with the page.
+
+The data suite creates temporary actors called "Visage Test Data Actor" and one temporary global Visage.
+
+Everything is deleted when a run ends. If a run is interrupted, the leftovers (including the test scene) are removed at the start of the next run.
 
 The data suite's migration test runs Visage's whole-world migration, which visits every actor and every unlinked token in the world. Each migration step is meant to be safe to repeat, but this is one more reason to use test worlds rather than campaign worlds.
 
 ## Running without the runner
 
-Paste the whole of `visage-suite.js` or `data-suite.js` into a Script macro in any world and execute it as a GM. Results go to the browser console, and a notification gives the totals.
+Paste these files, in this order, into one Script macro and execute it as a GM:
+
+1. `lib/browser-helpers.js`
+2. the profile for the world's system from `systems/` (optional; without it, system-specific tests are skipped)
+3. `visage-suite.js`, `appearance-suite.js`, `automation-suite.js`, `players-suite.js`, `effects-suite.js` or `data-suite.js`
+
+Results go to the browser console, and a notification gives the totals. The players suite needs the runner's second session, so as a macro all its tests are skipped, as are the effects scenarios that check the player's client.
+
+## System profiles
+
+A profile sets `globalThis.VisageTestSystem` with the values that differ between game systems, such as which actor type to create fixtures from. The runner loads the profile named after the world's system id (`systems/<id>.js`), or `default.js` if there isn't one.
+
+To add a system, copy `default.js` to `systems/<system id>.js`, run `npm test -- --describe` in a world for that system, and fill in the values the tests need. A test that needs a value the profile doesn't provide calls `kit.skip(reason)` instead of failing.
 
 ## Adding a test
 
-Token behaviour goes in `SCENARIOS` in `visage-suite.js`; storage and migration go in `TESTS` in `data-suite.js`, where each test receives a fresh actor with no Visage data.
+Token behaviour (moves, outside updates, stacking) goes in `SCENARIOS` in `visage-suite.js`. Appearance properties go in `SCENARIOS` in `appearance-suite.js`. Automation rules go in `SCENARIOS` in `automation-suite.js`, where each scenario saves its own Visages with `automate(token, ...)` and registers anything it changes outside the test scene with `onCleanUp(...)`. Storage and migration go in `TESTS` in `data-suite.js`, where each test receives a fresh actor with no Visage data.
 
-For a token scenario, add an entry to `SCENARIOS`. Each scenario receives a fresh, unlinked 2x2x2 token with the base texture and full alpha (set `linked: true` for an actor-linked token). The harness deletes the token afterwards.
+For a token scenario, add an entry to `SCENARIOS`. Each scenario receives a fresh, unlinked 2x2x2 token on the test scene, with the base texture and full alpha. Set `linked: true` for an actor-linked token, or `noToken: true` for a scenario that builds its own actor and token. The harness deletes the token afterwards. The token, appearance and automation suites build their fixtures with `kit.tokenSuiteFixtures`. (The automation suite's token is 1x1x1.)
 
-- Use `expectEventually` and the `expect…` helpers, never a single read straight after an awaited call. Visage queues its updates per token, and Foundry animates some changes, so state settles shortly after the call returns.
+- Use the helpers from `VisageTestKit` (the `kit` constant at the top of each suite). Add anything that more than one suite needs to `lib/browser-helpers.js`, not to a suite.
+- Use `kit.expectEventually` and the `kit.expect…` helpers, never a single read straight after an awaited call. Visage queues its updates per token, and Foundry animates some changes, so state settles shortly after the call returns.
 - Use the outside-interaction helpers (`moveToken`, `resaveUnchanged`, `resizeExternally`, `retextureExternally`) to reproduce what other code does to a token. Add a helper there for any new kind of interaction.
+- Call `kit.skip(reason)` when a test can't apply in the current world. Calling it in a suite's `beforeAll` skips every test in the suite.
+- To act as the player, call `kit.runAsPlayer(fn, args)`. The function runs in the player's session, so it can only use its argument and the player's globals (including `globalThis.VisageTestKit`); its argument and result must be plain data. Use `kit.drawnToken(tokenId)` there to get the player's copy of a token.
+- For a bug that has been found but not yet fixed, mark the test with `knownFailure: { systems: ["pf2e"], issue: "what is wrong" }`, listing the systems where it fails (leave out `systems` if it fails in every system). Add `intermittent: true` for a bug that only shows some of the time, so a pass isn't reported as a failure. Remove the mark when the bug is fixed; the runner reports a failure if a marked test passes.
 - If a scenario needs a new Visage, add it to `FIXTURE_VISAGES` with a fixed 16-character id starting `VisageTest`.
-- Use only core Foundry assets (`icons/svg/...`), so the suite works in every installation.
+- To check that a scenario leaves nothing behind, record `kit.appearanceOf(token.document)` at the start and finish with `kit.expectAppearance(token, original)`.
+- Use only core Foundry assets (`icons/svg/...`), so the suites work in every installation.

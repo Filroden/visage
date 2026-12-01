@@ -1,0 +1,976 @@
+/**
+ * Visage automation suite.
+ *
+ * Runs inside a Foundry world as a Game Master, after tests/lib/browser-helpers.js and the system
+ * profile. Each scenario saves Visages with automation rules onto the fixture actor (or as global
+ * Visages), makes the rule's conditions true and false, and checks that Visage's automation engine
+ * applies and removes them.
+ *
+ * It covers:
+ * - status conditions (the profile's status id, and an Active Effect found by name);
+ * - attribute conditions: every number operator, percentages (with an explicit denominator path and
+ *   with the `.value` to `.max` default), text and true/false values, and the profile's hit points;
+ * - events: combat, targeting, facing, elevation, global light, darkness, regions, time of day
+ *   (including Visage's own calendar settings), weather and visibility;
+ * - combining conditions with AND and OR, disabled conditions, priority between Visages that trigger
+ *   together, rapid changes, edits to an active automated Visage, switching an automation off,
+ *   linked tokens and global Visages.
+ *
+ * Most attribute scenarios watch a value under `flags.world`, so they behave the same in every game
+ * system; one scenario uses the system's real hit points.
+ *
+ * The automation engine only runs for the active GM, which is the user running the suites. Every
+ * scenario's Visages are destroyed afterwards, and anything a scenario changes outside the test
+ * scene (world time, Visage's calendar settings, combats, targets, the world actor) is put back.
+ */
+(() => {
+    const kit = globalThis.VisageTestKit;
+    if (!kit) throw new Error("Load tests/lib/browser-helpers.js before this suite.");
+    const { MODULE_ID, SIZE } = kit;
+
+    const BASE_SIZE = 1;
+    const BASE_TEXTURE = "icons/svg/mystery-man.svg";
+    const HIGH_PRIORITY_TEXTURE = "icons/svg/sun.svg";
+    const LOW_PRIORITY_TEXTURE = "icons/svg/cowled.svg";
+
+    /** What the automated overlays change: opacity only, so nothing interacts with size or system links. */
+    const MARK_ALPHA = 0.5;
+    const LOW_PRIORITY_ALPHA = 0.7;
+    const HIGH_PRIORITY_ALPHA = 0.3;
+    const EDITED_ALPHA = 0.2;
+
+    const FIXTURE_ACTOR_NAME = "Visage Test Automation Actor";
+    const FIXTURE_TOKEN_NAME = "Visage Test Automation Token";
+    const FIXTURE_EFFECT_NAME = "Visage Test Rage";
+    const FIXTURE_REGION_NAME = "Visage Test Region";
+
+    /**
+     * The engine waits 250ms after the last relevant change before it evaluates a token, then
+     * applies or removes through Visage's per-token queue, so results are polled for longer than a
+     * plain document update.
+     */
+    const AUTOMATION_TIMEOUT_MS = 5000;
+
+    /** How long to wait before checking that the engine has not done something. */
+    const QUIET_PERIOD_MS = 1000;
+
+    /** Values used by the attribute scenarios. */
+    const THRESHOLD = 10;
+    const ELEVATION_THRESHOLD = 10;
+    const DARKNESS_THRESHOLD = 0.5;
+    /** The maximum hit points the scenario asks for; a system that calculates its own maximum keeps its value. */
+    const HIT_POINTS_MAX = 20;
+
+    /** A facing range that wraps past 0°, which the engine treats as two ranges joined at north. */
+    const FACING_RANGE = { startAngle: 315, endAngle: 44 };
+
+    /** A time window that wraps past midnight. */
+    const NIGHT_WINDOW = { startTime: "22:00", endTime: "04:00" };
+
+    /** A calendar unlike Foundry's default, to show the time condition uses Visage's own settings. */
+    const CUSTOM_CALENDAR = { hoursPerDay: 10, minutesPerHour: 100 };
+    const CUSTOM_WINDOW = { startTime: "02:00", endTime: "04:00" };
+
+    /** Where the scenarios put the region, well away from where fixture tokens are placed. */
+    const REGION_RECT = { x: 1000, y: 0, width: 600, height: 1000 };
+    const INSIDE_REGION = { x: 1200, y: 400 };
+
+    /** Visage's calendar settings, changed and restored by the calendar scenario. */
+    const CALENDAR_SETTINGS = ["hoursPerDay", "minutesPerHour"];
+
+    /** The world flag that the system-neutral attribute scenarios watch and set. */
+    const FLAG_ROOT = "flags.world.visageTest";
+
+    /**
+     * Fixed ids (Foundry ids are 16 letters or digits), so a rerun replaces rather than duplicates.
+     * Each scenario uses its own, so no automation is left watching a later scenario's token.
+     */
+    const automationId = (n) => `VisageTestAuto${String(n).padStart(2, "0")}`;
+    const GLOBAL_ID = "VisageTestAutoGl";
+
+    const fixtures = kit.tokenSuiteFixtures({
+        actorName: FIXTURE_ACTOR_NAME,
+        prototypeToken: { name: FIXTURE_TOKEN_NAME, ...SIZE(BASE_SIZE), texture: { src: BASE_TEXTURE }, actorLink: false },
+        baseToken: { name: FIXTURE_TOKEN_NAME, ...SIZE(BASE_SIZE), "texture.src": BASE_TEXTURE, rotation: 0, elevation: 0, hidden: false },
+        visages: [],
+    });
+
+    // ======================================================================
+    // Per-scenario bookkeeping
+    // ======================================================================
+
+    /** Visages saved by the running scenario, and how to undo what it changed outside the test scene. */
+    const created = [];
+    const restorers = [];
+
+    const onCleanUp = (restore) => restorers.push(restore);
+
+    /** Undoes the scenario's changes in reverse order, so later changes are undone before the ones they built on. */
+    async function runRestorers() {
+        while (restorers.length) {
+            const restore = restorers.pop();
+            await Promise.resolve(restore()).catch((error) => console.error(`${MODULE_ID} | automation clean-up failed`, error));
+        }
+    }
+
+    async function destroyCreated() {
+        while (created.length) {
+            const { id, actor } = created.pop();
+            await kit.api().Data.destroy(id, actor ?? null);
+        }
+    }
+
+    const destroyGlobalLeftovers = () => kit.api().Data.destroy(GLOBAL_ID);
+
+    async function beforeAll() {
+        await destroyGlobalLeftovers();
+        // Reach the engine now, so reading its record during a scenario adds no delay that could
+        // hide a timing problem
+        await automationEngine();
+        return fixtures.beforeAll();
+    }
+
+    /**
+     * The scenario's changes are undone while its token still exists (a target can only be released
+     * on a token that is still there), then the token is deleted, then its Visages are destroyed.
+     */
+    async function afterEach(token, context) {
+        await runRestorers();
+        await fixtures.afterEach(token, context);
+        await destroyCreated();
+    }
+
+    async function afterAll(context) {
+        await runRestorers();
+        await destroyCreated();
+        await destroyGlobalLeftovers();
+        await fixtures.afterAll(context);
+    }
+
+    // ======================================================================
+    // Building automated Visages
+    // ======================================================================
+
+    /**
+     * A Visage with an automation rule. Conditions get ids in order; anything not given uses the
+     * defaults the Editor uses (apply on enter, remove on exit, priority 0, AND).
+     */
+    function automatedVisage(id, { label = `Test Automation ${id}`, mode = "overlay", changes = { alpha: MARK_ALPHA }, logic = "AND", priority = 0, conditions }) {
+        return {
+            id,
+            label,
+            mode,
+            category: "Visage Tests",
+            tags: [],
+            changes,
+            automation: {
+                enabled: true,
+                logic,
+                onEnter: { action: "apply", priority },
+                onExit: { action: "remove", priority: 0 },
+                conditions: conditions.map((condition, index) => ({ id: `condition${index}`, disabled: false, ...condition })),
+            },
+        };
+    }
+
+    const worldActorOf = (token) => game.actors.get(token.document.actorId);
+
+    /**
+     * Saves Visages onto the token's world actor (an unlinked token sees its actor's Visages), and
+     * records them for clean-up. Saving announces the change, and the engine re-reads its rules and
+     * evaluates every watched token straight away.
+     */
+    async function automate(token, ...visages) {
+        const actor = worldActorOf(token);
+        for (const visage of visages) {
+            created.push({ id: visage.id, actor });
+            await kit.api().Data.save(visage, actor);
+        }
+    }
+
+    async function automateGlobally(visage) {
+        created.push({ id: visage.id, actor: null });
+        await kit.api().Data.save(visage);
+    }
+
+    // ----- Conditions -----
+
+    const statusCondition = (operator = "active") => {
+        const statusId = kit.profile().statusId;
+        if (!statusId) kit.skip("The system profile has no status id.");
+        return { type: "status", operator, statusId };
+    };
+
+    const flagCondition = (operator, value, extra = {}) => ({ type: "attribute", path: `${FLAG_ROOT}.value`, dataType: "number", mode: "absolute", operator, value, ...extra });
+
+    const eventCondition = (eventId, extra = {}) => ({ type: "event", eventId, operator: "active", ...extra });
+
+    // ======================================================================
+    // The automation engine's own record of a token, for failure messages
+    // ======================================================================
+
+    /**
+     * The running engine is reached by importing its file from the exact URL the browser fetched it
+     * from (as recorded in the page's resource timings). An import from any other URL gives a
+     * second, idle copy of the engine with an empty registry, so the import is only trusted if the
+     * matching data file returns the same VisageData class that the module publishes on globalThis.
+     */
+    const ENGINE_FILE = `${MODULE_ID}/src/core/visage-automation.js`;
+    const DATA_FILE = `${MODULE_ID}/src/data/visage-data.js`;
+
+    let engine;
+
+    const fetchedUrl = (file) => performance.getEntriesByType("resource").find((entry) => entry.name.includes(file))?.name ?? null;
+
+    /** The running engine, or null if it can't be reached for certain. */
+    async function automationEngine() {
+        if (engine !== undefined) return engine;
+        engine = null;
+        const engineUrl = fetchedUrl(ENGINE_FILE);
+        const dataUrl = fetchedUrl(DATA_FILE);
+        if (!engineUrl || !dataUrl) return engine;
+        const { VisageData } = await import(dataUrl);
+        if (VisageData !== globalThis.VisageData) return engine;
+        engine = (await import(engineUrl)).VisageAutomation;
+        return engine;
+    }
+
+    /**
+     * Whether the engine is watching the token, what it last recorded about its visibility, and
+     * whether the token's actor (its own copy, for an unlinked token) has any automated Visage.
+     */
+    async function engineRecordOf(token) {
+        await automationEngine();
+        return engineRecordSync(token);
+    }
+
+    function engineRecordSync(token) {
+        const running = engine;
+        if (!running) return { engine: "not reachable", engineUrl: fetchedUrl(ENGINE_FILE) };
+        // Read straight from the flags: VisageData's getters can write a repaired copy back, and a
+        // write here would itself make the engine rebuild its list of watched tokens
+        const stored = token.actor?.flags?.[MODULE_ID]?.alternateVisages ?? {};
+        const actorRules = Object.values(stored)
+            .filter((v) => v?.automation?.enabled && !v.deleted)
+            .map((v) => v.id);
+        const registry = running._registry;
+        const record = registry.get(token.id);
+        if (!record) return { watched: false, watchedTokens: registry.size, actorRules };
+        const age = record._visibilityChangedAt ? Date.now() - record._visibilityChangedAt : null;
+        return { watched: true, rules: record.visages.length, actorRules, lastHidden: record._lastVisibilityState, msSinceVisibilityChange: age };
+    }
+
+    /** What the global light condition reads from the scene the canvas shows. */
+    function globalLightOf(scene) {
+        const env = canvas.scene?.environment;
+        return {
+            shown: { enabled: env?.globalLight?.enabled, darkness: env?.darknessLevel, range: env?.globalLight?.darkness },
+            saved: { enabled: scene._source.environment?.globalLight?.enabled, darkness: scene._source.environment?.darknessLevel },
+        };
+    }
+
+    // ======================================================================
+    // Checks
+    // ======================================================================
+
+    const stackIds = (token) => (token.document.getFlag(MODULE_ID, "activeStack") ?? []).map((layer) => layer.id);
+
+    const isApplied = (token, id) => kit.api().isActive(token.id, id);
+
+    const expectApplied = (token, id, when) =>
+        kit.expectEventually(`${id} to be applied ${when}`, () => isApplied(token, id), () => ({ stack: stackIds(token) }), { timeout: AUTOMATION_TIMEOUT_MS });
+
+    const expectRemoved = (token, id, when) =>
+        kit.expectEventually(`${id} to be removed ${when}`, () => !isApplied(token, id), () => ({ stack: stackIds(token) }), { timeout: AUTOMATION_TIMEOUT_MS });
+
+    /** Opacity changes are animated, so the token's opacity passes through other values on the way. */
+    const expectAlpha = (token, alpha) =>
+        kit.expectEventually(`the token's opacity to be ${alpha}`, () => kit.closeTo(token.document.alpha, alpha), () => token.document.alpha, { timeout: AUTOMATION_TIMEOUT_MS });
+
+    async function expectNotApplied(token, id, when) {
+        await kit.sleep(QUIET_PERIOD_MS);
+        kit.check(!isApplied(token, id), `Expected ${id} not to be applied ${when}; observed ${kit.describe({ stack: stackIds(token) })}`);
+    }
+
+    async function expectStillApplied(token, id, when) {
+        await kit.sleep(QUIET_PERIOD_MS);
+        kit.check(isApplied(token, id), `Expected ${id} to stay applied ${when}; observed ${kit.describe({ stack: stackIds(token) })}`);
+    }
+
+    // ======================================================================
+    // Changing the game state
+    // ======================================================================
+
+    async function setStatus(actor, active) {
+        await actor.toggleStatusEffect(kit.profile().statusId, { active });
+    }
+
+    /** Sets the watched world flag on the token's actor (its own copy, for an unlinked token). */
+    const setFlag = (token, values) => token.actor.update({ [FLAG_ROOT]: values });
+
+    const updateToken = (token, changes) => token.document.update(changes, { animate: false });
+
+    async function moveTo(token, position) {
+        await updateToken(token, position);
+        await kit.expectEventually(`the token to reach ${kit.describe(position)}`, () => token.document.x === position.x && token.document.y === position.y, () => kit.positionOf(token.document));
+    }
+
+    /** Changes the test scene's environment; the test scene is removed after the suite, so nothing outside it changes. */
+    const updateScene = (scene, changes) => scene.update(changes);
+
+    /**
+     * Foundry keeps a scene's weather on the scene itself; the field is looked up on the scene's
+     * data so the test follows Foundry if the field moves into the scene's environment.
+     */
+    function weatherChange(scene, weatherId) {
+        if (Object.hasOwn(scene._source, "weather")) return { weather: weatherId };
+        return { "environment.weather": weatherId };
+    }
+
+    function testWeatherId() {
+        const ids = Object.keys(CONFIG.weatherEffects ?? {});
+        return ids.includes("rain") ? "rain" : (ids[0] ?? null);
+    }
+
+    // ----- World time -----
+
+    const secondsPerDay = ({ hoursPerDay, minutesPerHour }) => hoursPerDay * minutesPerHour * 60;
+
+    const positiveModulo = (value, divisor) => ((value % divisor) + divisor) % divisor;
+
+    const calendarSettings = () => Object.fromEntries(CALENDAR_SETTINGS.map((key) => [key, game.settings.get(MODULE_ID, key)]));
+
+    async function setWorldTime(worldTime) {
+        if (typeof game.time.set === "function") await game.time.set(worldTime);
+        else await game.time.advance(worldTime - game.time.worldTime);
+        await kit.expectEventually(`the world time to be ${worldTime}`, () => game.time.worldTime === worldTime, () => game.time.worldTime);
+    }
+
+    /** Moves world time to the given time of day (in the given calendar), on the current day. */
+    async function setTimeOfDay(hours, minutes, calendar = calendarSettings()) {
+        const now = game.time.worldTime;
+        const dayStart = now - positiveModulo(now, secondsPerDay(calendar));
+        await setWorldTime(dayStart + (hours * calendar.minutesPerHour + minutes) * 60);
+    }
+
+    /** Records the world time now, and puts it back when the scenario ends. */
+    function restoreWorldTimeAfterwards() {
+        const original = game.time.worldTime;
+        onCleanUp(() => setWorldTime(original));
+    }
+
+    // ----- Combat and targets -----
+
+    async function startCombatWith(scene, token) {
+        const combat = await CONFIG.Combat.documentClass.create({ scene: scene.id });
+        onCleanUp(() => game.combats.has(combat.id) && combat.delete());
+        await combat.createEmbeddedDocuments("Combatant", [{ tokenId: token.id, sceneId: scene.id, actorId: token.document.actorId }]);
+        await combat.startCombat();
+        return combat;
+    }
+
+    function setTarget(token, targeted) {
+        if (targeted) onCleanUp(() => token.setTarget(false, { releaseOthers: false }));
+        token.setTarget(targeted, { releaseOthers: true, groupSelection: false });
+    }
+
+    // ----- Regions -----
+
+    async function createRegion(scene) {
+        const [region] = await scene.createEmbeddedDocuments("Region", [
+            {
+                name: FIXTURE_REGION_NAME,
+                shapes: [{ type: "rectangle", ...REGION_RECT, rotation: 0, hole: false }],
+            },
+        ]);
+        onCleanUp(() => scene.regions.has(region.id) && region.delete());
+        return region;
+    }
+
+    // ======================================================================
+    // Scenario builders
+    // ======================================================================
+
+    /**
+     * An attribute operator scenario: the Visage applies when the flag is set to a value that meets
+     * the condition, and is removed when it's set to one that doesn't.
+     */
+    const operatorScenario = (n, operator, metValue, unmetValue) => ({
+        name: `Attribute "${operator}" ${THRESHOLD}: applies at ${metValue} and is removed at ${unmetValue}`,
+        async run(token) {
+            const id = automationId(n);
+            await setFlag(token, { value: unmetValue });
+            await automate(token, automatedVisage(id, { conditions: [flagCondition(operator, THRESHOLD)] }));
+            await expectNotApplied(token, id, `while the value is ${unmetValue}`);
+            await setFlag(token, { value: metValue });
+            await expectApplied(token, id, `when the value is ${metValue}`);
+            await setFlag(token, { value: unmetValue });
+            await expectRemoved(token, id, `when the value is ${unmetValue}`);
+        },
+    });
+
+    /** AND and OR over a status condition and an elevation condition (actor data and token data). */
+    const statusAndElevation = (operator = "active") => [statusCondition(operator), eventCondition("elevation", { operator: "gte", value: ELEVATION_THRESHOLD })];
+
+    /** Hides the token, as the GM does from the Token HUD. */
+    const setHidden = (token, hidden) => updateToken(token, { hidden });
+
+    // ======================================================================
+    // Scenarios
+    // ======================================================================
+
+    const SCENARIOS = [
+        // ----- Status -----
+        {
+            name: "Status active: applies when the status is added and is removed when it's taken off",
+            async run(token) {
+                const id = automationId(1);
+                await automate(token, automatedVisage(id, { conditions: [statusCondition()] }));
+                await expectNotApplied(token, id, "before the status is added");
+                await setStatus(token.actor, true);
+                await expectApplied(token, id, "when the status is added");
+                await expectAlpha(token, MARK_ALPHA);
+                await setStatus(token.actor, false);
+                await expectRemoved(token, id, "when the status is taken off");
+            },
+        },
+        {
+            name: "Status inactive: applies while the status is missing and is removed when it's added",
+            async run(token) {
+                const id = automationId(2);
+                await automate(token, automatedVisage(id, { conditions: [statusCondition("inactive")] }));
+                await expectApplied(token, id, "as soon as it's saved, as the status is missing");
+                await setStatus(token.actor, true);
+                await expectRemoved(token, id, "when the status is added");
+                await setStatus(token.actor, false);
+                await expectApplied(token, id, "when the status is taken off again");
+            },
+        },
+        {
+            name: "Status by Active Effect name: applies while an effect with that name is on the actor",
+            async run(token) {
+                const id = automationId(3);
+                await automate(token, automatedVisage(id, { conditions: [{ type: "status", operator: "active", statusId: null, customStatus: FIXTURE_EFFECT_NAME }] }));
+                let effect;
+                try {
+                    [effect] = await token.actor.createEmbeddedDocuments("ActiveEffect", [{ name: FIXTURE_EFFECT_NAME, img: "icons/svg/fire.svg" }]);
+                } catch (error) {
+                    kit.skip(`The system does not allow Active Effects on this actor (${error.message}).`);
+                }
+                if (!effect) kit.skip("The system did not create the Active Effect.");
+                await expectApplied(token, id, "when the effect is added");
+                await effect.delete();
+                await expectRemoved(token, id, "when the effect is deleted");
+            },
+        },
+        {
+            name: "Linked tokens: a status on the actor applies the Visage to every token of that actor",
+            linked: true,
+            async run(token, { scene }) {
+                const id = automationId(4);
+                const actor = worldActorOf(token);
+                onCleanUp(() => setStatus(actor, false));
+                const second = await kit.createToken(scene, actor, { linked: true, base: { name: FIXTURE_TOKEN_NAME, ...SIZE(BASE_SIZE), x: 600, y: 200 } });
+                onCleanUp(() => kit.deleteToken(scene, second));
+                await automate(token, automatedVisage(id, { conditions: [statusCondition()] }));
+                await setStatus(actor, true);
+                await expectApplied(token, id, "to the first token when the actor gets the status");
+                await expectApplied(second, id, "to the second token when the actor gets the status");
+                await setStatus(actor, false);
+                await expectRemoved(token, id, "from the first token");
+                await expectRemoved(second, id, "from the second token");
+            },
+        },
+
+        // ----- Attributes -----
+        operatorScenario(5, "lt", THRESHOLD - 1, THRESHOLD),
+        operatorScenario(6, "lte", THRESHOLD, THRESHOLD + 1),
+        operatorScenario(7, "eq", THRESHOLD, THRESHOLD + 1),
+        operatorScenario(8, "neq", THRESHOLD + 1, THRESHOLD),
+        operatorScenario(9, "gte", THRESHOLD, THRESHOLD - 1),
+        operatorScenario(10, "gt", THRESHOLD + 1, THRESHOLD),
+        {
+            name: "Attribute percentage with a denominator path: applies below half and is removed above it",
+            async run(token) {
+                const id = automationId(11);
+                await setFlag(token, { value: 8, total: 10 });
+                await automate(token, automatedVisage(id, { conditions: [flagCondition("lt", 50, { mode: "percent", denominatorPath: `${FLAG_ROOT}.total` })] }));
+                await expectNotApplied(token, id, "at 80%");
+                await setFlag(token, { value: 3 });
+                await expectApplied(token, id, "at 30%");
+                await setFlag(token, { value: 6 });
+                await expectRemoved(token, id, "at 60%");
+            },
+        },
+        {
+            name: "Attribute percentage without a denominator path: uses the .max next to the .value",
+            async run(token) {
+                const id = automationId(12);
+                await setFlag(token, { value: 8, max: 10 });
+                await automate(token, automatedVisage(id, { conditions: [flagCondition("lte", 50, { mode: "percent" })] }));
+                await expectNotApplied(token, id, "at 80%");
+                await setFlag(token, { value: 5 });
+                await expectApplied(token, id, "at 50%");
+                await setFlag(token, { value: 9 });
+                await expectRemoved(token, id, "at 90%");
+            },
+        },
+        {
+            name: "Attribute text: matches regardless of case, and 'includes' matches part of the text",
+            async run(token) {
+                const exactId = automationId(13);
+                const partId = automationId(14);
+                const textCondition = (operator, value) => ({ type: "attribute", path: `${FLAG_ROOT}.text`, dataType: "string", operator, value });
+                await setFlag(token, { text: "calm" });
+                await automate(token, automatedVisage(exactId, { conditions: [textCondition("eq", "Raging")] }), automatedVisage(partId, { conditions: [textCondition("includes", "rag")] }));
+                await setFlag(token, { text: "raging" });
+                await expectApplied(token, exactId, "when the text is 'raging'");
+                await expectApplied(token, partId, "when the text includes 'rag'");
+                await setFlag(token, { text: "calm" });
+                await expectRemoved(token, exactId, "when the text is 'calm'");
+                await expectRemoved(token, partId, "when the text is 'calm'");
+            },
+        },
+        {
+            name: "Attribute true/false: applies while the value is true",
+            async run(token) {
+                const id = automationId(15);
+                await setFlag(token, { enabled: false });
+                await automate(token, automatedVisage(id, { conditions: [{ type: "attribute", path: `${FLAG_ROOT}.enabled`, dataType: "boolean", operator: "eq", value: "true" }] }));
+                await expectNotApplied(token, id, "while the value is false");
+                await setFlag(token, { enabled: true });
+                await expectApplied(token, id, "when the value is true");
+                await setFlag(token, { enabled: false });
+                await expectRemoved(token, id, "when the value is false again");
+            },
+        },
+        {
+            name: "Attribute on a linked token: a change to the actor applies the Visage",
+            linked: true,
+            async run(token) {
+                const id = automationId(16);
+                const actor = worldActorOf(token);
+                onCleanUp(() => actor.update({ "flags.world.-=visageTest": null }));
+                await setFlag(token, { value: THRESHOLD + 1 });
+                await automate(token, automatedVisage(id, { conditions: [flagCondition("lte", THRESHOLD)] }));
+                await actor.update({ [`${FLAG_ROOT}.value`]: THRESHOLD });
+                await expectApplied(token, id, "when the actor's value drops to the threshold");
+                await actor.update({ [`${FLAG_ROOT}.value`]: THRESHOLD + 1 });
+                await expectRemoved(token, id, "when the actor's value rises again");
+            },
+        },
+        {
+            name: "Hit points: a percentage of the system's hit points applies the Visage when the creature is bloodied",
+            async run(token) {
+                const id = automationId(17);
+                const hitPoints = kit.profile().hitPoints;
+                if (!hitPoints) kit.skip("The system profile has no hit point paths.");
+                const read = (path) => Number(foundry.utils.getProperty(token.actor, path));
+                // Some systems (RMU among them) calculate the maximum from the creature's other
+                // statistics and ignore a direct change, so the scenario works from whatever
+                // maximum the system settles on.
+                await token.actor.update({ [hitPoints.max]: HIT_POINTS_MAX });
+                const max = read(hitPoints.max);
+                if (!(max > 0)) kit.skip(`The system reports no maximum hit points (read ${max}).`);
+                const half = Math.floor(max / 2);
+                const setHitPoints = async (value) => {
+                    await token.actor.update({ [hitPoints.value]: value });
+                    if (read(hitPoints.value) !== value) kit.skip(`The system did not keep the hit points set (set ${value} of ${max}, read ${read(hitPoints.value)}).`);
+                };
+                await setHitPoints(max);
+                await automate(token, automatedVisage(id, { conditions: [{ type: "attribute", path: hitPoints.value, dataType: "number", mode: "percent", operator: "lte", value: 50 }] }));
+                await expectNotApplied(token, id, `at full hit points (${max})`);
+                await setHitPoints(half);
+                await expectApplied(token, id, `at half hit points (${half} of ${max})`);
+                await setHitPoints(max);
+                await expectRemoved(token, id, "when healed");
+            },
+        },
+
+        // ----- Events -----
+        {
+            name: "Combat: applies when combat with the token starts and is removed when it ends",
+            async run(token, { scene }) {
+                const id = automationId(18);
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("combat")] }));
+                const combat = await startCombatWith(scene, token);
+                await expectApplied(token, id, "when combat starts");
+                await combat.delete();
+                await expectRemoved(token, id, "when combat is deleted");
+            },
+        },
+        {
+            name: "Targeted: applies while the token is targeted",
+            async run(token) {
+                const id = automationId(19);
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("targeted")] }));
+                setTarget(token, true);
+                await expectApplied(token, id, "when the token is targeted");
+                setTarget(token, false);
+                await expectRemoved(token, id, "when the target is released");
+            },
+        },
+        {
+            name: "Facing: a range that wraps past 0° (315° to 44°) includes both ends",
+            async run(token) {
+                const id = automationId(20);
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("facing", FACING_RANGE)] }));
+                await expectApplied(token, id, "at 0°");
+                const steps = [
+                    [90, false],
+                    [350, true],
+                    [200, false],
+                    [44, true],
+                    [45, false],
+                    [315, true],
+                    [314, false],
+                ];
+                for (const [rotation, inside] of steps) {
+                    await updateToken(token, { rotation });
+                    if (inside) await expectApplied(token, id, `at ${rotation}°`);
+                    else await expectRemoved(token, id, `at ${rotation}°`);
+                }
+            },
+        },
+        {
+            name: "Elevation: applies at or above the elevation and is removed below it",
+            async run(token) {
+                const id = automationId(21);
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("elevation", { operator: "gte", value: ELEVATION_THRESHOLD })] }));
+                await expectNotApplied(token, id, "at elevation 0");
+                await updateToken(token, { elevation: ELEVATION_THRESHOLD });
+                await expectApplied(token, id, `at elevation ${ELEVATION_THRESHOLD}`);
+                await updateToken(token, { elevation: ELEVATION_THRESHOLD / 2 });
+                await expectRemoved(token, id, `at elevation ${ELEVATION_THRESHOLD / 2}`);
+            },
+        },
+        {
+            name: "Global light: applies while global light is on, and not when the darkness is outside its range",
+            async run(token, { scene }) {
+                const id = automationId(22);
+                onCleanUp(() => updateScene(scene, { "environment.globalLight.enabled": true, "environment.globalLight.darkness.max": 1, "environment.darknessLevel": 0 }));
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("globalLight")] }));
+                await expectApplied(token, id, "as soon as it's saved, as the test scene has global light");
+                await updateScene(scene, { "environment.globalLight.enabled": false });
+                await kit.sleep(QUIET_PERIOD_MS);
+                if (canvas.scene.environment.globalLight.enabled) {
+                    kit.skip(`The system keeps global light on itself (saved off, shown ${kit.describe(globalLightOf(scene).shown)}).`);
+                }
+                await kit.expectEventually(
+                    `${id} to be removed when global light is switched off`,
+                    () => !isApplied(token, id),
+                    () => ({ stack: stackIds(token), globalLight: globalLightOf(scene) }),
+                    { timeout: AUTOMATION_TIMEOUT_MS },
+                );
+                await updateScene(scene, { "environment.globalLight.darkness.max": DARKNESS_THRESHOLD, "environment.darknessLevel": 0.8 });
+                await updateScene(scene, { "environment.globalLight.enabled": true });
+                await expectNotApplied(token, id, "when global light is on but the darkness is above its range");
+                await updateScene(scene, { "environment.darknessLevel": 0 });
+                await expectApplied(token, id, "when the darkness falls back into global light's range");
+            },
+        },
+        {
+            name: "Darkness: applies at or above the darkness level and is removed below it",
+            async run(token, { scene }) {
+                const id = automationId(23);
+                onCleanUp(() => updateScene(scene, { "environment.darknessLevel": 0 }));
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("darkness", { operator: "gte", value: DARKNESS_THRESHOLD })] }));
+                await expectNotApplied(token, id, "at darkness 0");
+                await updateScene(scene, { "environment.darknessLevel": 0.8 });
+                await expectApplied(token, id, "at darkness 0.8");
+                await updateScene(scene, { "environment.darknessLevel": 0.2 });
+                await expectRemoved(token, id, "at darkness 0.2");
+            },
+        },
+        {
+            name: "Region: applies when the token enters the region (by id or by name) and is removed when it leaves",
+            async run(token, { scene }) {
+                const byIdVisage = automationId(24);
+                const byNameVisage = automationId(25);
+                const region = await createRegion(scene);
+                const outside = kit.positionOf(token.document);
+                await automate(
+                    token,
+                    automatedVisage(byIdVisage, { conditions: [eventCondition("region", { regionId: region.id })] }),
+                    automatedVisage(byNameVisage, { conditions: [eventCondition("region", { regionId: FIXTURE_REGION_NAME })] }),
+                );
+                await expectNotApplied(token, byIdVisage, "outside the region");
+                await moveTo(token, INSIDE_REGION);
+                await expectApplied(token, byIdVisage, "inside the region (matched by id)");
+                await expectApplied(token, byNameVisage, "inside the region (matched by name)");
+                await moveTo(token, outside);
+                await expectRemoved(token, byIdVisage, "after leaving the region");
+                await expectRemoved(token, byNameVisage, "after leaving the region");
+            },
+        },
+        {
+            name: "Time of day: a window that wraps past midnight (22:00 to 04:00) includes its start and excludes its end",
+            async run(token) {
+                const id = automationId(26);
+                restoreWorldTimeAfterwards();
+                await setTimeOfDay(12, 0);
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("time", NIGHT_WINDOW)] }));
+                await expectNotApplied(token, id, "at 12:00");
+                const steps = [
+                    [22, 0, true],
+                    [12, 0, false],
+                    [3, 59, true],
+                    [4, 0, false],
+                ];
+                for (const [hours, minutes, inside] of steps) {
+                    await setTimeOfDay(hours, minutes);
+                    const when = `at ${hours}:${String(minutes).padStart(2, "0")}`;
+                    if (inside) await expectApplied(token, id, when);
+                    else await expectRemoved(token, id, when);
+                }
+            },
+        },
+        {
+            name: "Time of day: uses Visage's hours per day and minutes per hour settings",
+            async run(token) {
+                const id = automationId(27);
+                const original = calendarSettings();
+                restoreWorldTimeAfterwards();
+                onCleanUp(async () => {
+                    for (const key of CALENDAR_SETTINGS) await game.settings.set(MODULE_ID, key, original[key]);
+                });
+                for (const key of CALENDAR_SETTINGS) await game.settings.set(MODULE_ID, key, CUSTOM_CALENDAR[key]);
+                // In this calendar 03:00 is 18,000 seconds into the day. In a 24-hour, 60-minute day
+                // that is 05:00, outside the window, so the Visage only applies if the settings are used.
+                await setTimeOfDay(5, 0, CUSTOM_CALENDAR);
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("time", CUSTOM_WINDOW)] }));
+                await expectNotApplied(token, id, "at 05:00 in a 10-hour day");
+                await setTimeOfDay(3, 0, CUSTOM_CALENDAR);
+                await expectApplied(token, id, "at 03:00 in a 10-hour day");
+                await setTimeOfDay(5, 0, CUSTOM_CALENDAR);
+                await expectRemoved(token, id, "at 05:00 in a 10-hour day");
+            },
+        },
+        {
+            name: "Weather: applies while the scene has the weather and is removed when it clears",
+            async run(token, { scene }) {
+                const id = automationId(28);
+                const weatherId = testWeatherId();
+                if (!weatherId) kit.skip("No weather effects are defined.");
+                onCleanUp(() => updateScene(scene, weatherChange(scene, "")));
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("weather", { weatherId })] }));
+                await expectNotApplied(token, id, "with no weather");
+                await updateScene(scene, weatherChange(scene, weatherId));
+                await expectApplied(token, id, `when the weather is ${weatherId}`);
+                await updateScene(scene, weatherChange(scene, ""));
+                await expectRemoved(token, id, "when the weather clears");
+            },
+        },
+        {
+            name: "Visibility: applies when the token is hidden and is removed when it's shown",
+            // The engine sometimes isn't watching the token for a while after the rule is saved. A
+            // hide in that time is missed, and when the engine starts watching, the token is taken
+            // to have been hidden already, so the rule doesn't fire until it's hidden again.
+            knownFailure: { intermittent: true, issue: "After a rule is saved, the engine can take a while to start watching an unlinked token, and changes in that time are missed." },
+            async run(token) {
+                const id = automationId(29);
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("visibility")] }));
+                await expectNotApplied(token, id, "while the token is visible");
+                const beforeHiding = await engineRecordOf(token);
+                await setHidden(token, true);
+                const afterHiding = await engineRecordOf(token);
+                await kit.expectEventually(
+                    `${id} to be applied when the token is hidden`,
+                    () => isApplied(token, id),
+                    () => ({ stack: stackIds(token), engineBeforeHiding: beforeHiding, engineAfterHiding: afterHiding, engineNow: engineRecordSync(token) }),
+                    { timeout: AUTOMATION_TIMEOUT_MS },
+                );
+                await setHidden(token, false);
+                await expectRemoved(token, id, "when the token is shown");
+            },
+        },
+        {
+            name: "Visibility: hiding a token straight after saving the rule applies the Visage",
+            // The engine sometimes isn't watching the token for a while after the rule is saved. A
+            // hide in that time is missed, and when the engine starts watching, the token is taken
+            // to have been hidden already, so the rule doesn't fire until it's hidden again.
+            knownFailure: { intermittent: true, issue: "After a rule is saved, the engine can take a while to start watching an unlinked token, and changes in that time are missed." },
+            async run(token) {
+                const id = automationId(42);
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("visibility")] }));
+                const beforeHiding = await engineRecordOf(token);
+                await setHidden(token, true);
+                const afterHiding = await engineRecordOf(token);
+                await kit.expectEventually(
+                    `${id} to be applied when the token is hidden`,
+                    () => isApplied(token, id),
+                    () => ({ stack: stackIds(token), engineBeforeHiding: beforeHiding, engineAfterHiding: afterHiding }),
+                    { timeout: AUTOMATION_TIMEOUT_MS },
+                );
+            },
+        },
+        {
+            name: "Visibility: a token that was already hidden is not changed until it's hidden again",
+            async run(token) {
+                // The engine only reacts to the token being hidden, not to it being hidden already,
+                // so saving the rule doesn't change every hidden token on the scene at once.
+                const id = automationId(30);
+                await setHidden(token, true);
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("visibility")] }));
+                await expectNotApplied(token, id, "to a token that was hidden before the rule was saved");
+                await setHidden(token, false);
+                await setHidden(token, true);
+                await expectApplied(token, id, "when the token is hidden again");
+            },
+        },
+
+        // ----- Combining conditions -----
+        {
+            name: "AND: applies only while every condition is met",
+            async run(token) {
+                const id = automationId(31);
+                onCleanUp(() => setStatus(token.actor, false));
+                await automate(token, automatedVisage(id, { logic: "AND", conditions: statusAndElevation() }));
+                await setStatus(token.actor, true);
+                await expectNotApplied(token, id, "with only the status");
+                await updateToken(token, { elevation: ELEVATION_THRESHOLD });
+                await expectApplied(token, id, "with the status and the elevation");
+                await setStatus(token.actor, false);
+                await expectRemoved(token, id, "when the status is taken off");
+            },
+        },
+        {
+            name: "OR: applies while any condition is met",
+            async run(token) {
+                const id = automationId(32);
+                await automate(token, automatedVisage(id, { logic: "OR", conditions: statusAndElevation() }));
+                await setStatus(token.actor, true);
+                await expectApplied(token, id, "with only the status");
+                await setStatus(token.actor, false);
+                await expectRemoved(token, id, "with neither condition");
+                await updateToken(token, { elevation: ELEVATION_THRESHOLD });
+                await expectApplied(token, id, "with only the elevation");
+            },
+        },
+        {
+            name: "A disabled condition is ignored",
+            async run(token) {
+                const id = automationId(33);
+                const [status, elevation] = statusAndElevation();
+                await automate(token, automatedVisage(id, { logic: "AND", conditions: [status, { ...elevation, disabled: true }] }));
+                await setStatus(token.actor, true);
+                await expectApplied(token, id, "with the status, as the elevation condition is disabled");
+            },
+        },
+        {
+            name: "A rule whose conditions are all disabled never applies",
+            async run(token) {
+                const id = automationId(34);
+                await automate(token, automatedVisage(id, { conditions: [{ ...statusCondition(), disabled: true }] }));
+                await setStatus(token.actor, true);
+                await expectNotApplied(token, id, "when the disabled condition's status is added");
+            },
+        },
+
+        // ----- Priority, timing and editing -----
+        {
+            name: "Priority: when two identities trigger together, the higher priority one is shown and stays shown",
+            // The engine chooses between identities only among those it is about to apply. On the
+            // token's next evaluation the winner is already applied, so the other identity is the
+            // only candidate and replaces it; the two then swap on every evaluation.
+            knownFailure: { issue: "When two automated identities both meet their conditions, they replace each other on every evaluation." },
+            async run(token) {
+                const high = automationId(35);
+                const low = automationId(36);
+                await automate(
+                    token,
+                    automatedVisage(low, { mode: "identity", priority: 1, changes: { texture: { src: LOW_PRIORITY_TEXTURE } }, conditions: [statusCondition()] }),
+                    automatedVisage(high, { mode: "identity", priority: 5, changes: { texture: { src: HIGH_PRIORITY_TEXTURE } }, conditions: [statusCondition()] }),
+                );
+                await setStatus(token.actor, true);
+                await expectApplied(token, high, "when both identities trigger");
+                await kit.expectTexture(token, HIGH_PRIORITY_TEXTURE);
+                kit.check(!isApplied(token, low), `Expected the lower priority identity not to be applied; observed ${kit.describe({ stack: stackIds(token) })}`);
+                // Any later change the engine reacts to evaluates the token again, with both rules still met
+                await updateToken(token, { rotation: 90 });
+                await expectStillApplied(token, high, "after the token is evaluated again");
+                await kit.expectTexture(token, HIGH_PRIORITY_TEXTURE);
+            },
+        },
+        {
+            name: "Priority: when two overlays trigger together, the higher priority one goes on top",
+            async run(token) {
+                const high = automationId(37);
+                const low = automationId(38);
+                await automate(
+                    token,
+                    automatedVisage(high, { priority: 5, changes: { alpha: HIGH_PRIORITY_ALPHA }, conditions: [statusCondition()] }),
+                    automatedVisage(low, { priority: 1, changes: { alpha: LOW_PRIORITY_ALPHA }, conditions: [statusCondition()] }),
+                );
+                await setStatus(token.actor, true);
+                await expectApplied(token, high, "when both overlays trigger");
+                await expectApplied(token, low, "when both overlays trigger");
+                const order = stackIds(token);
+                kit.check(order.indexOf(low) < order.indexOf(high), `Expected the higher priority overlay above the lower one; observed ${kit.describe(order)}`);
+                await expectAlpha(token, HIGH_PRIORITY_ALPHA);
+            },
+        },
+        {
+            name: "Rapid changes: the final state wins, and the Visage is applied once",
+            async run(token) {
+                const id = automationId(39);
+                const toggles = [true, false, true, false, true, false, true];
+                await automate(token, automatedVisage(id, { conditions: [statusCondition()] }));
+                for (const active of toggles) await setStatus(token.actor, active);
+                await expectApplied(token, id, "after a burst of changes that ends with the status on");
+                await kit.sleep(QUIET_PERIOD_MS);
+                const copies = stackIds(token).filter((layerId) => layerId === id).length;
+                kit.check(copies === 1, `Expected the Visage once in the stack; observed ${copies} copies.`);
+                for (const active of [...toggles].reverse().map((value) => !value)) await setStatus(token.actor, active);
+                await expectRemoved(token, id, "after a burst of changes that ends with the status off");
+            },
+        },
+        {
+            name: "Editing an applied automated Visage shows the edit straight away",
+            async run(token) {
+                const id = automationId(40);
+                const conditions = [statusCondition()];
+                await automate(token, automatedVisage(id, { conditions }));
+                await setStatus(token.actor, true);
+                await expectApplied(token, id, "when the status is added");
+                await kit.api().Data.save(automatedVisage(id, { conditions, changes: { alpha: EDITED_ALPHA } }), worldActorOf(token));
+                await expectAlpha(token, EDITED_ALPHA);
+                kit.check(isApplied(token, id), "Expected the edited Visage to still be applied.");
+            },
+        },
+        {
+            name: "Switching an automation off removes its Visage",
+            async run(token) {
+                const id = automationId(41);
+                const visage = automatedVisage(id, { conditions: [statusCondition()] });
+                await automate(token, visage);
+                await setStatus(token.actor, true);
+                await expectApplied(token, id, "when the status is added");
+                await kit.api().Data.save({ ...visage, automation: { ...visage.automation, enabled: false } }, worldActorOf(token));
+                await expectRemoved(token, id, "when its automation is switched off");
+                await expectNotApplied(token, id, "afterwards, although the status is still on");
+            },
+        },
+        {
+            name: "A global Visage's automation applies to tokens of any actor",
+            async run(token) {
+                await automateGlobally(automatedVisage(GLOBAL_ID, { label: "Visage Test Global Automation", conditions: [statusCondition()] }));
+                await setStatus(token.actor, true);
+                await expectApplied(token, GLOBAL_ID, "when the status is added");
+                await setStatus(token.actor, false);
+                await expectRemoved(token, GLOBAL_ID, "when the status is taken off");
+            },
+        },
+    ];
+
+    const suite = { title: "Automation", needsCanvas: true, tests: SCENARIOS, beforeAll, beforeEach: fixtures.beforeEach, afterEach, afterAll };
+
+    globalThis.VisageAutomationSuite = {
+        title: suite.title,
+        tests: SCENARIOS.map((scenario) => scenario.name),
+        run: (options) => kit.runSuite(suite, options),
+    };
+
+    // The automated runner sets this flag before injecting the file and calls run() itself.
+    if (!globalThis.VISAGE_TEST_RUNNER) globalThis.VisageAutomationSuite.run().then((report) => kit.printReport(suite.title, report));
+})();

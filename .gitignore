@@ -5,6 +5,7 @@
 /design
 /wiki
 /.venv
+/tests/.env
 
 .eslintcache
 *.iml
