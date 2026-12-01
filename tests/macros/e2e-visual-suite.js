@@ -1,18 +1,28 @@
 /**
- * VISAGE E2E MASTER TEST SUITE
+ * VISAGE E2E VISUAL TEST SUITE
  * Combines dynamic API validation with hardcoded edge-case orchestration.
  * Validates API integrity, Composer mathematical layering, Sequencer delays, Stack Logic, and Edge Cases.
+ *
+ * Requires a token to be selected on the canvas, and a curated Global Visage library
+ * containing the specific masks referenced below (see the id comments in Phase 2).
+ *
+ * Exposed as an async function, runVisageE2EVisualSuite(), returning:
+ *   { skipped: boolean, reason?: string, passed: number, failed: number, results: Array<{name, passed, error?}> }
+ * so it can be run standalone (see the bottom of this file) or invoked from a combined runner.
  */
-(async () => {
-    const api = game.modules.get("visage")?.api;
+const MODULE_ID = "visage";
+
+async function runVisageE2EVisualSuite() {
+    const api = game.modules.get(MODULE_ID)?.api;
     const token = canvas.tokens.controlled[0];
 
-    if (!api) return ui.notifications.error("Visage | Visage API not found!");
-    if (!token) return ui.notifications.warn("Visage | Please select a test token.");
+    if (!api) return { skipped: true, reason: "Visage API not found.", passed: 0, failed: 0, results: [] };
+    if (!token) return { skipped: true, reason: "No token selected on the canvas.", passed: 0, failed: 0, results: [] };
 
-    console.group(`Visage | V4 Master Test Suite Running on: ${token.name}`);
+    console.group(`Visage | 🧪 E2E Visual Suite Running on: ${token.name}`);
     let passed = 0;
     let failed = 0;
+    const results = [];
 
     /**
      * E2E Polling Mechanism:
@@ -42,13 +52,17 @@
             if (success) {
                 console.log(`Visage | ✅ PASS: ${name}`);
                 passed++;
+                results.push({ name, passed: true });
             } else {
-                console.error(`Visage | ❌ FAIL: ${name} (Condition not met after ${maxWait}ms)`);
+                const error = `Condition not met after ${maxWait}ms`;
+                console.error(`Visage | ❌ FAIL: ${name} (${error})`);
                 failed++;
+                results.push({ name, passed: false, error });
             }
         } catch (err) {
             console.error(`Visage | 💥 ERROR: ${name}`, err);
             failed++;
+            results.push({ name, passed: false, error: err.message });
         }
     };
 
@@ -135,7 +149,7 @@
     await assert(
         "Apply Identity Layer (Bear)",
         async () => await api.apply(token.id, maskIdentityBear),
-        () => token.document.getFlag("visage", "identity") === maskIdentityBear && token.document.width === 1.5,
+        () => token.document.getFlag(MODULE_ID, "identity") === maskIdentityBear && token.document.width === 1.5,
     );
 
     await assert(
@@ -187,7 +201,7 @@
             await api.toggleLayer(token.id, maskGhost);
         },
         () => {
-            const stack = token.document.getFlag("visage", "activeStack") || [];
+            const stack = token.document.getFlag(MODULE_ID, "activeStack") || [];
             const ghostLayer = stack.find((l) => l.id === maskGhost);
             return ghostLayer?.disabled === true && token.document.alpha === 1;
         },
@@ -246,8 +260,8 @@
         "Complete Revert to Default State",
         async () => await api.revert(token.id),
         () => {
-            const stack = token.document.getFlag("visage", "activeStack") || [];
-            const identity = token.document.getFlag("visage", "identity");
+            const stack = token.document.getFlag(MODULE_ID, "activeStack") || [];
+            const identity = token.document.getFlag(MODULE_ID, "identity");
             const currentRingEnabled = token.document.ring?.enabled ?? false;
 
             return (
@@ -263,9 +277,27 @@
         },
     );
 
-    console.log(`Visage | 🏁 TEST SUITE COMPLETE | Passed: ${passed} | Failed: ${failed}`);
+    console.log(`Visage | 🏁 E2E Visual Suite Complete | Passed: ${passed} | Failed: ${failed}`);
     console.groupEnd();
 
-    if (failed === 0) ui.notifications.info("Visage | Master Test Suite: All tests passed!");
-    else ui.notifications.error(`Visage | Master Test Suite: ${failed} tests failed. Check console.`);
-})();
+    return { skipped: false, passed, failed, results };
+}
+
+// ============================================================
+// Standalone entry point. This macro can also be invoked by another macro (e.g. a
+// combined-suite launcher) via: game.macros.getName("Visage: E2E Visual Suite").execute({ silent: true })
+// Foundry injects `scope` into every script macro automatically (empty object if none was passed).
+// ============================================================
+const outcome = await runVisageE2EVisualSuite();
+
+if (!scope?.silent) {
+    if (outcome.skipped) {
+        ui.notifications.warn(`Visage | E2E Visual Suite skipped: ${outcome.reason}`);
+    } else if (outcome.failed === 0) {
+        ui.notifications.info("Visage | E2E Visual Suite: All tests passed!");
+    } else {
+        ui.notifications.error(`Visage | E2E Visual Suite: ${outcome.failed} tests failed. Check console.`);
+    }
+}
+
+return outcome;

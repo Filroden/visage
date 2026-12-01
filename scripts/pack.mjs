@@ -1,4 +1,3 @@
-import { compilePack } from "@foundryvtt/foundryvtt-cli";
 import { copyFiles } from "./copy.mjs";
 import fs from "fs";
 
@@ -11,11 +10,16 @@ copyFiles(
     "./dist",
     ["js", "json", "css", "hbs", "svg", "md", "html"],
     [],
-    ["dist", "node_modules", ".git", ".github", "scripts"],
+    // Folders that are never part of the module: build and test tooling, internal notes, the wiki
+    // checkout and a Python virtual environment used by the video tooling. Names match at any depth.
+    // The release workflow packs a fresh checkout where some of these are absent, but a local pack
+    // would otherwise copy any of their .js, .json or .md files into dist.
+    ["dist", "node_modules", ".git", ".github", "scripts", "tests", ".venv", "design", "wiki"],
     [
         "package.json",
         "package-lock.json",
-        "GEMINI.md",
+        "eslint.config.js",
+        "E2E-test-macro.js",
         ".DS_Store",
         ".gitignore",
         ".gitattributes",
