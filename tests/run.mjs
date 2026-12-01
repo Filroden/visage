@@ -1,6 +1,8 @@
 // Runs the Visage integration test suites in one or more Foundry worlds: token behaviour
 // (tests/visage-suite.js), appearance (tests/appearance-suite.js), automation
-// (tests/automation-suite.js), then data and migration (tests/data-suite.js).
+// (tests/automation-suite.js), players and permissions (tests/players-suite.js), then data and
+// migration (tests/data-suite.js). The players suite works through a second browser session joined
+// as a player, which the runner opens the first time a suite asks for it.
 //
 //   npm test                                   the world that is already launched
 //   npm run test:all                           each of the three test worlds in turn
@@ -16,7 +18,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { FOUNDRY_URL, ensureWorld, joinWorld, serverStatus } from "./lib/foundry.mjs";
+import { FOUNDRY_URL, PLAYER_USER, ensureWorld, joinAsPlayer, joinWorld, serverStatus } from "./lib/foundry.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RESULTS_DIR = join(HERE, "..", "design", "test-results");
@@ -34,6 +36,7 @@ const SUITES = [
     { file: "visage-suite.js", global: "VisageTestSuite" },
     { file: "appearance-suite.js", global: "VisageAppearanceSuite" },
     { file: "automation-suite.js", global: "VisageAutomationSuite" },
+    { file: "players-suite.js", global: "VisagePlayersSuite" },
     { file: "data-suite.js", global: "VisageDataSuite" },
 ].map((suite) => ({ ...suite, source: read(suite.file) }));
 
@@ -84,15 +87,58 @@ const MENTIONS_VISAGE = /visage/i;
  * modules/visage/ means Visage's code was involved). Errors from Foundry or other packages that
  * never touch Visage are left out, so they don't bury the ones that matter.
  */
-function watchConsole(page) {
-    const messages = [];
+function watchConsole(page, messages = [], prefix = "") {
     page.on("console", (message) => {
-        if (message.type() === "error" && MENTIONS_VISAGE.test(message.text())) messages.push(message.text());
+        if (message.type() === "error" && MENTIONS_VISAGE.test(message.text())) messages.push(`${prefix}${message.text()}`);
     });
     page.on("pageerror", (error) => {
-        if (MENTIONS_VISAGE.test(`${error.message}\n${error.stack ?? ""}`)) messages.push(error.message);
+        if (MENTIONS_VISAGE.test(`${error.message}\n${error.stack ?? ""}`)) messages.push(`${prefix}${error.message}`);
     });
     return messages;
+}
+
+/**
+ * A second browser session joined as the player, for tests of what a player can and can't do. It
+ * is opened the first time a suite asks for it, so runs without player tests don't need the player
+ * user. The shared helpers are loaded into it too, so player-side code can use VisageTestKit.
+ * Its console errors are recorded with the GM's, marked with the player's name.
+ */
+function playerSession(browser, consoleErrors) {
+    let opening = null;
+    let context = null;
+
+    async function open() {
+        context = await browser.newContext({ viewport: VIEWPORT });
+        const page = await context.newPage();
+        watchConsole(page, consoleErrors, `[${PLAYER_USER}] `);
+        await joinAsPlayer(page);
+        page.setDefaultTimeout(SUITE_TIMEOUT_MS);
+        await page.addScriptTag({ content: HELPERS_SOURCE });
+        return page;
+    }
+
+    return {
+        page: () => (opening ??= open()),
+        close: () => context?.close(),
+    };
+}
+
+/**
+ * Lets suites in the GM's page run code as the player: the GM's page calls
+ * visageRunAsPlayer(source, args), where source is a function's source text. The function runs in
+ * the player's page with args, and its (serialisable) result is returned to the GM's page.
+ */
+async function exposePlayer(page, player) {
+    await page.exposeFunction("visageRunAsPlayer", async (source, args) => {
+        const playerPage = await player.page();
+        return playerPage.evaluate(
+            ({ code, input }) => {
+                const fn = new Function(`return (${code});`)();
+                return fn(input);
+            },
+            { code: source, input: args },
+        );
+    });
 }
 
 /** Joins the world and loads the shared helpers and the system profile into the page. */
@@ -128,12 +174,16 @@ async function inWorld(browser, worldId, work) {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     const consoleErrors = watchConsole(page);
+    const player = playerSession(browser, consoleErrors);
     try {
+        await exposePlayer(page, player);
         await prepareWorld(page, worldId);
         return { world: worldId, ...(await work(page)), consoleErrors };
     } catch (error) {
         return { world: worldId, error: error.message, consoleErrors };
     } finally {
+        // The player leaves first, so the next world can be launched without anyone in this one
+        await player.close();
         await context.close();
     }
 }

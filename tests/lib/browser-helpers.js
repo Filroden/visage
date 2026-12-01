@@ -9,7 +9,8 @@
  * - fixtures: temporary actors, tokens and a dedicated test scene, with clean-up of anything an
  *   interrupted run left behind;
  * - a small test engine that runs a suite's tests and returns a plain, serialisable report, with
- *   passed, failed and skipped results.
+ *   passed, failed and skipped results;
+ * - running code as a player, through the second browser session the automated runner opens.
  *
  * To run a suite by hand, paste this file, then the system profile for the world's system
  * (optional), then the suite into one Script macro. The automated runner (`npm test`) injects them
@@ -285,8 +286,9 @@
      * @param {Object} options.baseToken - Token data forced on every scenario's token after creation.
      * @param {Object[]} options.visages - `{ id, scope: "local" | "global", label, mode, changes }`.
      * @param {string[]} [options.extraActorNames] - Other actor names a suite creates itself, removed as leftovers.
+     * @param {boolean} [options.activateScene=false] - Also activate the test scene, so players see it.
      */
-    function tokenSuiteFixtures({ actorName, prototypeToken, baseToken, visages, extraActorNames = [] }) {
+    function tokenSuiteFixtures({ actorName, prototypeToken, baseToken, visages, extraActorNames = [], activateScene = false }) {
         async function removeLeftovers() {
             await removeTestScenes();
             for (const name of [actorName, ...extraActorNames]) await removeActorsNamed(name);
@@ -297,7 +299,7 @@
 
         async function beforeAll() {
             await removeLeftovers();
-            const scene = await createTestScene();
+            const scene = await createTestScene({ activate: activateScene });
             const actor = await createActor({ name: actorName, img: prototypeToken.texture?.src, prototypeToken });
             for (const { scope, ...visage } of visages) {
                 await api().Data.save({ category: "Visage Tests", tags: [], ...visage }, scope === "local" ? actor : null);
@@ -332,9 +334,12 @@
 
     /**
      * Leaves and deletes a test scene. The GM returns to the scene they were viewing before the run,
-     * so deleting the test scene never leaves the canvas empty when another scene exists.
+     * so deleting the test scene never leaves the canvas empty when another scene exists. If the
+     * test scene was activated for players, the scene that was active before is activated again.
      */
     async function disposeTestScene(testScene) {
+        const previouslyActive = game.scenes.get(testScene.getFlag(MODULE_ID, TEST_SCENE_FLAG)?.previousActive);
+        if (testScene.active && previouslyActive) await previouslyActive.activate();
         if (canvas.scene?.id === testScene.id) {
             const returnTo = sceneToReturnTo(testScene);
             if (returnTo) {
@@ -353,12 +358,16 @@
     }
 
     /**
-     * Creates the test scene and views it. The scene that was being viewed is recorded on the test
-     * scene itself, so a later run can still return to it if this one is interrupted.
+     * Creates the test scene and views it. The scene that was being viewed (and, when the test
+     * scene is activated, the scene that was active) is recorded on the test scene itself, so a
+     * later run can still put things back if this one is interrupted.
+     * @param {Object} [options]
+     * @param {boolean} [options.activate=false] - Activate the scene, so players are moved to it too.
      * @returns {Promise<Scene>}
      */
-    async function createTestScene() {
+    async function createTestScene({ activate = false } = {}) {
         await removeTestScenes();
+        const previousActive = activate ? (game.scenes.active?.id ?? null) : null;
         const scene = await Scene.implementation.create({
             name: TEST_SCENE_NAME,
             width: TEST_SCENE_WIDTH,
@@ -368,13 +377,44 @@
             grid: { type: foundry.CONST.GRID_TYPES.SQUARE, size: TEST_SCENE_GRID_SIZE },
             environment: { darknessLevel: 0, globalLight: { enabled: true } },
             weather: "",
-            flags: { [MODULE_ID]: { [TEST_SCENE_FLAG]: { returnTo: canvas.scene?.id ?? null } } },
+            flags: { [MODULE_ID]: { [TEST_SCENE_FLAG]: { returnTo: canvas.scene?.id ?? null, previousActive } } },
         });
-        await scene.view();
+        if (activate) await scene.activate();
+        else await scene.view();
         await expectEventually("the test scene to be drawn", () => canvas.ready && canvas.scene?.id === scene.id, () => canvas.scene?.name, {
             timeout: SCENE_READY_TIMEOUT_MS,
         });
         return scene;
+    }
+
+    // ======================================================================
+    // Players
+    // ======================================================================
+
+    /** A player's canvas draws the scene after it's activated, which takes as long as the GM's. */
+    const DRAW_TIMEOUT_MS = SCENE_READY_TIMEOUT_MS;
+
+    /**
+     * Runs a function as the player, in the second browser session the automated runner opens,
+     * and returns its result. The function is sent as source text, so it can only use its one
+     * argument (which must be serialisable, as must its result) and the player's globals,
+     * including this kit. Skips the test when there is no player session (a suite run as a macro).
+     * @param {(args: Object) => *} fn
+     * @param {Object} [args]
+     */
+    async function runAsPlayer(fn, args = {}) {
+        if (typeof globalThis.visageRunAsPlayer !== "function") skip("Player tests need the test runner (npm test), which joins a second session as the player.");
+        return globalThis.visageRunAsPlayer(fn.toString(), args);
+    }
+
+    /** Waits until this client's canvas shows the scene. */
+    const waitForScene = (sceneId) =>
+        expectEventually("the scene to be drawn", () => canvas.ready && canvas.scene?.id === sceneId, () => canvas.scene?.id ?? null, { timeout: DRAW_TIMEOUT_MS });
+
+    /** Waits until this client has drawn the token, and returns it. */
+    async function drawnToken(tokenId) {
+        await expectEventually(`token ${tokenId} to be drawn`, () => Boolean(canvas.tokens?.get(tokenId)), () => null, { timeout: DRAW_TIMEOUT_MS });
+        return canvas.tokens.get(tokenId);
     }
 
     // ======================================================================
@@ -462,7 +502,9 @@
             context = (await suite.beforeAll?.()) ?? {};
             for (const test of selected) report.results.push(await runOne(test, suite, context));
         } catch (error) {
-            report.error = errorMessage(error);
+            // A suite whose fixtures can't be built here (kit.skip in beforeAll) skips every test
+            if (error instanceof SkipSignal) report.results = selected.map((test) => ({ name: test.name, status: "skipped", reason: error.message }));
+            else report.error = errorMessage(error);
         } finally {
             await Promise.resolve(suite.afterAll?.(context)).catch((error) => console.error(`${MODULE_ID} | test clean-up failed`, error));
         }
@@ -568,6 +610,9 @@
         createTestScene,
         disposeTestScene,
         removeTestScenes,
+        runAsPlayer,
+        waitForScene,
+        drawnToken,
         runSuite,
         countResults,
         printReport,
