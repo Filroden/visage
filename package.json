@@ -1,15 +1,17 @@
 {
   "name": "visage",
+  "private": true,
   "type": "module",
   "scripts": {
     "pack": "node scripts/pack.mjs",
-    "foundry-id": "node scripts/foundry-id.mjs"
+    "foundry-id": "node scripts/foundry-id.mjs",
+    "lint": "eslint .",
+    "test": "node tests/run.mjs"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.2",
-    "@foundryvtt/foundryvtt-cli": "3.0.0",
-    "@league-of-foundry-developers/foundry-vtt-types": "^13.340.1",
-    "eslint": "^9.39.2",
-    "globals": "^17.2.0"
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.14.0",
+    "playwright": "^1.65.1"
   }
 }

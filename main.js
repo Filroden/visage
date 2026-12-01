@@ -460,9 +460,11 @@ Hooks.on("renderTokenHUD", (app, html, data) => {
     handleTokenHUD(app, html, data);
 });
 
-// Monitor token updates to capture default state changes or maintain Visage persistence
+// Monitor token updates to capture default state changes or maintain Visage persistence.
+// The handler's return value is passed back to core: false cancels the update, which the
+// interceptor does when it has to replace an update it cannot rewrite in place.
 Hooks.on("preUpdateToken", (document, change, options, userId) => {
-    VisageInterceptor.handlePreUpdate(document, change, options, userId);
+    return VisageInterceptor.handlePreUpdate(document, change, options, userId);
 });
 
 /* -------------------------------------------- */

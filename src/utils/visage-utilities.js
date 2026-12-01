@@ -428,6 +428,9 @@ export class VisageUtilities {
                 localVisages: t.actor?.flags?.visage?.alternateVisages || {},
                 activeStack: t.document.flags?.visage?.activeStack || [],
                 identity: t.document.flags?.visage?.identity || null,
+                // The background snapshot restored when the stack is cleared. Comparing it with
+                // the token's intended default reveals whether the baseline has been overwritten.
+                originalState: t.document.flags?.visage?.originalState || null,
             }));
         }
 

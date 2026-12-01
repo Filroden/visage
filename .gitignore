@@ -4,6 +4,7 @@
 /unpacked
 /design
 /wiki
+/.venv
 
 .eslintcache
 *.iml
