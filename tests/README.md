@@ -42,6 +42,7 @@ Start Foundry first. The runner connects to a running server; it does not start 
 | `npm run test:all` | Runs every test in each of the three test worlds (`character-tracker-test-world`, `pf2e-test`, `dnd5e-test-world`), switching worlds as it goes. |
 | `npm test -- --worlds world-a,world-b` | Runs every test in each listed world. Use the world ids (folder names), not their titles. |
 | `npm test -- --only "move"` | Runs only the tests (in any suite) whose name contains the text. |
+| `npm test -- --suite automation,effects` | Runs only the listed suites, in their usual order: `token`, `appearance`, `automation`, `players`, `effects`, `data`. Useful for a bug that only shows after the tests that run before it in the same suite. Can be combined with `--only`. |
 | `npm test -- --headed` | Shows the browser window. Use it if the canvas fails to start headless, or to watch a run. |
 | `npm test -- --describe` | Runs no tests. Prints each world's actor types, status effect ids, and the hit point and size data paths on a new actor, for writing a system profile. |
 | `npm run release-check` | Runs lint, pack, a check of `dist`, and `test:all`, stopping at the first failure (see below). |
@@ -129,6 +130,7 @@ For a token scenario, add an entry to `SCENARIOS`. Each scenario receives a fres
 - Use the outside-interaction helpers (`moveToken`, `resaveUnchanged`, `resizeExternally`, `retextureExternally`) to reproduce what other code does to a token. Add a helper there for any new kind of interaction.
 - Call `kit.skip(reason)` when a test can't apply in the current world. Calling it in a suite's `beforeAll` skips every test in the suite.
 - To act as the player, call `kit.runAsPlayer(fn, args)`. The function runs in the player's session, so it can only use its argument and the player's globals (including `globalThis.VisageTestKit`); its argument and result must be plain data. Use `kit.drawnToken(tokenId)` there to get the player's copy of a token.
+- Each fixture scenario starts once the canvas has settled: drawn and, when Sequencer is active, set up by Sequencer (which clears every effect on a newly drawn canvas). A scenario that redraws the canvas itself can call `kit.waitForCanvasSettled()` before carrying on.
 - For a bug that has been found but not yet fixed, mark the test with `knownFailure: { systems: ["pf2e"], issue: "what is wrong" }`, listing the systems where it fails (leave out `systems` if it fails in every system). Add `intermittent: true` for a bug that only shows some of the time, so a pass isn't reported as a failure. Remove the mark when the bug is fixed; the runner reports a failure if a marked test passes.
 - If a scenario needs a new Visage, add it to `FIXTURE_VISAGES` with a fixed 16-character id starting `VisageTest`.
 - To check that a scenario leaves nothing behind, record `kit.appearanceOf(token.document)` at the start and finish with `kit.expectAppearance(token, original)`.

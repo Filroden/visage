@@ -308,6 +308,8 @@
         }
 
         async function beforeEach(scenario, { scene, actor }) {
+            // Every scenario starts on a settled canvas, whatever the previous one left drawing
+            await waitForCanvasSettled();
             // A scenario that builds its own actor and token (noToken: true) gets no fixture token
             if (scenario.noToken) return null;
             const token = await createToken(scene, actor, { linked: Boolean(scenario.linked), base: baseToken });
@@ -405,6 +407,64 @@
     async function runAsPlayer(fn, args = {}) {
         if (typeof globalThis.visageRunAsPlayer !== "function") skip("Player tests need the test runner (npm test), which joins a second session as the player.");
         return globalThis.visageRunAsPlayer(fn.toString(), args);
+    }
+
+    // ======================================================================
+    // Canvas settling
+    // ======================================================================
+
+    /**
+     * How long the canvas must stay settled before a scenario starts. A scene update made in the
+     * previous scenario's clean-up (its weather, say) can start a redraw a moment after the update
+     * returns, so one settled reading isn't enough.
+     */
+    const CANVAS_QUIET_MS = 250;
+
+    /**
+     * Tracks whether this client's canvas is being drawn, or (with Sequencer active) has been drawn
+     * but not yet set up by Sequencer. Sequencer sets up a drawn canvas 100 to 450ms after
+     * canvasReady, destroys every effect on it while doing so (without its endedSequencerEffect
+     * hook), then fires sequencerEffectManagerReady. An effect played in that gap is lost, and the
+     * automation engine watches no tokens while the canvas is being drawn, so a scenario that
+     * starts during either gap fails for reasons that have nothing to do with it.
+     *
+     * The hooks are registered once per page and the state is kept on globalThis, because the
+     * runner loads this kit again before every suite.
+     */
+    function canvasWatch() {
+        if (!globalThis.__visageCanvasWatch) {
+            const watch = { drawing: false, awaitingSequencer: false };
+            Hooks.on("canvasTearDown", () => {
+                watch.drawing = true;
+            });
+            Hooks.on("canvasReady", () => {
+                watch.drawing = false;
+                watch.awaitingSequencer = Boolean(game.modules.get("sequencer")?.active);
+            });
+            Hooks.on("sequencerEffectManagerReady", () => {
+                watch.awaitingSequencer = false;
+            });
+            globalThis.__visageCanvasWatch = watch;
+        }
+        return globalThis.__visageCanvasWatch;
+    }
+    canvasWatch();
+
+    const canvasSettled = () => {
+        const watch = canvasWatch();
+        return canvas.ready && !watch.drawing && !watch.awaitingSequencer;
+    };
+
+    /**
+     * Waits until this client's canvas is drawn and (with Sequencer active) set up by Sequencer,
+     * and has stayed that way for CANVAS_QUIET_MS.
+     */
+    async function waitForCanvasSettled() {
+        const reading = () => ({ ready: canvas.ready, ...canvasWatch() });
+        do {
+            await expectEventually("the canvas to finish drawing", canvasSettled, reading, { timeout: DRAW_TIMEOUT_MS });
+            await sleep(CANVAS_QUIET_MS);
+        } while (!canvasSettled());
     }
 
     /** Waits until this client's canvas shows the scene. */
@@ -626,6 +686,7 @@
         removeTestScenes,
         runAsPlayer,
         waitForScene,
+        waitForCanvasSettled,
         showScene,
         drawnToken,
         runSuite,

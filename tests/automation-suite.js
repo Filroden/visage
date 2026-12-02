@@ -11,7 +11,8 @@
  * - attribute conditions: every number operator, percentages (with an explicit denominator path and
  *   with the `.value` to `.max` default), text and true/false values, and the profile's hit points;
  * - events: combat, targeting, facing, elevation, global light, darkness, regions, time of day
- *   (including Visage's own calendar settings), weather and visibility;
+ *   (including Visage's own calendar settings), weather and visibility (including a token hidden
+ *   while the canvas is being drawn);
  * - combining conditions with AND and OR, disabled conditions, priority between Visages that trigger
  *   together, rapid changes, edits to an active automated Visage, switching an automation off,
  *   linked tokens and global Visages.
@@ -53,6 +54,9 @@
 
     /** How long to wait before checking that the engine has not done something. */
     const QUIET_PERIOD_MS = 1000;
+
+    /** How long a canvas.draw() call may take to start (the canvas stops being ready). */
+    const REDRAW_START_TIMEOUT_MS = 2000;
 
     /** Values used by the attribute scenarios. */
     const THRESHOLD = 10;
@@ -236,8 +240,9 @@
     }
 
     /**
-     * Whether the engine is watching the token, what it last recorded about its visibility, and
-     * whether the token's actor (its own copy, for an unlinked token) has any automated Visage.
+     * Whether the engine is watching the token, how long ago it recorded the token being hidden or
+     * shown, and whether the token's actor (its own copy, for an unlinked token) has any automated
+     * Visage.
      */
     async function engineRecordOf(token) {
         await automationEngine();
@@ -250,14 +255,104 @@
         // Read straight from the flags: VisageData's getters can write a repaired copy back, and a
         // write here would itself make the engine rebuild its list of watched tokens
         const stored = token.actor?.flags?.[MODULE_ID]?.alternateVisages ?? {};
-        const actorRules = Object.values(stored)
-            .filter((v) => v?.automation?.enabled && !v.deleted)
-            .map((v) => v.id);
+        const automated = Object.values(stored).filter((v) => v?.automation?.enabled && !v.deleted);
+        const actorRules = automated.map((v) => v.id);
+        // How long ago each rule was saved, beside how long ago the engine last recorded the token
+        // being hidden or shown: a visibility rule only fires for a change made after its save
+        const msSinceRuleSaved = Object.fromEntries(automated.map((v) => [v.id, v.updated ? Date.now() - v.updated : null]));
         const registry = running._registry;
+        const known = running._visibility?.get(token.id);
+        const visibility = known ? { hidden: known.hidden, msSinceChange: known.changedAt ? Date.now() - known.changedAt : null } : null;
         const record = registry.get(token.id);
-        if (!record) return { watched: false, watchedTokens: registry.size, actorRules };
-        const age = record._visibilityChangedAt ? Date.now() - record._visibilityChangedAt : null;
-        return { watched: true, rules: record.visages.length, actorRules, lastHidden: record._lastVisibilityState, msSinceVisibilityChange: age };
+        if (!record) return { watched: false, watchedTokens: registry.size, actorRules, msSinceRuleSaved, visibility };
+        return { watched: true, rules: record.visages.length, actorRules, msSinceRuleSaved, hidden: token.document.hidden, visibility };
+    }
+
+    /**
+     * Records, until the scenario ends, every time the running engine rebuilds its list of watched
+     * tokens: when (ms since recording started), the first lines of the call path that asked for
+     * it, whether the canvas was ready and the token placed, the token's own automated Visages read
+     * straight from its flags, whether the engine watched the token and how many tokens it watched
+     * afterwards, and any error the rebuild threw. The rebuild clears the list before refilling it,
+     * so an error part way through leaves it empty or part-built, and Foundry's hook runner only
+     * logs such an error to the console.
+     *
+     * Actor flag updates, Visage data changes and the token's visibility changes are recorded too,
+     * so the order can be read. These hooks were registered after the engine's own, so each is
+     * recorded after the engine has handled it.
+     *
+     * The rebuild is wrapped on the running engine (its own calls go through `this.buildRegistry`,
+     * so the wrapper sees them all) and the original is put back when the scenario ends.
+     * @returns {Promise<() => Object[]>} Reads the record.
+     */
+    async function startRegistryLog(token) {
+        const running = await automationEngine();
+        const log = [];
+        if (!running) return () => log;
+
+        const started = performance.now();
+        const ms = () => Math.round(performance.now() - started);
+        const callPath = () =>
+            (new Error().stack ?? "")
+                .split("\n")
+                .slice(3, 9)
+                .map((line) => line.trim());
+        const ownRules = () =>
+            Object.values(token.actor?.flags?.[MODULE_ID]?.alternateVisages ?? {})
+                .filter((v) => v?.automation?.enabled && !v.deleted)
+                .map((v) => v.id);
+
+        const original = running.buildRegistry;
+        running.buildRegistry = function (...args) {
+            const entry = { event: "rebuild", ms: ms(), calledFrom: callPath(), canvasReady: canvas.ready, tokenPlaced: Boolean(canvas.tokens.get(token.id)), ownRules: ownRules() };
+            try {
+                return original.apply(this, args);
+            } catch (error) {
+                entry.error = String(error?.stack ?? error)
+                    .split("\n")
+                    .slice(0, 4)
+                    .join(" | ");
+                throw error;
+            } finally {
+                entry.watchedAfter = running._registry.has(token.id);
+                entry.watchedTokens = running._registry.size;
+                log.push(entry);
+            }
+        };
+
+        const hooks = [
+            [
+                "updateActor",
+                Hooks.on("updateActor", (actor, changes) => {
+                    if (foundry.utils.hasProperty(changes, `flags.${MODULE_ID}`)) log.push({ event: "actor flags updated", ms: ms(), tokenActor: actor.isToken, ownRules: ownRules() });
+                }),
+            ],
+            [
+                "updateToken",
+                Hooks.on("updateToken", (doc, changes) => {
+                    if (doc.id !== token.id) return;
+                    const stackChanged = foundry.utils.hasProperty(changes, `flags.${MODULE_ID}.activeStack`);
+                    if (!("hidden" in changes || "delta" in changes || stackChanged)) return;
+                    const known = running._visibility?.get(token.id);
+                    log.push({
+                        event: "token updated",
+                        ms: ms(),
+                        keys: Object.keys(changes),
+                        hidden: "hidden" in changes ? changes.hidden : undefined,
+                        stack: stackChanged ? (doc.getFlag(MODULE_ID, "activeStack") ?? []).map((layer) => layer.id) : undefined,
+                        watched: running._registry.has(token.id),
+                        engineVisibility: known ? { hidden: known.hidden, msSinceChange: known.changedAt ? Date.now() - known.changedAt : null } : null,
+                    });
+                }),
+            ],
+            ["visageDataChanged", Hooks.on("visageDataChanged", () => log.push({ event: "visage data changed", ms: ms() }))],
+        ];
+
+        onCleanUp(() => {
+            running.buildRegistry = original;
+            for (const [hook, id] of hooks) Hooks.off(hook, id);
+        });
+        return () => log;
     }
 
     /** What the global light condition reads from the scene the canvas shows. */
@@ -287,9 +382,10 @@
     const expectAlpha = (token, alpha) =>
         kit.expectEventually(`the token's opacity to be ${alpha}`, () => kit.closeTo(token.document.alpha, alpha), () => token.document.alpha, { timeout: AUTOMATION_TIMEOUT_MS });
 
-    async function expectNotApplied(token, id, when) {
+    /** @param {() => Object} [details] - Extra facts for the failure message. */
+    async function expectNotApplied(token, id, when, details = () => ({})) {
         await kit.sleep(QUIET_PERIOD_MS);
-        kit.check(!isApplied(token, id), `Expected ${id} not to be applied ${when}; observed ${kit.describe({ stack: stackIds(token) })}`);
+        kit.check(!isApplied(token, id), `Expected ${id} not to be applied ${when}; observed ${kit.describe({ stack: stackIds(token), ...details() })}`);
     }
 
     async function expectStillApplied(token, id, when) {
@@ -763,12 +859,9 @@
         },
         {
             name: "Visibility: applies when the token is hidden and is removed when it's shown",
-            // The engine sometimes isn't watching the token for a while after the rule is saved. A
-            // hide in that time is missed, and when the engine starts watching, the token is taken
-            // to have been hidden already, so the rule doesn't fire until it's hidden again.
-            knownFailure: { intermittent: true, issue: "After a rule is saved, the engine can take a while to start watching an unlinked token, and changes in that time are missed." },
             async run(token) {
                 const id = automationId(29);
+                const registryLog = await startRegistryLog(token);
                 await automate(token, automatedVisage(id, { conditions: [eventCondition("visibility")] }));
                 await expectNotApplied(token, id, "while the token is visible");
                 const beforeHiding = await engineRecordOf(token);
@@ -777,7 +870,7 @@
                 await kit.expectEventually(
                     `${id} to be applied when the token is hidden`,
                     () => isApplied(token, id),
-                    () => ({ stack: stackIds(token), engineBeforeHiding: beforeHiding, engineAfterHiding: afterHiding, engineNow: engineRecordSync(token) }),
+                    () => ({ stack: stackIds(token), engineBeforeHiding: beforeHiding, engineAfterHiding: afterHiding, engineNow: engineRecordSync(token), registry: registryLog() }),
                     { timeout: AUTOMATION_TIMEOUT_MS },
                 );
                 await setHidden(token, false);
@@ -786,12 +879,9 @@
         },
         {
             name: "Visibility: hiding a token straight after saving the rule applies the Visage",
-            // The engine sometimes isn't watching the token for a while after the rule is saved. A
-            // hide in that time is missed, and when the engine starts watching, the token is taken
-            // to have been hidden already, so the rule doesn't fire until it's hidden again.
-            knownFailure: { intermittent: true, issue: "After a rule is saved, the engine can take a while to start watching an unlinked token, and changes in that time are missed." },
             async run(token) {
                 const id = automationId(42);
+                const registryLog = await startRegistryLog(token);
                 await automate(token, automatedVisage(id, { conditions: [eventCondition("visibility")] }));
                 const beforeHiding = await engineRecordOf(token);
                 await setHidden(token, true);
@@ -799,9 +889,29 @@
                 await kit.expectEventually(
                     `${id} to be applied when the token is hidden`,
                     () => isApplied(token, id),
-                    () => ({ stack: stackIds(token), engineBeforeHiding: beforeHiding, engineAfterHiding: afterHiding }),
+                    () => ({ stack: stackIds(token), engineBeforeHiding: beforeHiding, engineAfterHiding: afterHiding, engineNow: engineRecordSync(token), registry: registryLog() }),
                     { timeout: AUTOMATION_TIMEOUT_MS },
                 );
+            },
+        },
+        {
+            name: "Visibility: a token hidden while the canvas is being drawn applies the Visage once it's drawn",
+            async run(token) {
+                // The engine watches no tokens while the canvas is being drawn (its list is rebuilt
+                // on canvasReady), so it has to learn afterwards that the token was hidden in that
+                // time, rather than take it to have been hidden all along. The rule is saved during
+                // the draw too, as a save is what used to leave the list empty.
+                const id = automationId(45);
+                const redraw = canvas.draw();
+                await kit.expectEventually("the canvas to start drawing", () => !canvas.ready, () => ({ ready: canvas.ready }), { timeout: REDRAW_START_TIMEOUT_MS });
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("visibility")] }));
+                await setHidden(token, true);
+                kit.check(!canvas.ready, "Expected to hide the token before the canvas finished drawing, but it had already finished, so this run checked nothing.");
+                await redraw;
+                const redrawn = await kit.drawnToken(token.id);
+                await expectApplied(redrawn, id, "after the canvas is drawn");
+                await setHidden(redrawn, false);
+                await expectRemoved(redrawn, id, "when the token is shown");
             },
         },
         {
@@ -810,9 +920,10 @@
                 // The engine only reacts to the token being hidden, not to it being hidden already,
                 // so saving the rule doesn't change every hidden token on the scene at once.
                 const id = automationId(30);
+                const registryLog = await startRegistryLog(token);
                 await setHidden(token, true);
                 await automate(token, automatedVisage(id, { conditions: [eventCondition("visibility")] }));
-                await expectNotApplied(token, id, "to a token that was hidden before the rule was saved");
+                await expectNotApplied(token, id, "to a token that was hidden before the rule was saved", () => ({ engineNow: engineRecordSync(token), registry: registryLog() }));
                 await setHidden(token, false);
                 await setHidden(token, true);
                 await expectApplied(token, id, "when the token is hidden again");

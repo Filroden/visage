@@ -2,6 +2,13 @@ import { VisageData } from "../data/visage-data.js";
 import { MODULE_ID } from "./visage-constants.js";
 
 /**
+ * How recently a token must have been hidden or shown for a visibility rule to apply to it. A
+ * token that was already hidden (or visible) for longer is left alone, so saving a rule doesn't
+ * change every matching token on the scene at once.
+ */
+const VISIBILITY_CHANGE_WINDOW_MS = 3000;
+
+/**
  * The Visage Automation Engine (Watcher).
  * A singleton responsible for listening to game state changes and
  * automatically applying or removing Visages based on defined conditions.
@@ -22,6 +29,21 @@ export class VisageAutomation {
     static _lastEvaluatedMinute = null;
 
     /**
+     * Each token's last known visibility, and when it last changed (Date.now(), or 0 if it hasn't
+     * changed since the engine first saw the token). Kept for every token on the canvas, watched
+     * or not, and apart from the registry, because the registry is cleared and refilled on every
+     * rebuild and comes back empty while the canvas is being drawn: a token hidden in that time
+     * would otherwise be taken to have been hidden all along once the engine starts watching it,
+     * and its visibility rule would not fire.
+     *
+     * A change is only recorded when the visibility differs from the last known value. Some game
+     * systems send token updates that repeat `hidden` without changing it (when the actor
+     * changes, for example), and those must not count as the token being hidden again.
+     * Structure: Map<tokenId, { hidden: boolean, changedAt: number }>
+     */
+    static _visibility = new Map();
+
+    /**
      * Initializes the Automation Engine.
      * Called once during the `ready` hook.
      */
@@ -32,7 +54,10 @@ export class VisageAutomation {
         // 1. Registry Maintenance Hooks
         Hooks.on("canvasReady", () => this._sweepRegistry());
         Hooks.on("createToken", () => this._sweepRegistry());
-        Hooks.on("deleteToken", (token) => this._registry.delete(token.id));
+        Hooks.on("deleteToken", (token) => {
+            this._registry.delete(token.id);
+            this._visibility.delete(token.id);
+        });
         Hooks.on("visageDataChanged", () => this._sweepRegistry());
 
         // 2. Data Observation Hooks
@@ -71,6 +96,7 @@ export class VisageAutomation {
         const globalAutomations = VisageData.globals.filter((v) => !v.deleted && v.automation?.enabled && v.automation?.conditions?.length > 0);
 
         for (const token of canvas.tokens.placeables) {
+            this._noteKnownVisibility(token.document);
             if (!token.actor) continue;
 
             const localVisages = VisageData.getLocal(token.actor);
@@ -87,11 +113,32 @@ export class VisageAutomation {
                     actorId: token.actor.id,
                     visages: combinedAutomations,
                     _lastRegionState: oldRecord ? oldRecord._lastRegionState : undefined,
-                    _lastVisibilityState: oldRecord?._lastVisibilityState !== undefined ? oldRecord._lastVisibilityState : token.document.hidden,
-                    _visibilityChangedAt: oldRecord ? oldRecord._visibilityChangedAt : 0,
                 });
             }
         }
+    }
+
+    /**
+     * Records a token's visibility the first time the engine sees it, without counting that as a
+     * change (see _visibility).
+     * @param {TokenDocument} tokenDoc
+     * @private
+     */
+    static _noteKnownVisibility(tokenDoc) {
+        if (!this._visibility.has(tokenDoc.id)) this._visibility.set(tokenDoc.id, { hidden: tokenDoc.hidden, changedAt: 0 });
+    }
+
+    /**
+     * Records a token's visibility after an update, with the time if it changed. A token the
+     * engine hasn't seen before (one created while the canvas was being drawn, say) counts as
+     * changed, since the update may be the change that matters.
+     * @param {TokenDocument} tokenDoc
+     * @private
+     */
+    static _recordVisibility(tokenDoc) {
+        const known = this._visibility.get(tokenDoc.id);
+        if (known?.hidden === tokenDoc.hidden) return;
+        this._visibility.set(tokenDoc.id, { hidden: tokenDoc.hidden, changedAt: Date.now() });
     }
 
     /**
@@ -180,6 +227,9 @@ export class VisageAutomation {
     }
 
     static _onUpdateToken(tokenDoc, changes, _options, _userId) {
+        // Recorded before anything else, for watched and unwatched tokens alike (see _visibility)
+        if ("hidden" in changes) this._recordVisibility(tokenDoc);
+
         // Cache Refresh: Unlinked tokens saving Local Visages
         // Strictly isolated to prevent infinite loops from activeStack mutations
         if (foundry.utils.hasProperty(changes, `flags.${MODULE_ID}.alternateVisages`)) {
@@ -219,13 +269,6 @@ export class VisageAutomation {
         const registryEntry = this._registry.get(tokenDoc.id);
         const previousRegionIds = registryEntry._lastRegionState ?? currentRegionIds;
         registryEntry._lastRegionState = currentRegionIds;
-
-        // Visibility Cache for Edge-Tracking
-        const currentVisibility = tokenDoc.hidden;
-        if (registryEntry._lastVisibilityState !== undefined && registryEntry._lastVisibilityState !== currentVisibility) {
-            registryEntry._visibilityChangedAt = Date.now();
-        }
-        registryEntry._lastVisibilityState = currentVisibility;
 
         // 3. Evaluation Routing
         if (currentRegionIds !== previousRegionIds) {
@@ -338,11 +381,10 @@ export class VisageAutomation {
         const queue = { apply: [], remove: [] };
         const refreshSet = new Set();
         const metIdentities = [];
-        const record = this._registry.get(token.id); // Fetch the registry cache
 
         for (const visage of visages) {
             const isActive = await VisageApi.isActive(token.id, visage.id);
-            const hasMetConditions = this._checkConditions(token.actor, token, visage.automation, record, isActive);
+            const hasMetConditions = this._checkConditions(token.actor, token, visage.automation, visage.updated ?? 0, isActive);
 
             if (hasMetConditions === null) continue;
 
@@ -429,14 +471,19 @@ export class VisageAutomation {
 
     /**
      * Checks if a visage's conditions are met. Returns null if no valid conditions exist.
+     * @param {Actor} actor
+     * @param {Token} token
+     * @param {Object} auto - The visage's automation settings.
+     * @param {number} savedAt - When the visage was last saved (its `updated` time), or 0.
+     * @param {boolean} isActive - Whether the visage is applied to the token.
      */
-    static _checkConditions(actor, token, auto, record, isActive) {
+    static _checkConditions(actor, token, auto, savedAt, isActive) {
         const results = [];
         for (const cond of auto.conditions) {
             if (cond.disabled) continue;
             if (cond.type === "attribute") results.push(this._evalAttribute(actor, cond));
             else if (cond.type === "status") results.push(this._evalStatus(actor, cond));
-            else if (cond.type === "event") results.push(this._evalEvent(token, cond, record, isActive));
+            else if (cond.type === "event") results.push(this._evalEvent(token, cond, savedAt, isActive));
         }
 
         if (results.length === 0) return null;
@@ -653,7 +700,7 @@ export class VisageAutomation {
      * @param {Object} condition - The condition configuration.
      * @returns {boolean} True if the condition is met.
      */
-    static _evalEvent(token, condition, record, isActive) {
+    static _evalEvent(token, condition, savedAt, isActive) {
         switch (condition.eventId) {
             case "combat":
                 return this._evalCombatEvent(token, condition);
@@ -674,7 +721,7 @@ export class VisageAutomation {
             case "weather":
                 return this._evalWeatherEvent(condition);
             case "visibility":
-                return this._evalVisibilityEvent(token, condition, record, isActive);
+                return this._evalVisibilityEvent(token, condition, savedAt, isActive);
             default:
                 return false;
         }
@@ -751,19 +798,33 @@ export class VisageAutomation {
         return condition.operator === "active" ? isMatch : !isMatch;
     }
 
-    static _evalVisibilityEvent(token, condition, record, isActive) {
+    /**
+     * Whether the token's visibility meets the condition. An inactive visage only applies on a
+     * change: the token must have been hidden or shown within VISIBILITY_CHANGE_WINDOW_MS, and
+     * after the visage was last saved. Without the second rule, a token hidden a moment before
+     * its rule was saved would be changed by the save. A change in the same millisecond as the
+     * save counts as before it: the save time is taken when the save starts, so a token hidden
+     * just before can share its millisecond. The change time comes from
+     * _visibility, so a change made before the engine started watching the token (while
+     * the canvas was being drawn, say) still counts.
+     *
+     * The saved time is the saving client's clock, so it assumes clocks agree to within a moment;
+     * only a change in the second or two around a save could be judged on the wrong side of it.
+     * @param {Token} token
+     * @param {Object} condition
+     * @param {number} savedAt - When the visage was last saved, or 0.
+     * @param {boolean} isActive - Whether the visage is applied to the token.
+     * @private
+     */
+    static _evalVisibilityEvent(token, condition, savedAt, isActive) {
         const isHidden = token.document.hidden;
         const wantsHidden = condition.operator === "active";
         const isMet = wantsHidden ? isHidden : !isHidden;
 
-        // --- EDGE TRACKING ---
-        // Suppress the initial wave: if the Visage isn't currently active on the token,
-        // ONLY allow it to apply if the token explicitly toggled its visibility within the last 3000ms.
-        if (isMet && !isActive && record) {
-            const timeSinceChange = Date.now() - (record._visibilityChangedAt || 0);
-            if (timeSinceChange > 3000) {
-                return false;
-            }
+        if (isMet && !isActive) {
+            const changedAt = this._visibility.get(token.id)?.changedAt ?? 0;
+            const isRecent = Date.now() - changedAt <= VISIBILITY_CHANGE_WINDOW_MS;
+            if (!isRecent || changedAt <= savedAt) return false;
         }
 
         return isMet;
