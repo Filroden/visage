@@ -870,10 +870,6 @@
         // ----- Priority, timing and editing -----
         {
             name: "Priority: when two identities trigger together, the higher priority one is shown and stays shown",
-            // The engine chooses between identities only among those it is about to apply. On the
-            // token's next evaluation the winner is already applied, so the other identity is the
-            // only candidate and replaces it; the two then swap on every evaluation.
-            knownFailure: { issue: "When two automated identities both meet their conditions, they replace each other on every evaluation." },
             async run(token) {
                 const high = automationId(35);
                 const low = automationId(36);
@@ -890,6 +886,28 @@
                 await updateToken(token, { rotation: 90 });
                 await expectStillApplied(token, high, "after the token is evaluated again");
                 await kit.expectTexture(token, HIGH_PRIORITY_TEXTURE);
+            },
+        },
+        {
+            name: "Priority: when the higher priority identity's conditions end, the lower one takes over",
+            async run(token) {
+                const high = automationId(43);
+                const low = automationId(44);
+                await setFlag(token, { value: THRESHOLD });
+                await automate(
+                    token,
+                    automatedVisage(low, { mode: "identity", priority: 1, changes: { texture: { src: LOW_PRIORITY_TEXTURE } }, conditions: [flagCondition("eq", THRESHOLD)] }),
+                    automatedVisage(high, { mode: "identity", priority: 5, changes: { texture: { src: HIGH_PRIORITY_TEXTURE } }, conditions: [statusCondition()] }),
+                );
+                await expectApplied(token, low, "while only its own condition is met");
+                await setStatus(token.actor, true);
+                await expectApplied(token, high, "when its condition is also met");
+                await expectRemoved(token, low, "once the higher priority identity takes over");
+                await kit.expectTexture(token, HIGH_PRIORITY_TEXTURE);
+                await setStatus(token.actor, false);
+                await expectApplied(token, low, "when the higher priority identity's condition ends");
+                await expectRemoved(token, high, "when its condition ends");
+                await kit.expectTexture(token, LOW_PRIORITY_TEXTURE);
             },
         },
         {

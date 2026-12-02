@@ -53,6 +53,8 @@ Each result is `PASS`, `FAIL`, `SKIP` or `KNOWN`:
 
 The runner exits with code 1 if any test fails or a world can't be tested.
 
+`npm test` and `npm run test:all` run `npm run pack` first, so the tests always run the code on the current branch (Foundry loads Visage from `dist`).
+
 When a run switches worlds (`test:all`, `--worlds`), the runner puts the server back as it found it at the end: the world that was running before is launched again, or the server returns to its setup screen if no world was running. Any Foundry window you had open lost its connection when the worlds changed, so refresh it after the run.
 
 Every run also writes a full report to `design/test-results/<time>.json`: each world's system, Foundry and Visage versions, active modules, every result, and any console errors that mention Visage.

@@ -318,20 +318,26 @@ export class VisageAutomation {
         const activeStack = token.document.getFlag(MODULE_ID, "activeStack") || [];
 
         // 1. Build the Transition Queue
-        const { queue, refreshSet } = await this._buildTransitionQueue(token, record.visages, activeStack, VisageApi);
+        const { queue, refreshSet, metIdentities } = await this._buildTransitionQueue(token, record.visages, activeStack, VisageApi);
 
         // 2. Process Transitions
         await this._processRemovals(token, queue.remove, VisageApi);
-        await this._processApplies(token, queue.apply, refreshSet, VisageApi);
+        await this._processApplies(token, queue.apply, refreshSet, VisageApi, metIdentities);
     }
 
     /**
      * Iterates through visages and routes them to the correct transition queue.
+     *
+     * Also returns every identity whose conditions are met and which applies on entry, whether or
+     * not it is already applied. Choosing between identities needs all of them (see
+     * _identityToApply), not only the ones queued to apply.
+     * @returns {Promise<{queue: {apply: Object[], remove: Object[]}, refreshSet: Set<string>, metIdentities: Object[]}>}
      * @private
      */
     static async _buildTransitionQueue(token, visages, activeStack, VisageApi) {
         const queue = { apply: [], remove: [] };
         const refreshSet = new Set();
+        const metIdentities = [];
         const record = this._registry.get(token.id); // Fetch the registry cache
 
         for (const visage of visages) {
@@ -343,11 +349,20 @@ export class VisageAutomation {
             const needsRefresh = isActive && this._checkNeedsRefresh(visage, activeStack);
 
             if (needsRefresh) refreshSet.add(visage.id);
+            if (hasMetConditions && this._appliesAsIdentity(visage)) metIdentities.push(visage);
 
             this._routeToQueue(queue, visage, hasMetConditions, isActive, needsRefresh);
         }
 
-        return { queue, refreshSet };
+        return { queue, refreshSet, metIdentities };
+    }
+
+    /**
+     * Whether a visage is an identity that its automation applies when its conditions are met.
+     * @private
+     */
+    static _appliesAsIdentity(visage) {
+        return visage.mode === "identity" && (visage.automation.onEnter?.action || "apply") === "apply";
     }
 
     /**
@@ -379,15 +394,19 @@ export class VisageAutomation {
 
     /**
      * Processes the apply queue, handling stack priorities, teardowns, and the Highlander Rule.
+     * @param {Token} token
+     * @param {Object[]} applies - Visages queued to apply.
+     * @param {Set<string>} refreshSet - Ids of applied visages whose data has changed since.
+     * @param {Object} VisageApi
+     * @param {Object[]} metIdentities - Every identity whose conditions are met (see _buildTransitionQueue).
      * @private
      */
-    static async _processApplies(token, applies, refreshSet, VisageApi) {
+    static async _processApplies(token, applies, refreshSet, VisageApi, metIdentities) {
         if (applies.length === 0) return;
 
-        const identities = applies.filter((v) => v.mode === "identity");
         const overlays = applies.filter((v) => v.mode !== "identity");
 
-        const winningIdentity = this._resolveWinningIdentity(identities);
+        const winningIdentity = this._identityToApply(applies, metIdentities);
         const sortedOverlays = this._sortOverlays(overlays);
         const finalApplies = winningIdentity ? [winningIdentity, ...sortedOverlays] : sortedOverlays;
 
@@ -441,6 +460,31 @@ export class VisageAutomation {
             const action = auto.onExit?.action || "remove";
             if (queue[action]) queue[action].push(visage);
         }
+    }
+
+    /**
+     * Chooses which queued identity, if any, to apply in this evaluation (the "Highlander Rule":
+     * a token shows one identity at a time).
+     *
+     * The winner is chosen from every identity whose conditions are met, including one that is
+     * already applied, and is applied only if it's queued (not yet applied, or needing a refresh).
+     * Choosing only among the queued identities would break once the winner is applied: on the
+     * token's next evaluation the winner is no longer queued, so a lower priority identity whose
+     * conditions are still met would be the only candidate and replace it, and the two would then
+     * swap on every evaluation. When the winner's conditions end, it is removed before applies are
+     * processed and is no longer met, so the next highest met identity takes over in the same
+     * evaluation.
+     * @param {Object[]} applies - Visages queued to apply.
+     * @param {Object[]} metIdentities - Every identity whose conditions are met.
+     * @returns {Object|null} The identity to apply, or null.
+     * @private
+     */
+    static _identityToApply(applies, metIdentities) {
+        const queued = applies.filter((v) => v.mode === "identity");
+        if (queued.length === 0) return null;
+
+        const winner = this._resolveWinningIdentity(metIdentities);
+        return queued.includes(winner) ? winner : null;
     }
 
     /**
