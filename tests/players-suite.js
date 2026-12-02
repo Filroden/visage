@@ -129,6 +129,24 @@
             { tokenId: token.id, method, layerId: id ?? null },
         );
 
+    /**
+     * What the player's client sees of a token, for failure messages: its stack, and for each
+     * layer whether the player's copy of the token's actor has that Visage and how it's shown to
+     * players. A player's revert keeps the layers hidden from them, which it can only tell from
+     * these, so a layer missing from either one is removed.
+     */
+    const playerViewOf = (token) =>
+        kit.runAsPlayer(
+            async ({ tokenId, moduleId }) => {
+                const playerToken = await globalThis.VisageTestKit.drawnToken(tokenId);
+                const stack = (playerToken.document.getFlag(moduleId, "activeStack") ?? []).map((layer) => layer.id);
+                const stored = playerToken.actor?.flags?.[moduleId]?.alternateVisages ?? {};
+                const layers = Object.fromEntries(stack.map((id) => [id, stored[id] ? { playerVisibility: stored[id].playerVisibility ?? null, deleted: Boolean(stored[id].deleted) } : "not on the player's actor"]));
+                return { stack, layers, actorOwnership: playerToken.actor?.permission ?? null, actorIsToken: Boolean(playerToken.actor?.isToken) };
+            },
+            { tokenId: token.id, moduleId: MODULE_ID },
+        );
+
     const playerAvailableIds = (token) =>
         kit.runAsPlayer(
             async ({ tokenId }) => {
@@ -265,9 +283,13 @@
                 await expectApplied(token, IDS.hidden, "by the GM");
                 kit.check((await playerCalls(token, "apply", IDS.visible)) === true, "Expected the player's apply to succeed.");
                 await expectApplied(token, IDS.visible, "by the player");
+                const playerView = await playerViewOf(token);
                 await playerCalls(token, "revert");
                 await expectRemoved(token, IDS.visible, "by the player's revert");
-                kit.check(isApplied(token, IDS.hidden), `Expected the hidden Visage to survive the player's revert; the stack is ${kit.describe(stackIds(token))}.`);
+                kit.check(
+                    isApplied(token, IDS.hidden),
+                    `Expected the hidden Visage to survive the player's revert; the stack is ${kit.describe(stackIds(token))}. Just before the revert, the player's client saw ${kit.describe(playerView)}.`,
+                );
             },
         },
         {

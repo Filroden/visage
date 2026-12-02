@@ -264,7 +264,6 @@ export class VisageSequencer {
     static async restore(token) {
         this._clearVisualTimeouts(token.id);
         this._revertAudio(token.id);
-        await this._revertLegacyFlags(token);
 
         const stack = token.document.getFlag("visage", "activeStack") || [];
         const identityId = token.document.getFlag("visage", "identity");
@@ -374,6 +373,11 @@ export class VisageSequencer {
     /**
      * Stops all of a token's Visage effects and sounds, on this client and (through Visage's
      * socket channel) every other.
+     *
+     * Effects are ended through Sequencer, which also removes any it stored. Visage never edits a
+     * token's `flags.sequencer` itself: Sequencer 4 keeps stored effects in its own journal (its
+     * 4.0.0 migration moved effects stored on tokens there and deleted the token flag), so
+     * anything left under that flag belongs to another module and isn't Visage's to remove.
      * @param {Token|string} tokenOrId
      * @param {Object} [options]
      * @param {boolean} [options.broadcast=true] - Also tell the other clients. False when every
@@ -387,7 +391,6 @@ export class VisageSequencer {
             await this._revertVisuals(token);
         }
         this._revertAudio(tokenId);
-        await this._revertLegacyFlags(token);
 
         if (broadcast && tokenId) VisageSocket.emit(MESSAGES.allStopped, { tokenId });
     }
@@ -420,8 +423,7 @@ export class VisageSequencer {
 
     /**
      * Another client stopped all of a token's effects: this client ends the copies it may end and
-     * stops its sounds. The legacy flag clean-up is left to the client that reverted, as it
-     * writes to the token.
+     * stops its sounds.
      * @private
      */
     static async _onAllStopped({ tokenId }) {
@@ -503,16 +505,6 @@ export class VisageSequencer {
                     this._stopAudioInstance(soundOrPromise);
                 }
                 this._activeSounds.delete(key);
-            }
-        }
-    }
-
-    static async _revertLegacyFlags(token) {
-        if (token?.document?.flags?.sequencer) {
-            try {
-                await token.document.unsetFlag("sequencer", "effects");
-            } catch (err) {
-                console.debug("Visage | Silently ignoring error removing legacy Sequencer flags.", err);
             }
         }
     }

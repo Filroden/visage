@@ -119,6 +119,9 @@ export class VisageSystems {
                 },
                 { keepId: true },
             );
+            // A copy of an embedded document isn't always prepared when it's made, so prepare it
+            // here: this is what runs PF2e's size rules. Preparing twice does no harm.
+            copy.prepareData();
             return { width: copy.width, height: copy.height, scaleX: copy.texture.scaleX, scaleY: copy.texture.scaleY };
         } catch (err) {
             console.warn("Visage | Could not work out the size PF2e gives the token; restoring the saved size.", err);

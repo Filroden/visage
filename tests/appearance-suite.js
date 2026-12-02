@@ -219,7 +219,24 @@
             snapshotFlags,
             stack: (tokenDoc.getFlag(MODULE_ID, "activeStack") ?? []).map((layer) => layer.id),
             systemOverrides: game.settings.get(MODULE_ID, "allowSystemOverrides"),
+            linkedCopy: linkedCopyFacts(tokenDoc),
         };
+    }
+
+    /**
+     * The size a temporary, unsaved copy of the token with PF2e's size link on comes out at (what
+     * Visage asks PF2e for when it switches the link back on), as made and after preparing its
+     * data explicitly. Reports the error instead if the copy can't be made.
+     */
+    function linkedCopyFacts(tokenDoc) {
+        try {
+            const copy = tokenDoc.clone({ width: 1, height: 1, flags: { pf2e: { linkToActorSize: true, autoscale: true } } }, { keepId: true });
+            const asMade = { width: copy.width, height: copy.height };
+            copy.prepareData();
+            return { asMade, prepared: { width: copy.width, height: copy.height }, flags: copy.flags?.pf2e ?? null, actorSize: copy.actor?.size ?? null };
+        } catch (error) {
+            return { error: String(error?.message ?? error) };
+        }
     }
 
     async function creatureSizeScenario(scene) {

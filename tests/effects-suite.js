@@ -10,8 +10,9 @@
  * It covers:
  * - Sequencer visuals: effects start on apply (named `<tag>|<effect id>` with the layer as their
  *   origin), end on remove, on revert and on switching identity, honour delays and disabled
- *   effects, follow a layer being switched off and on, leave other Sequencer effects alone, and
- *   aren't duplicated on another client, including after that client's canvas reloads;
+ *   effects, follow a layer being switched off and on, leave other Sequencer effects (stored ones
+ *   too) and other modules' Sequencer data alone, and aren't duplicated on another client,
+ *   including after that client's canvas reloads;
  * - Visage sounds: looping sounds start and stop with their layer, fade in and out, stop on revert,
  *   and one-shot sounds end by themselves;
  * - Token Magic FX: filters named `visage-<layer>-<effect>-<n>` are added and removed with their
@@ -58,6 +59,13 @@
     /** Names that Visage never uses, for effects and filters added outside Visage. */
     const OUTSIDE_EFFECT_NAME = "outside-test-effect";
     const OUTSIDE_FILTER_ID = "outside-test-filter";
+
+    /**
+     * Data another module keeps under a token's flags.sequencer.effects (Sequencer 4 itself keeps
+     * stored effects in its own journal). Marked with Sequencer's current flag version, so
+     * Sequencer's start-up migration would leave it alone too; it goes with the test token.
+     */
+    const OUTSIDE_SEQUENCER_FLAG = [["outsideTestEntry", { name: "outside-test-stored", flagVersion: "4.0.0" }]];
 
     const MODULES = { sequencer: "sequencer", tokenMagic: "tokenmagic", dat: "dylans-animated-tokens" };
 
@@ -434,6 +442,40 @@
                     outsideEffects(token).length === 1,
                     `Expected the outside effect to keep playing; observed ${kit.describe(sequencerEffectsOn(token))}. The GM's client recorded: ${kit.describe(readEffectLog())}`,
                 );
+            },
+        },
+        {
+            name: "Sequencer: a revert and a canvas reload leave stored effects and Sequencer data from elsewhere alone",
+            async run(token) {
+                // Sequencer keeps stored (persistent) effects in its own journal. Anything under a
+                // token's flags.sequencer.effects belongs to someone else, and Visage must leave it.
+                requireModule(MODULES.sequencer);
+                const id = await saveVisage(token, 34, { effects: [visual()] });
+                onCleanUp(() => Sequencer.EffectManager.endEffects({ name: OUTSIDE_EFFECT_NAME }));
+                await new Sequence().effect().file(EFFECT_IMAGE).attachTo(token).name(OUTSIDE_EFFECT_NAME).persist().play();
+                await kit.expectEventually("the stored outside effect to be playing", () => outsideEffects(token).length === 1, () => sequencerEffectsOn(token), {
+                    timeout: EFFECT_TIMEOUT_MS,
+                });
+                await token.document.setFlag("sequencer", "effects", OUTSIDE_SEQUENCER_FLAG);
+
+                await kit.applyVisage(token, id);
+                await expectEffects(token, maskTag(id), 1, "for the overlay");
+                await kit.api().revert(token.id);
+                await expectEffects(token, maskTag(id), 0, "after revert");
+                await kit.sleep(QUIET_PERIOD_MS);
+                kit.check(outsideEffects(token).length === 1, `Expected the stored outside effect to keep playing after revert; observed ${kit.describe(sequencerEffectsOn(token))}`);
+                const afterRevert = token.document.getFlag("sequencer", "effects");
+                kit.check(foundry.utils.objectsEqual(afterRevert, OUTSIDE_SEQUENCER_FLAG), `Expected the token's Sequencer data to be left alone after revert; it is ${kit.describe(afterRevert)}`);
+
+                // A canvas reload restores every token's Visage effects, and Sequencer its stored ones
+                await canvas.draw();
+                await kit.waitForCanvasSettled();
+                const redrawn = await kit.drawnToken(token.id);
+                await kit.expectEventually("the stored outside effect to be playing after the canvas reloads", () => outsideEffects(redrawn).length === 1, () => sequencerEffectsOn(redrawn), {
+                    timeout: EFFECT_TIMEOUT_MS,
+                });
+                const afterReload = redrawn.document.getFlag("sequencer", "effects");
+                kit.check(foundry.utils.objectsEqual(afterReload, OUTSIDE_SEQUENCER_FLAG), `Expected the token's Sequencer data to be left alone after the canvas reloads; it is ${kit.describe(afterReload)}`);
             },
         },
         {
