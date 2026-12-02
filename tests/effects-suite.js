@@ -171,7 +171,9 @@
     async function playOutsideEffect(token) {
         onCleanUp(() => Sequencer.EffectManager.endEffects({ name: OUTSIDE_EFFECT_NAME }));
         await new Sequence().effect().file(EFFECT_IMAGE).attachTo(token).name(OUTSIDE_EFFECT_NAME).duration(600000).play();
-        await kit.expectEventually("the outside effect to be playing", () => outsideEffects(token).length === 1, () => sequencerEffectsOn(token), { timeout: EFFECT_TIMEOUT_MS });
+        await kit.expectEventually("the outside effect to be playing", () => outsideEffects(token).length === 1, () => ({ effects: sequencerEffectsOn(token), log: readEffectLog() }), {
+            timeout: EFFECT_TIMEOUT_MS,
+        });
     }
 
     /** Counts the player's copies of the token's effects with this tag. */
@@ -184,6 +186,11 @@
             { tokenId: token.id, prefix: `${tag}|` },
         );
 
+    /**
+     * Waits until the player's client shows this many copies of the token's effects with the tag,
+     * then checks the count holds over a quiet period, so a copy that only shows for a moment (one
+     * attached to a sprite that a canvas redraw is discarding, say) doesn't count.
+     */
     async function expectPlayerEffects(token, tag, count, when) {
         const deadline = performance.now() + EFFECT_TIMEOUT_MS;
         let observed = await playerEffectCount(token, tag);
@@ -192,7 +199,55 @@
             observed = await playerEffectCount(token, tag);
         }
         kit.check(observed === count, `Expected the player's client to show ${count} ${tag} effect(s) ${when}; it shows ${observed}.`);
+        await kit.sleep(QUIET_PERIOD_MS);
+        const settled = await playerEffectCount(token, tag);
+        kit.check(settled === count, `Expected the player's client to keep showing ${count} ${tag} effect(s) ${when}; it showed ${count}, then ${settled}.`);
     }
+
+    /**
+     * Starts recording, on whichever client runs it, every Sequencer effect created and ended whose
+     * name starts with the prefix, with the call path that ended it, so a test can show what removed
+     * an effect. Sequencer announces both through the createSequencerEffect and endedSequencerEffect
+     * hooks. Read the record with readEffectLog; it is replaced each time recording starts.
+     *
+     * It also records the canvas being drawn, Sequencer finishing its set-up of the drawn canvas
+     * and changes to a token's Sequencer flags. Sequencer's set-up destroys every effect on the
+     * canvas without the endedSequencerEffect hook, so an effect that was created, never ended and
+     * is gone after a "sequencer ready" entry was cleared by that set-up.
+     * Written to run as player code too, so it uses only its arguments and globals.
+     */
+    const startEffectLog = ({ prefix }) => {
+        const log = [];
+        const started = performance.now();
+        const nameOf = (effect) => effect?.data?.name ?? "";
+        const entry = (event, effect) => ({ event, name: nameOf(effect), ms: Math.round(performance.now() - started) });
+        const stackLines = () =>
+            (new Error().stack ?? "")
+                .split("\n")
+                .slice(2, 12)
+                .map((line) => line.trim());
+        for (const id of globalThis.__visageEffectLogHooks ?? []) Hooks.off(id.hook, id.id);
+        globalThis.__visageEffectLogHooks = [
+            { hook: "createSequencerEffect", id: Hooks.on("createSequencerEffect", (effect) => nameOf(effect).startsWith(prefix) && log.push(entry("created", effect))) },
+            {
+                hook: "endedSequencerEffect",
+                id: Hooks.on("endedSequencerEffect", (effect) => nameOf(effect).startsWith(prefix) && log.push({ ...entry("ended", effect), stack: stackLines() })),
+            },
+            { hook: "canvasReady", id: Hooks.on("canvasReady", () => log.push(entry("canvas drawn"))) },
+            { hook: "sequencerEffectManagerReady", id: Hooks.on("sequencerEffectManagerReady", () => log.push(entry("sequencer ready"))) },
+            {
+                hook: "updateToken",
+                id: Hooks.on("updateToken", (doc, changes) => {
+                    const flags = changes?.flags ?? {};
+                    if ("sequencer" in flags || "-=sequencer" in flags) log.push({ ...entry("sequencer flags changed"), token: doc.id, stack: stackLines() });
+                }),
+            },
+        ];
+        globalThis.__visageEffectLog = log;
+        return true;
+    };
+
+    const readEffectLog = () => globalThis.__visageEffectLog ?? null;
 
     /** Connects the player before a scenario applies anything, so their client's start-up restore is out of the way. */
     const connectPlayer = (scene) => kit.runAsPlayer(({ sceneId }) => globalThis.VisageTestKit.showScene(sceneId), { sceneId: scene.id });
@@ -213,6 +268,24 @@
 
     const expectSoundStopped = (path, when, timeout = EFFECT_TIMEOUT_MS) =>
         kit.expectEventually(`${path} to stop ${when}`, () => playingSounds(path).length === 0, () => playingSounds(path).map((s) => s.volume), { timeout });
+
+    /**
+     * Waits until the player's client is (or isn't) playing a sound, for up to `timeout` ms, and
+     * returns whether it is. Skips the test if the player's browser hasn't allowed audio.
+     */
+    async function playerHears(path, wanted, timeout = EFFECT_TIMEOUT_MS) {
+        const state = await kit.runAsPlayer(
+            async ({ soundPath, want, wait }) => {
+                const deadline = performance.now() + wait;
+                const playing = () => [...(game.audio.playing?.values?.() ?? [])].some((s) => typeof s.src === "string" && s.src.includes(soundPath) && s.playing);
+                while (playing() !== want && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+                return { playing: playing(), locked: game.audio.locked };
+            },
+            { soundPath: path, want: wanted, wait: timeout },
+        );
+        if (state.locked) kit.skip("The player's browser hasn't allowed audio to play.");
+        return state;
+    }
 
     // ======================================================================
     // Token Magic FX
@@ -347,6 +420,7 @@
                 requireModule(MODULES.sequencer);
                 const identity = await saveVisage(token, 4, { mode: "identity", effects: [visual()] });
                 const overlay = await saveVisage(token, 5, { effects: [visual({ path: SECOND_EFFECT_IMAGE })] });
+                startEffectLog({ prefix: "" });
                 await playOutsideEffect(token);
                 await kit.applyVisage(token, identity);
                 await kit.applyVisage(token, overlay);
@@ -356,7 +430,10 @@
                 await expectEffects(token, BASE_TAG, 0, "after revert");
                 await expectEffects(token, maskTag(overlay), 0, "after revert");
                 await kit.sleep(QUIET_PERIOD_MS);
-                kit.check(outsideEffects(token).length === 1, `Expected the outside effect to keep playing; observed ${kit.describe(sequencerEffectsOn(token))}`);
+                kit.check(
+                    outsideEffects(token).length === 1,
+                    `Expected the outside effect to keep playing; observed ${kit.describe(sequencerEffectsOn(token))}. The GM's client recorded: ${kit.describe(readEffectLog())}`,
+                );
             },
         },
         {
@@ -404,10 +481,6 @@
         },
         {
             name: "Sequencer: another client shows a looping effect once, also after its canvas reloads",
-            // Each client restores Visage's effects when its canvas is drawn, by ending them and
-            // playing them again. Both the ending and the playing reach every client, so the GM
-            // ends up with a second copy each time a player's canvas reloads.
-            knownFailure: { issue: "When another user's canvas reloads, every looping Visage effect is duplicated on the clients that were already showing it." },
             async run(token, { scene }) {
                 requireModule(MODULES.sequencer);
                 await connectPlayer(scene);
@@ -415,17 +488,92 @@
                 await kit.applyVisage(token, id);
                 await expectEffects(token, maskTag(id), 1, "on the GM's client");
                 await expectPlayerEffects(token, maskTag(id), 1, "after the GM applied it");
+                await kit.runAsPlayer(startEffectLog, { prefix: maskTag(id) });
                 // A player joining or changing scene redraws their canvas, which restores Visage's effects
                 await kit.runAsPlayer(async ({ sceneId }) => {
                     await canvas.draw();
                     await globalThis.VisageTestKit.showScene(sceneId);
                 }, { sceneId: scene.id });
-                await expectPlayerEffects(token, maskTag(id), 1, "after the player's canvas reloaded");
+                try {
+                    await expectPlayerEffects(token, maskTag(id), 1, "after the player's canvas reloaded");
+                } catch (error) {
+                    const playerLog = await kit.runAsPlayer(() => globalThis.__visageEffectLog ?? null);
+                    throw new Error(`${error.message} The player's client recorded: ${kit.describe(playerLog)}`);
+                }
                 await kit.sleep(QUIET_PERIOD_MS);
                 const onGm = effectsTagged(token, maskTag(id)).length;
                 kit.check(onGm === 1, `Expected the GM's client to still show the effect once after the player's reload; it shows ${onGm}.`);
                 await kit.removeVisage(token, id);
                 await expectPlayerEffects(token, maskTag(id), 0, "after the GM removed it");
+            },
+        },
+
+        {
+            name: "Sequencer: after the GM's canvas reloads, both clients still show a looping effect once",
+            async run(token, { scene }) {
+                requireModule(MODULES.sequencer);
+                await connectPlayer(scene);
+                const id = await saveVisage(token, 29, { effects: [visual()] });
+                await kit.applyVisage(token, id);
+                await expectEffects(token, maskTag(id), 1, "on the GM's client");
+                await expectPlayerEffects(token, maskTag(id), 1, "after the GM applied it");
+                startEffectLog({ prefix: maskTag(id) });
+                await canvas.draw();
+                await kit.waitForScene(scene.id);
+                const redrawn = await kit.drawnToken(token.id);
+                await expectEffects(redrawn, maskTag(id), 1, "on the GM's client after its canvas reloaded");
+                await kit.sleep(QUIET_PERIOD_MS);
+                const shown = effectsTagged(redrawn, maskTag(id)).length;
+                kit.check(shown === 1, `Expected the GM's client to show the effect once; it shows ${shown}. The GM's client recorded: ${kit.describe(readEffectLog())}`);
+                await expectPlayerEffects(token, maskTag(id), 1, "after the GM's canvas reloaded");
+            },
+        },
+        {
+            name: "Sequencer: a copy of a token with an active Visage shows its effect once on each client",
+            async run(token, { scene }) {
+                requireModule(MODULES.sequencer);
+                await connectPlayer(scene);
+                const id = await saveVisage(token, 30, { effects: [visual()] });
+                await kit.applyVisage(token, id);
+                await expectEffects(token, maskTag(id), 1, "on the original token");
+                const data = token.document.toObject();
+                delete data._id;
+                data.x += canvas.grid.size * 3;
+                const [copyDoc] = await scene.createEmbeddedDocuments("Token", [data]);
+                onCleanUp(() => scene.tokens.has(copyDoc.id) && copyDoc.delete());
+                const copy = await kit.drawnToken(copyDoc.id);
+                await expectEffects(copy, maskTag(id), 1, "on the copy, on the GM's client");
+                await expectPlayerEffects(copy, maskTag(id), 1, "on the copy, on the player's client");
+                await kit.sleep(QUIET_PERIOD_MS);
+                kit.check(effectsTagged(copy, maskTag(id)).length === 1, `Expected the GM's client to show the copy's effect once; it shows ${effectsTagged(copy, maskTag(id)).length}.`);
+                kit.check(effectsTagged(token, maskTag(id)).length === 1, `Expected the original token's effect to be unchanged; it shows ${effectsTagged(token, maskTag(id)).length}.`);
+            },
+        },
+
+        {
+            name: "Sequencer: when a player removes a Visage the GM applied, its effect ends on every client",
+            async run(token, { scene }) {
+                requireModule(MODULES.sequencer);
+                await connectPlayer(scene);
+                const player = await kit.runAsPlayer(() => game.user.id);
+                const actor = game.actors.get(token.document.actorId);
+                const owner = foundry.CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER;
+                onCleanUp(() => actor.update({ [`ownership.-=${player}`]: null }));
+                await actor.update({ [`ownership.${player}`]: owner });
+                const id = await saveVisage(token, 33, { effects: [visual()] });
+                await kit.applyVisage(token, id);
+                await expectEffects(token, maskTag(id), 1, "on the GM's client");
+                await expectPlayerEffects(token, maskTag(id), 1, "after the GM applied it");
+                const removed = await kit.runAsPlayer(
+                    async ({ tokenId, layerId }) => {
+                        const playerToken = await globalThis.VisageTestKit.drawnToken(tokenId);
+                        return globalThis.VisageTestKit.api().remove(playerToken.id, layerId);
+                    },
+                    { tokenId: token.id, layerId: id },
+                );
+                kit.check(removed === true, `Expected the player's remove to succeed; it returned ${kit.describe(removed)}.`);
+                await expectEffects(token, maskTag(id), 0, "on the GM's client after the player removed it");
+                await expectPlayerEffects(token, maskTag(id), 0, "after the player removed it");
             },
         },
 
@@ -483,26 +631,43 @@
         },
         {
             name: "Sound: the player hears a looping sound the GM applies",
-            // Visage plays a layer's sounds only on the client that applied the layer. Other
-            // clients only start them when their own canvas is next drawn.
-            knownFailure: { issue: "Other users don't hear a Visage's sounds until their canvas reloads." },
             async run(token, { scene }) {
                 requireAudio();
                 await connectPlayer(scene);
                 const id = await saveVisage(token, 14, { effects: [sound()] });
                 await kit.applyVisage(token, id);
                 await expectSoundPlaying(LOOP_SOUND, "on the GM's client");
-                const heard = await kit.runAsPlayer(
-                    async ({ path, timeout }) => {
-                        const deadline = performance.now() + timeout;
-                        const playing = () => [...(game.audio.playing?.values?.() ?? [])].some((s) => typeof s.src === "string" && s.src.includes(path) && s.playing);
-                        while (!playing() && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 250));
-                        return { playing: playing(), locked: game.audio.locked };
-                    },
-                    { path: LOOP_SOUND, timeout: EFFECT_TIMEOUT_MS },
-                );
-                if (heard.locked) kit.skip("The player's browser hasn't allowed audio to play.");
+                const heard = await playerHears(LOOP_SOUND, true);
                 kit.check(heard.playing, "Expected the player's client to play the sound too.");
+            },
+        },
+        {
+            name: "Sound: the player's copy fades out and stops when the GM removes the layer",
+            async run(token, { scene }) {
+                requireAudio();
+                await connectPlayer(scene);
+                const id = await saveVisage(token, 31, { effects: [sound({ fadeOut: FADE_MS })] });
+                await kit.applyVisage(token, id);
+                kit.check((await playerHears(LOOP_SOUND, true)).playing, "Expected the player's client to play the sound.");
+                await kit.removeVisage(token, id);
+                await kit.sleep(FADE_MS / 3);
+                kit.check((await playerHears(LOOP_SOUND, true, 0)).playing, "Expected the player's sound to still be fading out shortly after the GM removed the layer.");
+                const after = await playerHears(LOOP_SOUND, false, FADE_MS + EFFECT_TIMEOUT_MS);
+                kit.check(!after.playing, "Expected the player's sound to stop once its fade-out ended.");
+            },
+        },
+        {
+            name: "Sound: the player doesn't hear a sound on a token hidden from them",
+            async run(token, { scene }) {
+                requireAudio();
+                await connectPlayer(scene);
+                await token.document.update({ hidden: true });
+                const id = await saveVisage(token, 32, { effects: [sound()] });
+                await kit.applyVisage(token, id);
+                await expectSoundPlaying(LOOP_SOUND, "on the GM's client");
+                await kit.sleep(QUIET_PERIOD_MS);
+                const heard = await playerHears(LOOP_SOUND, false, 0);
+                kit.check(!heard.playing, "Expected the player not to hear a sound on a token hidden from them.");
             },
         },
 

@@ -5,6 +5,7 @@ import { VisageSequencer } from "../integrations/visage-sequencer.js";
 import { VisageTokenMagic } from "../integrations/visage-tmfx.js";
 import { MODULE_ID, DATA_NAMESPACE } from "./visage-constants.js";
 import { VisageMassEdit } from "../integrations/visage-mass-edit.js";
+import { VisageSocket } from "./visage-socket.js";
 
 /**
  * The core API class for the Visage module.
@@ -79,26 +80,33 @@ export class Visage {
             restoreMassEdit: VisageMassEdit.forceRestore.bind(VisageMassEdit),
         };
 
+        // 0. Visage's socket channel, which keeps every client's effects and sounds in step
+        VisageSocket.initialize();
+        VisageSequencer.registerMessages();
+
         // 1. Sequencer-Specific Initialisation
         Hooks.once("sequencer.ready", () => {
             Visage.sequencerReady = true;
-            // If the scene is already fully drawn, restore immediately
-            if (canvas.ready) Visage._restoreAll();
         });
 
         // 2. Core Scene Synchronisation
+        // Effects are restored once the canvas is ready for them. With Sequencer active, that is
+        // after Sequencer has set up the newly drawn canvas, not on canvasReady: a short while
+        // after canvasReady (100 to 450ms), Sequencer clears every effect on the canvas while it
+        // sets up its stored effects (destroying them without ending them), then announces
+        // sequencerEffectManagerReady. Effects restored before that are lost. This also covers the
+        // first load, as Sequencer's set-up follows its own sequencer.ready. Without Sequencer
+        // (sounds only), canvasReady is soon enough.
+        Hooks.on("sequencerEffectManagerReady", () => Visage._restoreAll());
         Hooks.on("canvasReady", () => {
-            const seqActive = game.modules.get("sequencer")?.active;
-
-            // Only restore if Sequencer has finished its own boot process
-            if (Visage.sequencerReady || !seqActive) {
-                Visage._restoreAll();
-            }
+            if (!game.modules.get("sequencer")?.active) Visage._restoreAll();
         });
 
         // 3. Token Generation
-        Hooks.on("createToken", (tokenDoc, options, userId) => {
-            if (game.user.id !== userId) return;
+        // Every client restores the new token's effects for itself (a restore plays on this
+        // client only), so a token created with Visages already active (a copy, or one with
+        // Visage flags in its data) shows their effects for everyone, once each.
+        Hooks.on("createToken", (tokenDoc) => {
             const seqActive = game.modules.get("sequencer")?.active;
 
             // Safely check both the physical object and the dependency natively
@@ -107,9 +115,10 @@ export class Visage {
             }
         });
 
-        // Cleanup audio when a token is physically deleted from the canvas
+        // Cleanup audio when a token is physically deleted from the canvas. Every client does
+        // this for itself, so nothing is sent to the others.
         Hooks.on("deleteToken", (tokenDoc) => {
-            VisageSequencer.revert(tokenDoc.id);
+            VisageSequencer.revert(tokenDoc.id, { broadcast: false });
         });
 
         // Terminate all audio gracefully when the scene unloads
@@ -120,11 +129,15 @@ export class Visage {
 
     /**
      * Internal method to restore visual states for all tokens on the canvas.
-     * Called on canvas load to re-apply Sequencer effects stored in flags.
+     * Called once the canvas is ready for effects (see initialize) to replay the effects of each
+     * token's active Visages. Each client calls it for its own canvas, and restores play on that
+     * client only (see VisageSequencer.restore). With Sequencer active, nothing is restored until
+     * Sequencer has started.
      * @private
      */
     static _restoreAll() {
-        if (!Visage.sequencerReady && !game.modules.get("sequencer")?.active) return;
+        if (!canvas.ready) return;
+        if (game.modules.get("sequencer")?.active && !Visage.sequencerReady) return;
         canvas.tokens.placeables.forEach((token) => VisageSequencer.restore(token));
     }
 
