@@ -43,6 +43,10 @@
     /** The engine's debounce plus the GM's apply, as in the automation suite. */
     const AUTOMATION_TIMEOUT_MS = 5000;
 
+    /** How long the player's client may take to receive the GM's change to a token, and how often to look. */
+    const PLAYER_SYNC_TIMEOUT_MS = 5000;
+    const PLAYER_POLL_MS = 100;
+
     /** Fixed ids (Foundry ids are 16 letters or digits), so a rerun replaces rather than duplicates. */
     const IDS = {
         visible: "VisageTestPlVisb",
@@ -146,6 +150,22 @@
             },
             { tokenId: token.id, moduleId: MODULE_ID },
         );
+
+    /**
+     * Waits until the player's client shows the layer in the token's stack. Visage builds a new
+     * stack from the client's own copy and writes it whole, so a player's change made before the
+     * GM's has reached their client would write over the GM's layer. Scenarios that have the
+     * player change a stack the GM has just changed wait for this first.
+     */
+    async function expectPlayerSeesLayer(token, id) {
+        const deadline = performance.now() + PLAYER_SYNC_TIMEOUT_MS;
+        let view = await playerViewOf(token);
+        while (!view.stack.includes(id) && performance.now() < deadline) {
+            await kit.sleep(PLAYER_POLL_MS);
+            view = await playerViewOf(token);
+        }
+        kit.check(view.stack.includes(id), `Expected the player's client to show ${id} in the token's stack; it shows ${kit.describe(view.stack)}.`);
+    }
 
     const playerAvailableIds = (token) =>
         kit.runAsPlayer(
@@ -281,6 +301,7 @@
             async run(token) {
                 await kit.applyVisage(token, IDS.hidden);
                 await expectApplied(token, IDS.hidden, "by the GM");
+                await expectPlayerSeesLayer(token, IDS.hidden);
                 kit.check((await playerCalls(token, "apply", IDS.visible)) === true, "Expected the player's apply to succeed.");
                 await expectApplied(token, IDS.visible, "by the player");
                 const playerView = await playerViewOf(token);
@@ -296,6 +317,7 @@
             name: "A player's revert clears everything when nothing is hidden from them",
             async run(token) {
                 await kit.applyVisage(token, IDS.visibleIdentity);
+                await expectPlayerSeesLayer(token, IDS.visibleIdentity);
                 kit.check((await playerCalls(token, "apply", IDS.visible)) === true, "Expected the player's apply to succeed.");
                 await expectApplied(token, IDS.visible, "by the player");
                 await playerCalls(token, "revert");
