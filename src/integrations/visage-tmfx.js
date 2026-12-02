@@ -1,9 +1,6 @@
 /**
  * Bridges Visage layers with the Token Magic FX API.
  */
-/**
- * Bridges Visage layers with the Token Magic FX API.
- */
 /** Every filter Visage adds is named `visage-<layer>-<effect>-<index>` (see applyEffect). */
 const VISAGE_FILTER_PREFIX = "visage-";
 
