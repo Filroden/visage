@@ -55,7 +55,7 @@ export class VisageComposer {
 
         // 3. Reconstruct Final Data
         const finalData = this._reconstructFinalData(state);
-        VisageSystems.process(finalData, base, { scaleX: finalData.texture.scaleX, scaleY: finalData.texture.scaleY });
+        VisageSystems.process(finalData, base, { scaleX: finalData.texture.scaleX, scaleY: finalData.texture.scaleY, tokenDoc: token.document });
 
         // 4. Build Atomic Update Payload
         const updateData = {
@@ -271,6 +271,7 @@ export class VisageComposer {
         const context = {
             scaleX: original.texture?.scaleX ?? 1,
             scaleY: original.texture?.scaleY ?? 1,
+            tokenDoc,
         };
 
         // Dylan's Automated Tokens compatibility
