@@ -242,6 +242,36 @@
             { timeout: EFFECT_TIMEOUT_MS },
         );
 
+    /**
+     * The running Visage's Token Magic FX bridge, imported from the exact URL the browser loaded it
+     * from (an import from any other URL would be a second copy, not the code Visage is running).
+     * Null if the browser hasn't loaded it.
+     */
+    async function runningTokenMagicBridge() {
+        const url = performance.getEntriesByType("resource").find((entry) => entry.name.includes(`${MODULE_ID}/src/integrations/visage-tmfx.js`))?.name;
+        if (!url) return null;
+        return (await import(url)).VisageTokenMagic;
+    }
+
+    /**
+     * For a failed revert: what the running Visage would remove, and how Token Magic FX keeps the
+     * token's filters (the keys of each entry, without the filter settings).
+     */
+    async function revertDiagnostics(token) {
+        const bridge = await runningTokenMagicBridge();
+        const entries = token.document.getFlag("tokenmagic", "filters") ?? [];
+        const shapeOf = (value, depth = 0) => {
+            if (!value || typeof value !== "object" || depth > 2) return typeof value;
+            return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, shapeOf(inner, depth + 1)]));
+        };
+        return {
+            visageVersion: game.modules.get(MODULE_ID)?.version,
+            runningCodeHasFix: typeof bridge?._visageFilterIds === "function",
+            idsVisageWouldRemove: typeof bridge?._visageFilterIds === "function" ? [...bridge._visageFilterIds(token)] : null,
+            entryShapes: (Array.isArray(entries) ? entries : Object.values(entries)).map((entry) => shapeOf(entry)),
+        };
+    }
+
     async function addOutsideFilter(token) {
         await TokenMagic.addUpdateFilters(token, [{ ...glow(0x00ff00), filterId: OUTSIDE_FILTER_ID }]);
         await expectFilters(token, [OUTSIDE_FILTER_ID], true, "after adding a filter outside Visage");
@@ -505,9 +535,6 @@
         },
         {
             name: "Token Magic FX: revert removes Visage's filters and leaves other filters",
-            // Visage's revert reads each filter's id from the top level of the filter entry, but
-            // Token Magic FX keeps it inside the entry, so revert finds none of Visage's filters.
-            knownFailure: { issue: "Revert (and applying with clearStack) leaves Visage's Token Magic FX filters on the token." },
             async run(token) {
                 requireModule(MODULES.tokenMagic);
                 const fx = filter([glow(0xff0000)]);
@@ -515,8 +542,29 @@
                 await addOutsideFilter(token);
                 await kit.applyVisage(token, id);
                 await expectFilters(token, [visageFilterId(id, fx.id)], true, "after applying");
+                const diagnostics = await revertDiagnostics(token);
                 await kit.api().revert(token.id);
-                await expectFilters(token, [visageFilterId(id, fx.id)], false, "after revert");
+                await kit.expectEventually(
+                    `filter ${visageFilterId(id, fx.id)} to be off the token after revert`,
+                    () => !tmfxFilterIds(token).includes(visageFilterId(id, fx.id)),
+                    () => ({ filters: tmfxFilterIds(token), beforeRevert: diagnostics }),
+                    { timeout: EFFECT_TIMEOUT_MS },
+                );
+                kit.check(tmfxFilterIds(token).includes(OUTSIDE_FILTER_ID), `Expected the outside filter to stay; filters: ${kit.describe(tmfxFilterIds(token))}`);
+            },
+        },
+        {
+            name: "Token Magic FX: applying a Visage that clears the stack removes the previous layers' filters",
+            async run(token) {
+                requireModule(MODULES.tokenMagic);
+                const fx = filter([glow(0xff0000)]);
+                const overlay = await saveVisage(token, 27, { effects: [fx] });
+                const identity = await saveVisage(token, 28, { mode: "identity", changes: { texture: { src: IDENTITY_TEXTURE } } });
+                await addOutsideFilter(token);
+                await kit.applyVisage(token, overlay);
+                await expectFilters(token, [visageFilterId(overlay, fx.id)], true, "after applying the overlay");
+                await kit.api().apply(token.id, identity, { clearStack: true });
+                await expectFilters(token, [visageFilterId(overlay, fx.id)], false, "after applying a Visage that clears the stack");
                 kit.check(tmfxFilterIds(token).includes(OUTSIDE_FILTER_ID), `Expected the outside filter to stay; filters: ${kit.describe(tmfxFilterIds(token))}`);
             },
         },
