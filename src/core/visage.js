@@ -207,33 +207,43 @@ export class Visage {
 
     /**
      * Retrieves and validates Visage data, enforcing GM permissions for private globals.
+     * @returns {{data: Object, source: string}|null} Null if the Visage doesn't exist or is hidden from the current user.
      * @private
      */
     static _getVisageData(token, maskId) {
+        const found = this._findVisageSource(token, maskId);
+        if (!found) return null;
+        if (!this._isHiddenFromUser(found)) return found;
+
+        const kind = found.source === "global" ? "private Global" : "hidden Local";
+        console.warn(`Visage | User ${game.user.name} attempted to access ${kind} Visage ${maskId}`);
+        return null;
+    }
+
+    /**
+     * Finds a Visage by id: the token's own (local) Visages first, then the global library.
+     * @returns {{data: Object, source: "local"|"global"}|null}
+     * @private
+     */
+    static _findVisageSource(token, maskId) {
         const localDict = VisageData.getLocalDictionary(token.actor);
-        let source = "local";
-        let data = localDict[maskId] ? foundry.utils.deepClone(localDict[maskId]) : null;
+        if (localDict[maskId]) return { data: foundry.utils.deepClone(localDict[maskId]), source: "local" };
 
-        if (!data) {
-            data = VisageData.getVisage(maskId); // Fetches global directly since we didn't pass an actor
-            source = "global";
-        }
+        const global = VisageData.getVisage(maskId); // Fetches global directly since we didn't pass an actor
+        return global ? { data: global, source: "global" } : null;
+    }
 
-        if (!data) return null;
-
-        if (!game.user.isGM) {
-            if (source === "global" && !data.public) {
-                console.warn(`Visage | User ${game.user.name} attempted to access private Global Visage ${maskId}`);
-                return null;
-            }
-
-            if (source === "local" && data.playerVisibility === "hidden") {
-                console.warn(`Visage | User ${game.user.name} attempted to access hidden Local Visage ${maskId}`);
-                return null;
-            }
-        }
-
-        return { data, source };
+    /**
+     * Whether the current user is barred from a Visage: for a non-GM, a private global Visage or
+     * a local one set to hidden. This is the one rule for what players may apply, remove, switch
+     * off and revert.
+     * @param {{data: Object, source: string}} found - From _findVisageSource.
+     * @private
+     */
+    static _isHiddenFromUser({ data, source }) {
+        if (game.user.isGM) return false;
+        if (source === "global") return !data.public;
+        return data.playerVisibility === "hidden";
     }
 
     /**
@@ -465,6 +475,8 @@ export class Visage {
     /**
      * Reverts a token to its original, default state.
      * Removes all active Visage stacks and visual effects.
+     *
+     * For a player, Visages hidden from them (applied by the GM) stay: see _revertAroundHidden.
      * * @param {Token|string} tokenOrId - The target Token object or its ID.
      * @returns {Promise<boolean>} True if successful.
      */
@@ -473,6 +485,9 @@ export class Visage {
 
         const token = typeof tokenOrId === "string" ? canvas.tokens.get(tokenOrId) : tokenOrId;
         if (!token) return;
+
+        const hiddenIds = this._layerIdsHiddenFromUser(token);
+        if (hiddenIds.length > 0) return this._revertAroundHidden(token, hiddenIds);
 
         return this._queueTask(token.id, async () => {
             const flags = token.document.flags[MODULE_ID] || {};
@@ -494,6 +509,52 @@ export class Visage {
 
             Hooks.callAll("visageReverted", token);
         });
+    }
+
+    /**
+     * The ids of the token's active layers whose Visage is hidden from the current user (always
+     * none for a GM). A layer whose Visage no longer exists isn't counted: nothing enforces it,
+     * so a full revert still clears it.
+     * @param {Token} token
+     * @returns {string[]}
+     * @private
+     */
+    static _layerIdsHiddenFromUser(token) {
+        if (game.user.isGM) return [];
+
+        const stack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+        return stack
+            .filter((layer) => {
+                const found = this._findVisageSource(token, layer.id);
+                return found && this._isHiddenFromUser(found);
+            })
+            .map((layer) => layer.id);
+    }
+
+    /**
+     * A player's revert while Visages hidden from them are active: removes every other layer and
+     * keeps the hidden ones, as the Selector's "Clear All" does. Without this, a player's revert
+     * (for example from a macro) would clear Visages the GM applied and hid from them, which
+     * remove and toggleLayer refuse.
+     *
+     * Each layer goes through remove, so its effects, filters and portrait are torn down as usual.
+     * This runs outside the token's task queue on purpose: remove queues its own work on that
+     * queue, so calling it from inside a queued task would wait on itself forever. The
+     * visageReverted hook doesn't fire, as the token isn't back to its original state.
+     * @param {Token} token
+     * @param {string[]} hiddenIds - Layers to keep.
+     * @returns {Promise<boolean>} True if any layer was removed.
+     * @private
+     */
+    static async _revertAroundHidden(token, hiddenIds) {
+        const stack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+        const removable = stack.filter((layer) => !hiddenIds.includes(layer.id));
+
+        let removedAny = false;
+        for (const layer of removable) {
+            if (await this.remove(token, layer.id)) removedAny = true;
+        }
+        return removedAny;
     }
 
     /**

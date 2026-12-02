@@ -259,17 +259,26 @@
             },
         },
         {
-            name: "A player's revert leaves a hidden Visage the GM applied",
-            // Visage's revert only checks GM-only mode, so a player's revert (from a macro) clears
-            // every layer, including ones hidden from them. remove, toggleLayer and the Selector's
-            // "Clear All" all keep hidden layers.
-            knownFailure: { issue: "A player's revert through the API removes Visages the GM applied and hid from players." },
+            name: "A player's revert keeps a hidden Visage the GM applied and removes the rest",
             async run(token) {
                 await kit.applyVisage(token, IDS.hidden);
                 await expectApplied(token, IDS.hidden, "by the GM");
+                kit.check((await playerCalls(token, "apply", IDS.visible)) === true, "Expected the player's apply to succeed.");
+                await expectApplied(token, IDS.visible, "by the player");
                 await playerCalls(token, "revert");
-                await kit.sleep(QUIET_PERIOD_MS);
+                await expectRemoved(token, IDS.visible, "by the player's revert");
                 kit.check(isApplied(token, IDS.hidden), `Expected the hidden Visage to survive the player's revert; the stack is ${kit.describe(stackIds(token))}.`);
+            },
+        },
+        {
+            name: "A player's revert clears everything when nothing is hidden from them",
+            async run(token) {
+                await kit.applyVisage(token, IDS.visibleIdentity);
+                kit.check((await playerCalls(token, "apply", IDS.visible)) === true, "Expected the player's apply to succeed.");
+                await expectApplied(token, IDS.visible, "by the player");
+                await playerCalls(token, "revert");
+                await kit.expectEventually("the stack to be empty after the player's revert", () => stackIds(token).length === 0, () => stackIds(token));
+                await kit.expectTexture(token, BASE_TEXTURE);
             },
         },
         {
