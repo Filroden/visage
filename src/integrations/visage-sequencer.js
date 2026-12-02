@@ -251,8 +251,8 @@ export class VisageSequencer {
      * Every client restores for itself: when its canvas is drawn (joining, changing scene,
      * refreshing) and when a token is created on its canvas. So a restore must not end or play
      * effects on other clients. Sequencer sends a normal play and end to every connected client,
-     * so restoring with them gave every client that already showed a token's effects another
-     * copy each time someone else's canvas loaded. A restore therefore clears only this client's
+     * so restoring with them would give every client that already shows a token's effects another
+     * copy each time someone else's canvas loads. A restore therefore clears only this client's
      * pending effects and sounds, and plays its effects on this client only.
      *
      * It doesn't check for a copy already showing on this client. A restore only runs on a

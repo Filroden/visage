@@ -403,10 +403,6 @@
         },
         {
             name: "Sequencer: an identity's effect ends when the identity is switched for another",
-            // Seen only in RMU, and not every run: the first identity's effect (on an identity that
-            // also changes the token's image) never shows. The revert scenario's identity effect,
-            // which leaves the image alone, always does.
-            knownFailure: { intermittent: true, issue: "An identity's Sequencer effect sometimes doesn't show when the identity also changes the token's image (seen in RMU)." },
             async run(token) {
                 requireModule(MODULES.sequencer);
                 const first = await saveVisage(token, 2, { mode: "identity", effects: [visual()], changes: { texture: { src: IDENTITY_TEXTURE } } });

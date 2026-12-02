@@ -900,7 +900,8 @@
                 // The engine watches no tokens while the canvas is being drawn (its list is rebuilt
                 // on canvasReady), so it has to learn afterwards that the token was hidden in that
                 // time, rather than take it to have been hidden all along. The rule is saved during
-                // the draw too, as a save is what used to leave the list empty.
+                // the draw too: a save rebuilds the list, and a rebuild while the canvas isn't ready
+                // leaves it empty.
                 const id = automationId(45);
                 const redraw = canvas.draw();
                 await kit.expectEventually("the canvas to start drawing", () => !canvas.ready, () => ({ ready: canvas.ready }), { timeout: REDRAW_START_TIMEOUT_MS });
