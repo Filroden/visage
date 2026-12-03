@@ -145,11 +145,13 @@ export class VisageSequencer {
         this._activeVisualTimeouts.set(visualKey, activeTimeouts);
 
         for (const effect of visuals) {
-            const path = this._resolveEffectPath(effect.path);
+            // An effect sized by radius plays the file picked for it when its layer was applied
+            // (see Visage._resolveEffectArt), so every client draws the same one
+            const isRadius = VisageDataPaths.readsRadius(effect);
+            const path = this._resolveEffectPath((isRadius && effect.resolvedFile) || effect.path);
             if (!path || typeof path !== "string") continue;
 
             // An effect sized by radius with no radius to draw isn't played (see _radiusDiameter)
-            const isRadius = VisageDataPaths.readsRadius(effect);
             const diameter = isRadius ? this._radiusDiameter(effect) : null;
             if (isRadius && diameter === null) continue;
 
@@ -257,14 +259,16 @@ export class VisageSequencer {
     }
 
     /**
-     * The diameter, in grid squares, of an effect sized by radius: twice its radius (in the scene's
-     * distance units, measured from the token's centre) divided by the scene's distance per square.
-     * Null when there is no radius to draw, so the effect isn't played: an aura at an invented size
-     * would look real and mislead the table.
+     * The width, in grid squares, Sequencer draws an effect sized by radius at: twice its radius
+     * (in the scene's distance units, measured from the token's centre) divided by the scene's
+     * distance per square, then divided by how far out its art reaches. Sequencer sizes the whole
+     * frame, so art that only reaches halfway to the frame's edge (a fill of 0.5) needs a frame
+     * twice as wide for its edge to land on the radius. Null when there is no radius to draw, so
+     * the effect isn't played: an aura at an invented size would look real and mislead the table.
      *
-     * The radius is the one worked out when the layer was applied (see
-     * VisageDataPaths.resolveLayerEffects), so every client draws the same size. A copy of an
-     * effect without one falls back to its typed radius.
+     * The radius and the fill are the ones worked out when the layer was applied (see
+     * Visage._resolveLayerEffects), so every client draws the same size. A copy of an effect
+     * without them falls back to its typed radius, with its frame on the radius.
      * @param {Object} effect
      * @returns {number|null}
      * @private
@@ -273,7 +277,8 @@ export class VisageSequencer {
         const radius = effect.resolvedRadius !== undefined ? effect.resolvedRadius : VisageDataPaths.toNumber(effect.radius);
         const gridDistance = canvas.scene?.grid?.distance;
         if (!(radius > 0) || !(gridDistance > 0)) return null;
-        return (2 * radius) / gridDistance;
+        const fill = effect.resolvedFill > 0 ? effect.resolvedFill : 1;
+        return (2 * radius) / gridDistance / fill;
     }
 
     /**

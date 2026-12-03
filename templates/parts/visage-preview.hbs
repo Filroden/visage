@@ -90,5 +90,10 @@
             {{/if}}
         {{/if}}
     {{/each}}
+
+    {{!-- 6. RADIUS RING: the selected radius effect's radius, sized relative to the token --}}
+    {{#if radiusRing}}
+    <div class="visage-radius-ring" style="width: {{radiusRing.size}}%; height: {{radiusRing.size}}%;" aria-hidden="true"></div>
+    {{/if}}
     
 </div>

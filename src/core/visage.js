@@ -7,6 +7,7 @@ import { MODULE_ID, DATA_NAMESPACE } from "./visage-constants.js";
 import { VisageMassEdit } from "../integrations/visage-mass-edit.js";
 import { VisageSocket } from "./visage-socket.js";
 import { VisageDataPaths } from "./visage-data-paths.js";
+import { VisageArtFit } from "../integrations/visage-art-fit.js";
 
 /**
  * The core API class for the Visage module.
@@ -183,7 +184,7 @@ export class Visage {
         // Wrap the read/modify/write cycle in the queue
         return this._queueTask(token.id, async () => {
             const layer = await VisageData.toLayer(data, source);
-            layer.changes.effects = this._resolveLayerEffects(token, layer, options.triggeringEffects);
+            layer.changes.effects = await this._resolveLayerEffects(token, layer, options.triggeringEffects);
 
             // Re-read the stack inside the queue so it is guaranteed to be fresh!
             const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
@@ -224,13 +225,15 @@ export class Visage {
     // ==========================================
 
     /**
-     * Works out the values a layer's effects read from game data (see
-     * VisageDataPaths.resolveLayerEffects), and says in the console when an effect's path gave no
-     * usable number, so a GM can see why an effect has its typed size or isn't playing.
-     * @returns {Object[]} The layer's effects, with their values.
+     * Works out what a layer's effects need from the game and their files before they play: the
+     * values they read from game data (see VisageDataPaths.resolveLayerEffects), and for effects
+     * sized by radius, the file they play and how far out its art reaches (see
+     * _resolveEffectArt). Says in the console when an effect's path gave no usable number, so a
+     * GM can see why an effect has its typed size or isn't playing.
+     * @returns {Promise<Object[]>} The layer's effects, with what was worked out for them.
      * @private
      */
-    static _resolveLayerEffects(token, layer, triggeringEffects = []) {
+    static async _resolveLayerEffects(token, layer, triggeringEffects = []) {
         const context = { actor: token.actor, effects: triggeringEffects };
         const effects = VisageDataPaths.resolveLayerEffects(layer.changes.effects, context);
         for (const effect of effects) {
@@ -241,7 +244,36 @@ export class Visage {
             const read = effect.radiusPath ? `${effect.radiusPath} gave ${found.length ? JSON.stringify(found) : "nothing"}` : "it has no radius";
             console.warn(`Visage | "${layer.label}" on ${token.name}: effect "${effect.label}": ${read}, ${outcome}.`);
         }
-        return effects;
+        return Promise.all(effects.map((effect) => this._resolveEffectArt(token, layer, effect)));
+    }
+
+    /**
+     * For an effect sized by radius: the file it plays (`resolvedFile`, picked for this token, see
+     * VisageArtFit.pickFile) and how far out that file's art reaches (`resolvedFill`, see
+     * VisageArtFit.measure), stored on the layer so every client and every restore draws the same
+     * file at the same size. With "Fit the art to the radius" off, or when the art can't be
+     * measured, the fill is 1 (the frame's edge sits on the radius).
+     *
+     * An effect that won't play (no radius), or whose file Visage can't pick (a file pattern, or a
+     * database path that doesn't exist), is left for Sequencer to resolve as before.
+     * @returns {Promise<Object>} The effect, with its file and fill when they apply.
+     * @private
+     */
+    static async _resolveEffectArt(token, layer, effect) {
+        if (!VisageDataPaths.readsRadius(effect) || effect.disabled || effect.resolvedRadius === null) return effect;
+
+        const fitArt = effect.fitArt ?? true;
+        const resolvedFile = VisageArtFit.pickFile(effect.path, VisageArtFit.seed(token.document.id, layer.id, effect.id));
+        if (!resolvedFile) {
+            if (fitArt && VisageArtFit.isFilePattern(effect.path)) {
+                console.warn(`Visage | "${layer.label}" on ${token.name}: effect "${effect.label}": the art of a file pattern can't be measured, so its frame sits on the radius.`);
+            }
+            return effect;
+        }
+        if (!fitArt) return { ...effect, resolvedFile, resolvedFill: 1 };
+
+        const fill = await VisageArtFit.measure(resolvedFile);
+        return { ...effect, resolvedFile, resolvedFill: fill ?? 1 };
     }
 
     /**

@@ -14,7 +14,9 @@
  *   too) and other modules' Sequencer data alone, and aren't duplicated on another client,
  *   including after that client's canvas reloads; effects sized by radius are drawn at twice the
  *   radius in grid squares, follow the scene's distance per square, ignore the token's size, and
- *   aren't played without a radius;
+ *   aren't played without a radius; with the art fitted, the frame is enlarged by how far out the
+ *   art reaches; art is measured correctly; and a database path naming several files gives a
+ *   token the same file every time;
  * - Visage sounds: looping sounds start and stop with their layer, fade in and out, stop on revert,
  *   and one-shot sounds end by themselves;
  * - Token Magic FX: filters named `visage-<layer>-<effect>-<n>` are added and removed with their
@@ -181,8 +183,47 @@
             timeout: EFFECT_TIMEOUT_MS,
         });
 
-    /** An effect sized by a typed radius. */
-    const radiusVisual = (radius) => visual({ sizeMode: "radius", radius });
+    /**
+     * An effect sized by a typed radius, with its frame's edge on the radius (fitting the art is
+     * switched off, so the expected size doesn't depend on how far out the test image reaches).
+     */
+    const radiusVisual = (radius, fields = {}) => visual({ sizeMode: "radius", radius, fitArt: false, ...fields });
+
+    /** The applied layer's copy of an effect, from the token's stack. */
+    const layerEffect = (token, layerId, effectId) =>
+        (token.document.getFlag(MODULE_ID, "activeStack") ?? []).find((layer) => layer.id === layerId)?.changes?.effects?.find((copy) => copy.id === effectId) ?? null;
+
+    /** A Sequencer database name for the art fitting test's own entries (see test 40). */
+    const TEST_DATABASE = "visagetests";
+
+    /**
+     * The art fitting module (picking and measuring an effect's art). It holds only a cache of
+     * measurements, so any copy gives the same answers as the running one. The browser's list of
+     * fetched files can lose files in a world that loads many, so when the module isn't on it, its
+     * address is worked out from the Sequencer bridge's, which sits in the same folder.
+     */
+    async function artFit() {
+        const fetchedUrl = (file) => performance.getEntriesByType("resource").find((entry) => entry.name.includes(`${MODULE_ID}/src/integrations/${file}`))?.name ?? null;
+        const bridgeUrl = fetchedUrl("visage-sequencer.js");
+        const url = fetchedUrl("visage-art-fit.js") ?? (bridgeUrl ? new URL("visage-art-fit.js", bridgeUrl).href : null);
+        kit.check(Boolean(url), "Expected to find visage-art-fit.js or visage-sequencer.js among the files Visage loaded.");
+        return (await import(url)).VisageArtFit;
+    }
+
+    /** A PNG data URL of a square frame `size` pixels across, with a solid circle of `radius` pixels at its centre. */
+    function circleImage(size, radius) {
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const context = canvas.getContext("2d");
+        if (radius > 0) {
+            context.fillStyle = "#ffffff";
+            context.beginPath();
+            context.arc(size / 2, size / 2, radius, 0, 2 * Math.PI);
+            context.fill();
+        }
+        return canvas.toDataURL("image/png");
+    }
 
     const effectsTagged = (token, tag) => sequencerEffectsOn(token).filter((e) => e.name.startsWith(`${tag}|`) || e.name === tag);
 
@@ -505,6 +546,58 @@
                 const id = await saveVisage(token, 37, { effects: [radiusVisual(null), visual({ path: SECOND_EFFECT_IMAGE })] });
                 await kit.applyVisage(token, id);
                 await expectEffects(token, maskTag(id), 1, "(only the effect sized by scale)");
+            },
+        },
+        {
+            name: "Sequencer: with the art fitted, the frame is enlarged so the art's edge sits on the radius",
+            async run(token) {
+                requireModule(MODULES.sequencer);
+                const fill = await (await artFit()).measure(EFFECT_IMAGE);
+                kit.check(fill > 0, `Expected ${EFFECT_IMAGE} to be measurable; it measured ${kit.describe(fill)}.`);
+
+                const effect = radiusVisual(2 * canvas.scene.grid.distance, { fitArt: true });
+                const id = await saveVisage(token, 38, { effects: [effect] });
+                await kit.applyVisage(token, id);
+                const stored = layerEffect(token, id, effect.id);
+                kit.check(stored?.resolvedFile === EFFECT_IMAGE && Math.abs((stored?.resolvedFill ?? 0) - fill) < 0.001, `Expected the layer to store the file and its fill of ${fill}; it stored ${kit.describe({ file: stored?.resolvedFile, fill: stored?.resolvedFill })}.`);
+                await expectDiameter(token, maskTag(id), 4 / fill, `for a radius of two squares and art reaching ${Math.round(fill * 100)}% of its frame`);
+            },
+        },
+        {
+            name: "Art fit: a circle drawn to half its frame measures as a half, and art with nothing visible can't be measured",
+            noToken: true,
+            async run() {
+                const fit = await artFit();
+                // The edge holds 95% of the visible weight, which for a solid disc is at 97.5% of its radius
+                const half = await fit.measure(circleImage(200, 50));
+                kit.check(Math.abs(half - 0.5 * Math.sqrt(0.95)) <= 0.02, `Expected a circle of radius 50 in a 200 pixel frame to measure about 0.49; it measured ${kit.describe(half)}.`);
+                const empty = await fit.measure(circleImage(200, 0));
+                kit.check(empty === null, `Expected an empty image to be unmeasurable; it measured ${kit.describe(empty)}.`);
+                kit.check(fit.pickFile("folder/aura-*.webm", "seed") === null, "Expected a file pattern not to be picked from.");
+                kit.check(fit.pickFile(EFFECT_IMAGE, "seed") === EFFECT_IMAGE, "Expected a file path to pick itself.");
+            },
+        },
+        {
+            name: "Sequencer: a database path naming several files gives the token the same file each time it's applied",
+            async run(token) {
+                requireModule(MODULES.sequencer);
+                // Entries of the test's own, so the test doesn't depend on any art module
+                Sequencer.Database.registerEntries(TEST_DATABASE, { aura: { first: EFFECT_IMAGE, second: SECOND_EFFECT_IMAGE } }, true, true);
+                const fit = await artFit();
+                const candidates = fit.candidates(`${TEST_DATABASE}.aura`);
+                kit.check(candidates.length === 2, `Expected the test path to name both files; it named ${kit.describe(candidates)}.`);
+
+                const effect = radiusVisual(canvas.scene.grid.distance, { path: `${TEST_DATABASE}.aura` });
+                const id = await saveVisage(token, 40, { effects: [effect] });
+                await kit.applyVisage(token, id);
+                const first = layerEffect(token, id, effect.id)?.resolvedFile;
+                kit.check(candidates.includes(first), `Expected the layer to store one of ${kit.describe(candidates)}; it stored ${kit.describe(first)}.`);
+
+                await kit.removeVisage(token, id);
+                await kit.applyVisage(token, id);
+                const again = layerEffect(token, id, effect.id)?.resolvedFile;
+                kit.check(again === first, `Expected the same file when applied again (${first}); it was ${kit.describe(again)}.`);
+                await expectEffects(token, maskTag(id), 1, "for the effect playing the picked file");
             },
         },
         {

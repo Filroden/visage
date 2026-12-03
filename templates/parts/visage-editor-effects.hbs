@@ -274,12 +274,74 @@
                     </div>
                 </div>
 
+                {{!-- Size: by scale (relative to the token) or by radius (a distance on the scene,
+                      from the token's centre). Changing it re-renders, as the fields differ. --}}
                 <div class="form-group">
-                    <label>{{localize "VISAGE.Config.List.Scale"}}</label>
+                    <label>{{localize "VISAGE.Editor.Effects.SizeMode"}}</label>
                     <div class="visage-form-fields">
-                        <input type="number" name="effectScale" value="{{inspector.scale}}" step="10">
+                        <div class="visage-mode-toggle">
+                            <input type="radio" name="effectSizeMode" id="size-scale-{{@root.appId}}" value="scale" {{checked (eq inspector.sizeMode "scale")}}>
+                            <label class="visage-btn-first" for="size-scale-{{@root.appId}}">{{localize "VISAGE.Editor.Effects.SizeScale"}}</label>
+                            <input type="radio" name="effectSizeMode" id="size-radius-{{@root.appId}}" value="radius" {{checked (eq inspector.sizeMode "radius")}}>
+                            <label class="visage-btn-second" for="size-radius-{{@root.appId}}">{{localize "VISAGE.Editor.Effects.SizeRadius"}}</label>
+                        </div>
                     </div>
                 </div>
+
+                {{#if (eq inspector.sizeMode "radius")}}
+                    {{!-- The "(fallback value)" note and the reading line are kept up to date as the
+                          fields are typed in, without a re-render --}}
+                    <div class="form-group">
+                        <label for="effect-radius-{{@root.appId}}">
+                            {{localize "VISAGE.Editor.Effects.Radius"}}
+                            <span class="visage-radius-fallback" {{#unless inspector.radiusPath}}hidden{{/unless}}>{{localize "VISAGE.Editor.Effects.RadiusFallback"}}</span>
+                        </label>
+                        <div class="visage-form-fields">
+                            <input type="number" id="effect-radius-{{@root.appId}}" name="effectRadius" value="{{inspector.radius}}" min="0" step="any" placeholder="{{localize 'VISAGE.Editor.Effects.RadiusNone'}}" class="{{#if inspector.radiusMissing}}visage-input-warning{{/if}}">
+                            <span class="visage-field-unit">{{localize "VISAGE.Editor.Effects.SceneUnits"}}</span>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="effect-radius-path-{{@root.appId}}">{{localize "VISAGE.Editor.Effects.RadiusPath"}}</label>
+                        <div class="visage-form-fields">
+                            <input type="text" id="effect-radius-path-{{@root.appId}}" name="effectRadiusPath" value="{{inspector.radiusPath}}" placeholder="{{localize 'VISAGE.Editor.Effects.RadiusPathPlaceholder'}}" class="visage-path-input {{#if inspector.radiusMissing}}visage-input-warning{{/if}}" spellcheck="false">
+                            <button type="button" data-action="openAttributePicker" data-target="effectRadiusPath" data-tooltip="{{localize 'VISAGE.Editor.Effects.ChooseValue'}}" aria-label="{{localize 'VISAGE.Editor.Effects.ChooseValue'}}">
+                                <i class="visage-icon attribute-picker"></i>
+                            </button>
+                        </div>
+                        <p class="visage-reading visage-radius-reading {{inspector.reading.state}}" aria-live="polite" {{#unless inspector.reading}}hidden{{/unless}}>
+                            <i class="visage-icon {{inspector.reading.icon}}"></i>
+                            <span class="visage-reading-text">{{inspector.reading.text}}</span>
+                        </p>
+                    </div>
+
+                    <p class="visage-field-hint">{{localize "VISAGE.Editor.Effects.RadiusHint"}}</p>
+
+                    {{!-- Fitting the art to the radius. The line under it and the "Measure again"
+                          button are kept up to date without a re-render, as the art is measured in
+                          the background. --}}
+                    <div class="visage-art-fit">
+                        <label class="visage-check-row" data-tooltip="{{localize 'VISAGE.Editor.Effects.FitArtHint'}}">
+                            <input type="checkbox" name="effectFitArt" class="visage-checkbox" {{checked inspector.fitArt}}>
+                            {{localize "VISAGE.Editor.Effects.FitArt"}} <i class="visage-icon info"></i>
+                        </label>
+                        <button type="button" data-action="measureArt" data-tooltip="{{localize 'VISAGE.Editor.Effects.MeasureArt'}}" aria-label="{{localize 'VISAGE.Editor.Effects.MeasureArt'}}" {{#unless inspector.artFit}}hidden{{/unless}}>
+                            <i class="visage-icon refresh"></i>
+                        </button>
+                    </div>
+                    <p class="visage-reading visage-art-fit-reading {{inspector.artFit.state}}" aria-live="polite" {{#unless inspector.artFit}}hidden{{/unless}}>
+                        <i class="visage-icon {{inspector.artFit.icon}}"></i>
+                        <span class="visage-reading-text">{{inspector.artFit.text}}</span>
+                    </p>
+                {{else}}
+                    <div class="form-group">
+                        <label>{{localize "VISAGE.Config.List.Scale"}}</label>
+                        <div class="visage-form-fields">
+                            <input type="number" name="effectScale" value="{{inspector.scale}}" step="10">
+                        </div>
+                    </div>
+                {{/if}}
 
                 <div class="form-group rotation-group">
                     <label>{{localize "VISAGE.Rotation.Label"}}</label>
@@ -303,10 +365,14 @@
 
                 {{> "modules/visage/templates/parts/visage-range.hbs" editable=true numberName="effectOffsetY" label="VISAGE.Editor.Effects.OffsetY" hint="VISAGE.Editor.Effects.OffsetHint" value=inspector.offsetY min=-2 max=2 step=0.1 default=0}}
 
-                <label class="visage-check-row" data-tooltip="{{localize 'VISAGE.Editor.Effects.BindToSpriteHint'}}">
-                    <input type="checkbox" name="effectBindToSprite" class="visage-checkbox" {{checked inspector.bindToSprite}}>
-                    {{localize "VISAGE.Editor.Effects.BindToSprite"}} <i class="visage-icon info"></i>
-                </label>
+                {{#if (eq inspector.sizeMode "radius")}}
+                    <p class="visage-field-hint">{{localize "VISAGE.Editor.Effects.BindToSpriteRadius"}}</p>
+                {{else}}
+                    <label class="visage-check-row" data-tooltip="{{localize 'VISAGE.Editor.Effects.BindToSpriteHint'}}">
+                        <input type="checkbox" name="effectBindToSprite" class="visage-checkbox" {{checked inspector.bindToSprite}}>
+                        {{localize "VISAGE.Editor.Effects.BindToSprite"}} <i class="visage-icon info"></i>
+                    </label>
+                {{/if}}
             </div>
         </details>
 
