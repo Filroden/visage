@@ -1,5 +1,6 @@
 import { VisageData } from "../data/visage-data.js";
 import { MODULE_ID } from "./visage-constants.js";
+import { VisageDataPaths } from "./visage-data-paths.js";
 
 /**
  * How recently a token must have been hidden or shown for a visibility rule to apply to it. A
@@ -570,9 +571,9 @@ export class VisageAutomation {
     static _evalAttribute(actor, condition) {
         if (!condition.path) return false;
 
-        // 1. Fetch the raw value using Foundry's native getProperty
-        const rawVal = foundry.utils.getProperty(actor, condition.path);
-        if (rawVal === undefined || rawVal === null) return false;
+        // 1. Fetch the raw value (a path with no prefix is read from the actor)
+        const rawVal = VisageDataPaths.read(condition.path, { actor });
+        if (rawVal === undefined) return false;
 
         // 2. Route to the appropriate data type evaluator
         if (condition.dataType === "boolean") return this._evalBooleanAttribute(rawVal, condition);
@@ -611,18 +612,18 @@ export class VisageAutomation {
      * Evaluates a Number attribute condition (including percentages).
      */
     static _evalNumberAttribute(rawVal, condition, actor) {
-        let checkVal = Number(rawVal);
-        const targetVal = Number(condition.value);
+        // The shared number rule: a number, or text that is just a number
+        let checkVal = VisageDataPaths.toNumber(rawVal);
+        const targetVal = VisageDataPaths.toNumber(condition.value);
 
-        if (Number.isNaN(checkVal) || Number.isNaN(targetVal)) return false;
+        if (checkVal === null || targetVal === null) return false;
 
         // Handle Percentage Calculations
         if (condition.mode === "percent") {
             const maxPath = condition.denominatorPath || condition.path.replace(/\.value$/, ".max");
-            const maxVal = foundry.utils.getProperty(actor, maxPath);
-            const numMaxVal = Number(maxVal);
+            const numMaxVal = VisageDataPaths.toNumber(VisageDataPaths.read(maxPath, { actor }));
 
-            if (!Number.isNaN(numMaxVal) && numMaxVal > 0) {
+            if (numMaxVal !== null && numMaxVal > 0) {
                 checkVal = (checkVal / numMaxVal) * 100;
             } else {
                 console.warn(`Visage | Cannot calculate percentage for ${condition.path} - no valid max found at ${maxPath}`);
@@ -659,31 +660,10 @@ export class VisageAutomation {
         const targetStatus = condition.customStatus || condition.statusId;
         if (!targetStatus) return false;
 
-        const searchKey = targetStatus.trim().toLowerCase();
-        let isActive = false;
-
-        // 1. First, check Foundry's native Statuses Set (e.g., "prone", "blinded")
-        if (actor.statuses.has(condition.statusId)) {
-            isActive = true;
-        }
-
-        // 2. If not a core status, check all Active Effects by Name (e.g., "Rage", "Disguise Self")
-        else {
-            // Fallback to .effects if .appliedEffects doesn't exist for some reason
-            const effectsToSearch = actor.appliedEffects || actor.effects || [];
-            isActive = effectsToSearch.some((e) => {
-                const effectName = (e.name || e.label || "").toLowerCase();
-                const effectSlug = (e.system?.slug || "").toLowerCase();
-
-                // Safely check the native statuses array, normalising hyphens for user-typed strings
-                const hasStatus = Array.from(e.statuses || []).some((s) => {
-                    const cleanStatus = s.toLowerCase();
-                    return cleanStatus === searchKey || cleanStatus.replaceAll("-", " ") === searchKey;
-                });
-
-                return effectName === searchKey || effectSlug === searchKey || hasStatus;
-            });
-        }
+        // A core status (e.g. "prone", "blinded") on the actor, or an active effect matching by
+        // name, slug or status id (e.g. "Rage", "Disguise Self"). The matching rule is shared
+        // with @effect. paths, which read from the same effects.
+        const isActive = Boolean(actor.statuses?.has(condition.statusId)) || VisageDataPaths.matchingEffects(actor, condition).length > 0;
 
         if (condition.operator === "active") {
             return isActive; // True if the actor HAS the effect

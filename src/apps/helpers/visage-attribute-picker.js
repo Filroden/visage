@@ -1,4 +1,5 @@
 import { VisageUtilities } from "../../utils/visage-utilities.js";
+import { VisageDataPaths } from "../../core/visage-data-paths.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -35,36 +36,13 @@ export class VisageAttributePicker extends HandlebarsApplicationMixin(Applicatio
     async _prepareContext() {
         if (!this.actor) return { attributes: [] };
 
-        // Flatten the Actor's System Data
-        const flatSystem = foundry.utils.flattenObject(this.actor.system);
-        const attributes = [];
-
-        for (const [key, value] of Object.entries(flatSystem)) {
-            const rawType = typeof value;
-
-            // Include Numbers and Booleans
-            let isValid = rawType === "number" || rawType === "boolean";
-
-            // Include Strings, but ONLY if they are short (no HTML biographies)
-            if (rawType === "string" && value.length < 50 && !value.includes("<")) {
-                isValid = true;
-            }
-
-            if (isValid) {
-                // Capitalize the first letter to match our en.json keys (e.g., "TypeNumber")
-                const typeKey = `VISAGE.Editor.Triggers.Type${rawType.charAt(0).toUpperCase() + rawType.slice(1)}`;
-
-                attributes.push({
-                    path: `system.${key}`,
-                    value: value,
-                    type: rawType, // Keep the raw lowercase type for CSS classes
-                    typeLabel: game.i18n.localize(typeKey), // The clean, localized string for the UI
-                });
-            }
-        }
-
-        // Sort alphabetically for easier scanning
-        attributes.sort((a, b) => a.path.localeCompare(b.path));
+        // The listing rules (which values are offered, and how paths are written) are shared
+        // with the rest of Visage's path reading
+        const attributes = VisageDataPaths.listFields(this.actor, { roots: ["system"] }).map((field) => ({
+            ...field,
+            // Capitalise the first letter to match the en.json keys (e.g., "TypeNumber")
+            typeLabel: game.i18n.localize(`VISAGE.Editor.Triggers.Type${field.type.charAt(0).toUpperCase() + field.type.slice(1)}`),
+        }));
 
         return {
             attributes,

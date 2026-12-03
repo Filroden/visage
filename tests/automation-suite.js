@@ -8,8 +8,11 @@
  *
  * It covers:
  * - status conditions (the profile's status id, and an Active Effect found by name);
- * - attribute conditions: every number operator, percentages (with an explicit denominator path and
- *   with the `.value` to `.max` default), text and true/false values, and the profile's hit points;
+ * - attribute conditions: every number operator, numbers stored as text (and what isn't a number),
+ *   percentages (with an explicit denominator path and with the `.value` to `.max` default), text
+ *   and true/false values, and the profile's hit points;
+ * - the shared path reading used by conditions and effect settings (the number rule, actor and
+ *   effect paths, the largest value and the fallback);
  * - events: combat, targeting, facing, elevation, global light, darkness, regions, time of day
  *   (including Visage's own calendar settings), weather and visibility (including a token hidden
  *   while the canvas is being drawn);
@@ -221,12 +224,26 @@
      */
     const ENGINE_FILE = `${MODULE_ID}/src/core/visage-automation.js`;
     const DATA_FILE = `${MODULE_ID}/src/data/visage-data.js`;
+    const DATA_PATHS_FILE = `${MODULE_ID}/src/core/visage-data-paths.js`;
 
     let engine;
 
     const fetchedUrl = (file) => performance.getEntriesByType("resource").find((entry) => entry.name.includes(file))?.name ?? null;
 
     /** The running engine, or null if it can't be reached for certain. */
+    /**
+     * The data paths module (the shared path reading and number rule). It holds no state, so any
+     * copy behaves like the running one. The browser's list of fetched files is limited in length
+     * and can lose files fetched late in a world that loads many, so when the module isn't on it,
+     * its address is worked out from the engine's: the two files sit in the same folder.
+     */
+    async function dataPaths() {
+        const engineUrl = fetchedUrl(ENGINE_FILE);
+        const url = fetchedUrl(DATA_PATHS_FILE) ?? (engineUrl ? new URL("visage-data-paths.js", engineUrl).href : null);
+        kit.check(Boolean(url), `Expected to find ${DATA_PATHS_FILE} or ${ENGINE_FILE} among the files Visage loaded.`);
+        return (await import(url)).VisageDataPaths;
+    }
+
     async function automationEngine() {
         if (engine !== undefined) return engine;
         engine = null;
@@ -585,6 +602,56 @@
         operatorScenario(8, "neq", THRESHOLD + 1, THRESHOLD),
         operatorScenario(9, "gte", THRESHOLD, THRESHOLD - 1),
         operatorScenario(10, "gt", THRESHOLD + 1, THRESHOLD),
+        {
+            name: "Attribute number: text that is a number counts as that number",
+            async run(token) {
+                // Flags have no data model, so a number can be stored as text
+                const id = automationId(46);
+                await setFlag(token, { value: "5" });
+                await automate(token, automatedVisage(id, { conditions: [flagCondition("gte", THRESHOLD)] }));
+                await expectNotApplied(token, id, `while the value is the text "5"`);
+                await setFlag(token, { value: ` ${THRESHOLD} ` });
+                await expectApplied(token, id, `when the value is the text " ${THRESHOLD} "`);
+            },
+        },
+        {
+            name: "Attribute number: blank text and true or false are not numbers",
+            async run(token) {
+                const id = automationId(47);
+                await setFlag(token, { value: 5 });
+                await automate(token, automatedVisage(id, { conditions: [flagCondition("eq", 0)] }));
+                await setFlag(token, { value: "" });
+                await expectNotApplied(token, id, "while the value is blank text (it isn't 0)");
+                await setFlag(token, { value: false });
+                await expectNotApplied(token, id, "while the value is false (it isn't 0)");
+                await setFlag(token, { value: "0" });
+                await expectApplied(token, id, `when the value is the text "0"`);
+            },
+        },
+        {
+            name: "Data paths: the number rule, actor and effect paths, the largest value and the fallback",
+            noToken: true,
+            async run() {
+                const paths = await dataPaths();
+                const check = (label, actual, expected) => kit.check(Object.is(actual, expected), `Expected ${label} to be ${kit.describe(expected)}; it was ${kit.describe(actual)}.`);
+
+                for (const [raw, expected] of [[15, 15], [-2.5, -2.5], ["15", 15], [" 2.5 ", 2.5], ["1e3", 1000], ["", null], ["  ", null], ["15ft", null], [true, null], [false, null], [null, null], [Number.NaN, null], [Infinity, null], [[1], null]]) {
+                    check(`toNumber(${kit.describe(raw)})`, paths.toNumber(raw), expected);
+                }
+
+                const actor = { system: { level: 7 }, flags: { world: { text: "12" } } };
+                const effects = [{ flags: { test: { radius: 10 } } }, { flags: { test: { radius: "25" } } }, { flags: {} }];
+                check("a path with no prefix", paths.read("system.level", { actor }), 7);
+                check("an @actor path", paths.read("@actor.flags.world.text", { actor }), "12");
+                check("the largest of the matched effects' values", paths.resolveNumber({ value: 5, path: "@effect.flags.test.radius" }, { actor, effects }).number, 25);
+                check("a path that gives nothing", paths.resolveNumber({ value: 5, path: "@effect.flags.test.missing" }, { actor, effects }).source, "value");
+                check("a path that gives text", paths.resolveNumber({ value: 5, path: "@actor.system.name" }, { actor: { system: { name: "Aldric" } } }).number, 5);
+                check("neither a path nor a value", paths.resolveNumber({ value: "", path: "" }, { actor }).source, "none");
+
+                const listed = paths.listFields({ system: { a: 1, b: "2", c: "two", d: true } }, { type: "number" }).map((field) => `${field.path}=${field.value}`);
+                check("the numbers listed", listed.join(","), "system.a=1,system.b=2");
+            },
+        },
         {
             name: "Attribute percentage with a denominator path: applies below half and is removed above it",
             async run(token) {
