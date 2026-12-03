@@ -8,6 +8,7 @@
  *   distinct, stable, 16-character ids, with stale keys removed;
  * - save, delete, restore and destroy work for local and global Visages, and each local write is
  *   a single actor update;
+ * - an effect's size settings (scale or radius, and the radius's path) are kept on save;
  * - repairs are not written when the user does not own the actor;
  * - an interrupted v5.10 migration is recovered from its backup.
  *
@@ -150,6 +151,27 @@
 
                 await Data().destroy(id, actor);
                 check(!Data().getLocalDictionary(actor)[id], "destroy() did not remove the entry.");
+            },
+        },
+        {
+            name: "An effect's size settings are kept on save, and an effect saved without them is sized by scale",
+            async run(actor) {
+                const visual = (id, extra = {}) => ({ id, type: "visual", label: id, path: "icons/svg/aura.svg", ...extra });
+                await Data().save(
+                    {
+                        label: "Size Test",
+                        mode: "overlay",
+                        changes: {
+                            effects: [visual("RadiusEffect0001", { sizeMode: "radius", radius: 15, radiusPath: "@effect.flags.world.radius" }), visual("ScaleEffect00001", { scale: 2 })],
+                        },
+                    },
+                    actor,
+                );
+                const entry = Object.values(Data().getLocalDictionary(actor)).find((visage) => visage.label === "Size Test");
+                check(entry, "save() did not create a retrievable entry.");
+                const [radiusEffect, scaleEffect] = entry.changes.effects ?? [];
+                check(radiusEffect?.sizeMode === "radius" && radiusEffect.radius === 15 && radiusEffect.radiusPath === "@effect.flags.world.radius", `The radius settings weren't kept: ${kit.describe(radiusEffect)}.`);
+                check((scaleEffect?.sizeMode ?? "scale") === "scale" && scaleEffect.scale === 2 && scaleEffect.radius == null, `An effect saved without size settings should be sized by its scale: ${kit.describe(scaleEffect)}.`);
             },
         },
         {

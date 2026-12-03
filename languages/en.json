@@ -725,5 +725,10 @@
     "VISAGE.Tokenizer.Open": "Make in Tokenizer 2",
     "VISAGE.Tokenizer.DefaultName": "Visage",
     "VISAGE.Tokenizer.NothingSaved": "No image was saved in Tokenizer 2.",
-    "VISAGE.Tokenizer.StillOpen": "Tokenizer 2 is still open. Save or close it first, so its images can be added to this Visage."
+    "VISAGE.Tokenizer.StillOpen": "Tokenizer 2 is still open. Save or close it first, so its images can be added to this Visage.",
+
+    "_comment_V5_14_KEYS": "--- V5.14 KEYS ---",
+    "VISAGE.Editor.Effects.SizeMode": "Size",
+    "VISAGE.Editor.Effects.Radius": "Radius",
+    "VISAGE.Editor.Effects.RadiusPath": "Read from"
 }
