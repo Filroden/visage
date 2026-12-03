@@ -10,6 +10,7 @@
  *   a single actor update;
  * - an effect's size settings (scale or radius, and the radius's path) are kept on save;
  * - repairs are not written when the user does not own the actor;
+ * - a sample pack limited to game systems is only offered in those systems;
  * - an interrupted v5.10 migration is recovered from its backup.
  *
  * Each test creates its own temporary actor and deletes it afterwards. Legacy data shapes are
@@ -28,6 +29,7 @@
     const FLAG_KEY = "alternateVisages";
     const BACKUP_FLAG_KEY = "migrationBackup_v510";
     const MIGRATION_MODULE_PATH = `modules/${MODULE_ID}/src/data/visage-migration.js`;
+    const SAMPLES_MODULE_PATH = `modules/${MODULE_ID}/src/data/visage-samples.js`;
 
     /** Foundry ids are 16 letters or digits; repaired local Visages are keyed by such ids. */
     const ID_LENGTH = 16;
@@ -233,6 +235,22 @@
                     check(count === 0, `Expected no write when the user does not own the actor; got ${count}.`);
                 } finally {
                     delete actor.isOwner;
+                }
+            },
+        },
+        {
+            name: "A sample pack limited to game systems is only offered in those systems",
+            async run() {
+                const { VisageSamples } = await import(foundry.utils.getRoute(SAMPLES_MODULE_PATH));
+                const packs = [{ id: "everywhere" }, { id: "empty", systems: [] }, { id: "mine", systems: ["visage-test-system", "other"] }, { id: "elsewhere", systems: ["other"] }];
+                const offered = VisageSamples.availablePacks("visage-test-system", packs).map((pack) => pack.id);
+                check(offered.join(",") === "everywhere,empty,mine", `Expected the packs without systems and the one for this system; got ${kit.describe(offered)}.`);
+
+                // Every shipped pack that lists systems is offered in exactly those systems
+                const shipped = VisageSamples.availablePacks();
+                for (const pack of VisageSamples.PACKS) {
+                    const expected = !pack.systems?.length || pack.systems.includes(game.system.id);
+                    check(shipped.includes(pack) === expected, `Expected the ${pack.id} pack to be ${expected ? "offered" : "hidden"} in ${game.system.id}.`);
                 }
             },
         },

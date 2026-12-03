@@ -28,8 +28,12 @@ export class VisageSamples extends HandlebarsApplicationMixin(ApplicationV2) {
         },
     };
 
-    // Define available packs here.
-    // The 'filename' must match the files in the samples folder.
+    /**
+     * The sample packs. Each entry's `filename` must match a file in the sample_overlays folder.
+     * An entry can list `systems` (game system ids, such as `["rmu"]`) when its Visages only work
+     * in those systems (for example, because they read a system's own data); it is then only
+     * offered in a world running one of them. An entry without `systems` is offered in every world.
+     */
     static PACKS = [
         {
             id: "lights",
@@ -76,9 +80,19 @@ export class VisageSamples extends HandlebarsApplicationMixin(ApplicationV2) {
         return game.i18n.localize("VISAGE.Samples.Title");
     }
 
+    /**
+     * The packs offered in a world running a game system (see PACKS).
+     * @param {string} [systemId=game.system.id]
+     * @param {Object[]} [packs=VisageSamples.PACKS]
+     * @returns {Object[]}
+     */
+    static availablePacks(systemId = game.system.id, packs = VisageSamples.PACKS) {
+        return packs.filter((pack) => !pack.systems?.length || pack.systems.includes(systemId));
+    }
+
     async _prepareContext(_options) {
         return {
-            packs: VisageSamples.PACKS,
+            packs: VisageSamples.availablePacks(),
         };
     }
 
@@ -103,7 +117,7 @@ export class VisageSamples extends HandlebarsApplicationMixin(ApplicationV2) {
         ui.notifications.info(game.i18n.localize("VISAGE.Notifications.Samples.Start"));
 
         for (const packId of selectedIds) {
-            const packDef = VisageSamples.PACKS.find((p) => p.id === packId);
+            const packDef = VisageSamples.availablePacks().find((p) => p.id === packId);
             if (!packDef) continue;
 
             try {
