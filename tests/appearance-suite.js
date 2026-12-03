@@ -201,6 +201,44 @@
         }
     }
 
+    /**
+     * What decides the token's size, for a failure message: its stored size beside the size it is
+     * shown at (PF2e works out a linked token's size while preparing its data, and never stores
+     * it), PF2e's size link flags stored and as prepared, the creature's size, the link flags
+     * Visage's snapshot recorded, and Visage's system overrides setting.
+     */
+    function sizeFacts(token, actor, sizePath) {
+        const tokenDoc = doc(token);
+        const snapshotFlags = tokenDoc.getFlag(MODULE_ID, "originalState")?.flags ?? null;
+        return {
+            stored: { width: tokenDoc._source.width, height: tokenDoc._source.height },
+            shown: sizeOf(tokenDoc),
+            storedFlags: tokenDoc._source.flags?.pf2e ?? null,
+            preparedFlags: tokenDoc.flags?.pf2e ?? null,
+            creatureSize: foundry.utils.getProperty(actor, sizePath),
+            snapshotFlags,
+            stack: (tokenDoc.getFlag(MODULE_ID, "activeStack") ?? []).map((layer) => layer.id),
+            systemOverrides: game.settings.get(MODULE_ID, "allowSystemOverrides"),
+            linkedCopy: linkedCopyFacts(tokenDoc),
+        };
+    }
+
+    /**
+     * The size a temporary, unsaved copy of the token with PF2e's size link on comes out at (what
+     * Visage asks PF2e for when it switches the link back on), as made and after preparing its
+     * data explicitly. Reports the error instead if the copy can't be made.
+     */
+    function linkedCopyFacts(tokenDoc) {
+        try {
+            const copy = tokenDoc.clone({ width: 1, height: 1, flags: { pf2e: { linkToActorSize: true, autoscale: true } } }, { keepId: true });
+            const asMade = { width: copy.width, height: copy.height };
+            copy.prepareData();
+            return { asMade, prepared: { width: copy.width, height: copy.height }, flags: copy.flags?.pf2e ?? null, actorSize: copy.actor?.size ?? null };
+        } catch (error) {
+            return { error: String(error?.message ?? error) };
+        }
+    }
+
     async function creatureSizeScenario(scene) {
         const size = kit.profile().size;
         if (!size) kit.skip("The system profile gives no creature size to change.");
@@ -221,14 +259,20 @@
             await expectValue(token, `the token to return to ${kit.describe(startSize)}`, sizeOf, (value) => sameSize(value, startSize));
 
             // Now the same change while a Visage overrides the size
+            const beforeVisage = sizeFacts(token, actor, size.path);
             await kit.applyVisage(token, IDS.tiny);
             await kit.expectSize(token, TINY_SIZE);
             await actor.update({ [size.path]: size.larger });
             await kit.sleep(QUIET_PERIOD_MS);
             await kit.expectSize(token, TINY_SIZE, "the token (still showing the Visage)");
+            const withVisage = sizeFacts(token, actor, size.path);
 
             await kit.removeVisage(token, IDS.tiny);
-            await expectValue(token, `the token to take the system's new size ${kit.describe(grownSize)}`, sizeOf, (value) => sameSize(value, grownSize));
+            await kit.expectEventually(
+                `the token to take the system's new size ${kit.describe(grownSize)}`,
+                () => sameSize(sizeOf(doc(token)), grownSize),
+                () => ({ beforeVisage, withVisage, afterRemoval: sizeFacts(token, actor, size.path) }),
+            );
         } finally {
             await kit.deleteToken(scene, token);
             await actor.delete();
@@ -426,9 +470,8 @@
             name: "A creature size change from the system while a size Visage is active applies when the Visage is removed",
             noToken: true,
             // While a size Visage is active, Visage turns off PF2e's link between token size and
-            // creature size, so the system's resize never reaches the token. When the Visage is
-            // removed, the token is restored to the size it had before, not the creature's new size.
-            knownFailure: { systems: ["pf2e"], issue: "A creature size change made while a size Visage is active is lost when the Visage is removed." },
+            // creature size, so the system's resize doesn't reach the token. When the Visage is
+            // removed, the token must take the creature's new size, not the size it had before.
             run: (_token, { scene }) => creatureSizeScenario(scene),
         },
         {
@@ -438,10 +481,13 @@
                 await withSystemOverrides(true, async () => {
                     await linkPf2eToken(token);
                     const original = kit.appearanceOf(doc(token));
+                    const linkedSize = sizeOf(doc(token));
                     await kit.applyVisage(token, IDS.tiny);
                     await expectValue(token, "the PF2e size link to be off", pf2eFlags, (f) => f.linkToActorSize === false && f.autoscale === false);
                     await kit.removeVisage(token, IDS.tiny);
                     await expectValue(token, "the PF2e size link to be on again", pf2eFlags, (f) => f.linkToActorSize === true && f.autoscale === true);
+                    // The creature's size hasn't changed, so the token is back at the size PF2e gave it
+                    await expectValue(token, `the token to be back at ${kit.describe(linkedSize)}`, sizeOf, (value) => sameSize(value, linkedSize));
                     await kit.applyVisage(token, IDS.scale);
                     await expectValue(token, "the PF2e size link to be off for a scale change", pf2eFlags, (f) => f.linkToActorSize === false && f.autoscale === false);
                     await revertAndExpect(token, original);

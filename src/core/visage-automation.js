@@ -1,5 +1,13 @@
 import { VisageData } from "../data/visage-data.js";
 import { MODULE_ID } from "./visage-constants.js";
+import { VisageDataPaths } from "./visage-data-paths.js";
+
+/**
+ * How recently a token must have been hidden or shown for a visibility rule to apply to it. A
+ * token that was already hidden (or visible) for longer is left alone, so saving a rule doesn't
+ * change every matching token on the scene at once.
+ */
+const VISIBILITY_CHANGE_WINDOW_MS = 3000;
 
 /**
  * The Visage Automation Engine (Watcher).
@@ -22,6 +30,21 @@ export class VisageAutomation {
     static _lastEvaluatedMinute = null;
 
     /**
+     * Each token's last known visibility, and when it last changed (Date.now(), or 0 if it hasn't
+     * changed since the engine first saw the token). Kept for every token on the canvas, watched
+     * or not, and apart from the registry, because the registry is cleared and refilled on every
+     * rebuild and comes back empty while the canvas is being drawn: a token hidden in that time
+     * would otherwise be taken to have been hidden all along once the engine starts watching it,
+     * and its visibility rule would not fire.
+     *
+     * A change is only recorded when the visibility differs from the last known value. Some game
+     * systems send token updates that repeat `hidden` without changing it (when the actor
+     * changes, for example), and those must not count as the token being hidden again.
+     * Structure: Map<tokenId, { hidden: boolean, changedAt: number }>
+     */
+    static _visibility = new Map();
+
+    /**
      * Initializes the Automation Engine.
      * Called once during the `ready` hook.
      */
@@ -32,7 +55,10 @@ export class VisageAutomation {
         // 1. Registry Maintenance Hooks
         Hooks.on("canvasReady", () => this._sweepRegistry());
         Hooks.on("createToken", () => this._sweepRegistry());
-        Hooks.on("deleteToken", (token) => this._registry.delete(token.id));
+        Hooks.on("deleteToken", (token) => {
+            this._registry.delete(token.id);
+            this._visibility.delete(token.id);
+        });
         Hooks.on("visageDataChanged", () => this._sweepRegistry());
 
         // 2. Data Observation Hooks
@@ -71,6 +97,7 @@ export class VisageAutomation {
         const globalAutomations = VisageData.globals.filter((v) => !v.deleted && v.automation?.enabled && v.automation?.conditions?.length > 0);
 
         for (const token of canvas.tokens.placeables) {
+            this._noteKnownVisibility(token.document);
             if (!token.actor) continue;
 
             const localVisages = VisageData.getLocal(token.actor);
@@ -87,11 +114,32 @@ export class VisageAutomation {
                     actorId: token.actor.id,
                     visages: combinedAutomations,
                     _lastRegionState: oldRecord ? oldRecord._lastRegionState : undefined,
-                    _lastVisibilityState: oldRecord?._lastVisibilityState !== undefined ? oldRecord._lastVisibilityState : token.document.hidden,
-                    _visibilityChangedAt: oldRecord ? oldRecord._visibilityChangedAt : 0,
                 });
             }
         }
+    }
+
+    /**
+     * Records a token's visibility the first time the engine sees it, without counting that as a
+     * change (see _visibility).
+     * @param {TokenDocument} tokenDoc
+     * @private
+     */
+    static _noteKnownVisibility(tokenDoc) {
+        if (!this._visibility.has(tokenDoc.id)) this._visibility.set(tokenDoc.id, { hidden: tokenDoc.hidden, changedAt: 0 });
+    }
+
+    /**
+     * Records a token's visibility after an update, with the time if it changed. A token the
+     * engine hasn't seen before (one created while the canvas was being drawn, say) counts as
+     * changed, since the update may be the change that matters.
+     * @param {TokenDocument} tokenDoc
+     * @private
+     */
+    static _recordVisibility(tokenDoc) {
+        const known = this._visibility.get(tokenDoc.id);
+        if (known?.hidden === tokenDoc.hidden) return;
+        this._visibility.set(tokenDoc.id, { hidden: tokenDoc.hidden, changedAt: Date.now() });
     }
 
     /**
@@ -180,6 +228,9 @@ export class VisageAutomation {
     }
 
     static _onUpdateToken(tokenDoc, changes, _options, _userId) {
+        // Recorded before anything else, for watched and unwatched tokens alike (see _visibility)
+        if ("hidden" in changes) this._recordVisibility(tokenDoc);
+
         // Cache Refresh: Unlinked tokens saving Local Visages
         // Strictly isolated to prevent infinite loops from activeStack mutations
         if (foundry.utils.hasProperty(changes, `flags.${MODULE_ID}.alternateVisages`)) {
@@ -219,13 +270,6 @@ export class VisageAutomation {
         const registryEntry = this._registry.get(tokenDoc.id);
         const previousRegionIds = registryEntry._lastRegionState ?? currentRegionIds;
         registryEntry._lastRegionState = currentRegionIds;
-
-        // Visibility Cache for Edge-Tracking
-        const currentVisibility = tokenDoc.hidden;
-        if (registryEntry._lastVisibilityState !== undefined && registryEntry._lastVisibilityState !== currentVisibility) {
-            registryEntry._visibilityChangedAt = Date.now();
-        }
-        registryEntry._lastVisibilityState = currentVisibility;
 
         // 3. Evaluation Routing
         if (currentRegionIds !== previousRegionIds) {
@@ -318,36 +362,87 @@ export class VisageAutomation {
         const activeStack = token.document.getFlag(MODULE_ID, "activeStack") || [];
 
         // 1. Build the Transition Queue
-        const { queue, refreshSet } = await this._buildTransitionQueue(token, record.visages, activeStack, VisageApi);
+        const { queue, refreshSet, metIdentities, triggeringEffects } = await this._buildTransitionQueue(token, record.visages, activeStack, VisageApi);
 
         // 2. Process Transitions
         await this._processRemovals(token, queue.remove, VisageApi);
-        await this._processApplies(token, queue.apply, refreshSet, VisageApi);
+        await this._processApplies(token, queue.apply, refreshSet, VisageApi, metIdentities, triggeringEffects);
     }
 
     /**
      * Iterates through visages and routes them to the correct transition queue.
+     *
+     * Also returns every identity whose conditions are met and which applies on entry, whether or
+     * not it is already applied. Choosing between identities needs all of them (see
+     * _identityToApply), not only the ones queued to apply.
+     *
+     * It also returns, for each Visage whose conditions are met, the active effects that triggered
+     * it (see _triggeringEffects). They are passed to apply, for `@effect.` paths to read from, and
+     * an applied Visage is refreshed when the values it reads from them change.
+     * @returns {Promise<{queue: {apply: Object[], remove: Object[]}, refreshSet: Set<string>, metIdentities: Object[], triggeringEffects: Map<string, ActiveEffect[]>}>}
      * @private
      */
     static async _buildTransitionQueue(token, visages, activeStack, VisageApi) {
         const queue = { apply: [], remove: [] };
         const refreshSet = new Set();
-        const record = this._registry.get(token.id); // Fetch the registry cache
+        const metIdentities = [];
+        const triggeringEffects = new Map();
 
         for (const visage of visages) {
             const isActive = await VisageApi.isActive(token.id, visage.id);
-            const hasMetConditions = this._checkConditions(token.actor, token, visage.automation, record, isActive);
+            const hasMetConditions = this._checkConditions(token.actor, token, visage.automation, visage.updated ?? 0, isActive);
 
             if (hasMetConditions === null) continue;
+            if (hasMetConditions) triggeringEffects.set(visage.id, this._triggeringEffects(token.actor, visage.automation));
 
-            const needsRefresh = isActive && this._checkNeedsRefresh(visage, activeStack);
+            const needsRefresh = isActive && (this._checkNeedsRefresh(visage, activeStack) || this._checkValuesChanged(token, visage, activeStack, triggeringEffects.get(visage.id)));
 
             if (needsRefresh) refreshSet.add(visage.id);
+            if (hasMetConditions && this._appliesAsIdentity(visage)) metIdentities.push(visage);
 
             this._routeToQueue(queue, visage, hasMetConditions, isActive, needsRefresh);
         }
 
-        return { queue, refreshSet };
+        return { queue, refreshSet, metIdentities, triggeringEffects };
+    }
+
+    /**
+     * The active effects that trigger a Visage: those matched by its first enabled status
+     * condition that is looking for an active status and finds one. `@effect.` paths read from
+     * these. Empty when no such condition matches anything (an attribute or event rule, or a
+     * status condition looking for an inactive status).
+     * @param {Actor} actor
+     * @param {Object} automation - The Visage's automation settings.
+     * @returns {ActiveEffect[]}
+     * @private
+     */
+    static _triggeringEffects(actor, automation) {
+        for (const condition of automation?.conditions ?? []) {
+            if (condition.disabled || condition.type !== "status" || condition.operator !== "active") continue;
+            const effects = VisageDataPaths.matchingEffects(actor, condition);
+            if (effects.length > 0) return effects;
+        }
+        return [];
+    }
+
+    /**
+     * Whether an applied Visage's effects would now read different values from game data than
+     * its layer stored (for example, the largest matching aura has ended and a smaller one
+     * remains), so the layer needs refreshing.
+     * @private
+     */
+    static _checkValuesChanged(token, visage, activeStack, triggeringEffects = []) {
+        const activeInstance = activeStack.find((layer) => layer.id === visage.id);
+        if (!activeInstance) return false;
+        return VisageDataPaths.layerValuesChanged(visage.changes?.effects, activeInstance.changes?.effects, { actor: token.actor, effects: triggeringEffects });
+    }
+
+    /**
+     * Whether a visage is an identity that its automation applies when its conditions are met.
+     * @private
+     */
+    static _appliesAsIdentity(visage) {
+        return visage.mode === "identity" && (visage.automation.onEnter?.action || "apply") === "apply";
     }
 
     /**
@@ -379,15 +474,22 @@ export class VisageAutomation {
 
     /**
      * Processes the apply queue, handling stack priorities, teardowns, and the Highlander Rule.
+     * @param {Token} token
+     * @param {Object[]} applies - Visages queued to apply.
+     * @param {Set<string>} refreshSet - Ids of applied visages whose data, or the values they read
+     *   from game data, have changed since.
+     * @param {Object} VisageApi
+     * @param {Object[]} metIdentities - Every identity whose conditions are met (see _buildTransitionQueue).
+     * @param {Map<string, ActiveEffect[]>} [triggeringEffects] - The effects that triggered each
+     *   Visage, passed to apply.
      * @private
      */
-    static async _processApplies(token, applies, refreshSet, VisageApi) {
+    static async _processApplies(token, applies, refreshSet, VisageApi, metIdentities, triggeringEffects = new Map()) {
         if (applies.length === 0) return;
 
-        const identities = applies.filter((v) => v.mode === "identity");
         const overlays = applies.filter((v) => v.mode !== "identity");
 
-        const winningIdentity = this._resolveWinningIdentity(identities);
+        const winningIdentity = this._identityToApply(applies, metIdentities);
         const sortedOverlays = this._sortOverlays(overlays);
         const finalApplies = winningIdentity ? [winningIdentity, ...sortedOverlays] : sortedOverlays;
 
@@ -403,21 +505,26 @@ export class VisageAutomation {
             }
 
             if (needsRefresh || !(await VisageApi.isActive(token.id, visage.id))) {
-                await VisageApi.apply(token.id, visage.id);
+                await VisageApi.apply(token.id, visage.id, { triggeringEffects: triggeringEffects.get(visage.id) ?? [] });
             }
         }
     }
 
     /**
      * Checks if a visage's conditions are met. Returns null if no valid conditions exist.
+     * @param {Actor} actor
+     * @param {Token} token
+     * @param {Object} auto - The visage's automation settings.
+     * @param {number} savedAt - When the visage was last saved (its `updated` time), or 0.
+     * @param {boolean} isActive - Whether the visage is applied to the token.
      */
-    static _checkConditions(actor, token, auto, record, isActive) {
+    static _checkConditions(actor, token, auto, savedAt, isActive) {
         const results = [];
         for (const cond of auto.conditions) {
             if (cond.disabled) continue;
             if (cond.type === "attribute") results.push(this._evalAttribute(actor, cond));
             else if (cond.type === "status") results.push(this._evalStatus(actor, cond));
-            else if (cond.type === "event") results.push(this._evalEvent(token, cond, record, isActive));
+            else if (cond.type === "event") results.push(this._evalEvent(token, cond, savedAt, isActive));
         }
 
         if (results.length === 0) return null;
@@ -441,6 +548,31 @@ export class VisageAutomation {
             const action = auto.onExit?.action || "remove";
             if (queue[action]) queue[action].push(visage);
         }
+    }
+
+    /**
+     * Chooses which queued identity, if any, to apply in this evaluation (the "Highlander Rule":
+     * a token shows one identity at a time).
+     *
+     * The winner is chosen from every identity whose conditions are met, including one that is
+     * already applied, and is applied only if it's queued (not yet applied, or needing a refresh).
+     * Choosing only among the queued identities would break once the winner is applied: on the
+     * token's next evaluation the winner is no longer queued, so a lower priority identity whose
+     * conditions are still met would be the only candidate and replace it, and the two would then
+     * swap on every evaluation. When the winner's conditions end, it is removed before applies are
+     * processed and is no longer met, so the next highest met identity takes over in the same
+     * evaluation.
+     * @param {Object[]} applies - Visages queued to apply.
+     * @param {Object[]} metIdentities - Every identity whose conditions are met.
+     * @returns {Object|null} The identity to apply, or null.
+     * @private
+     */
+    static _identityToApply(applies, metIdentities) {
+        const queued = applies.filter((v) => v.mode === "identity");
+        if (queued.length === 0) return null;
+
+        const winner = this._resolveWinningIdentity(metIdentities);
+        return queued.includes(winner) ? winner : null;
     }
 
     /**
@@ -479,9 +611,9 @@ export class VisageAutomation {
     static _evalAttribute(actor, condition) {
         if (!condition.path) return false;
 
-        // 1. Fetch the raw value using Foundry's native getProperty
-        const rawVal = foundry.utils.getProperty(actor, condition.path);
-        if (rawVal === undefined || rawVal === null) return false;
+        // 1. Fetch the raw value (a path with no prefix is read from the actor)
+        const rawVal = VisageDataPaths.read(condition.path, { actor });
+        if (rawVal === undefined) return false;
 
         // 2. Route to the appropriate data type evaluator
         if (condition.dataType === "boolean") return this._evalBooleanAttribute(rawVal, condition);
@@ -520,18 +652,18 @@ export class VisageAutomation {
      * Evaluates a Number attribute condition (including percentages).
      */
     static _evalNumberAttribute(rawVal, condition, actor) {
-        let checkVal = Number(rawVal);
-        const targetVal = Number(condition.value);
+        // The shared number rule: a number, or text that is just a number
+        let checkVal = VisageDataPaths.toNumber(rawVal);
+        const targetVal = VisageDataPaths.toNumber(condition.value);
 
-        if (Number.isNaN(checkVal) || Number.isNaN(targetVal)) return false;
+        if (checkVal === null || targetVal === null) return false;
 
         // Handle Percentage Calculations
         if (condition.mode === "percent") {
             const maxPath = condition.denominatorPath || condition.path.replace(/\.value$/, ".max");
-            const maxVal = foundry.utils.getProperty(actor, maxPath);
-            const numMaxVal = Number(maxVal);
+            const numMaxVal = VisageDataPaths.toNumber(VisageDataPaths.read(maxPath, { actor }));
 
-            if (!Number.isNaN(numMaxVal) && numMaxVal > 0) {
+            if (numMaxVal !== null && numMaxVal > 0) {
                 checkVal = (checkVal / numMaxVal) * 100;
             } else {
                 console.warn(`Visage | Cannot calculate percentage for ${condition.path} - no valid max found at ${maxPath}`);
@@ -568,31 +700,10 @@ export class VisageAutomation {
         const targetStatus = condition.customStatus || condition.statusId;
         if (!targetStatus) return false;
 
-        const searchKey = targetStatus.trim().toLowerCase();
-        let isActive = false;
-
-        // 1. First, check Foundry's native Statuses Set (e.g., "prone", "blinded")
-        if (actor.statuses.has(condition.statusId)) {
-            isActive = true;
-        }
-
-        // 2. If not a core status, check all Active Effects by Name (e.g., "Rage", "Disguise Self")
-        else {
-            // Fallback to .effects if .appliedEffects doesn't exist for some reason
-            const effectsToSearch = actor.appliedEffects || actor.effects || [];
-            isActive = effectsToSearch.some((e) => {
-                const effectName = (e.name || e.label || "").toLowerCase();
-                const effectSlug = (e.system?.slug || "").toLowerCase();
-
-                // Safely check the native statuses array, normalising hyphens for user-typed strings
-                const hasStatus = Array.from(e.statuses || []).some((s) => {
-                    const cleanStatus = s.toLowerCase();
-                    return cleanStatus === searchKey || cleanStatus.replaceAll("-", " ") === searchKey;
-                });
-
-                return effectName === searchKey || effectSlug === searchKey || hasStatus;
-            });
-        }
+        // A core status (e.g. "prone", "blinded") on the actor, or an active effect matching by
+        // name, slug or status id (e.g. "Rage", "Disguise Self"). The matching rule is shared
+        // with @effect. paths, which read from the same effects.
+        const isActive = Boolean(actor.statuses?.has(condition.statusId)) || VisageDataPaths.matchingEffects(actor, condition).length > 0;
 
         if (condition.operator === "active") {
             return isActive; // True if the actor HAS the effect
@@ -609,7 +720,7 @@ export class VisageAutomation {
      * @param {Object} condition - The condition configuration.
      * @returns {boolean} True if the condition is met.
      */
-    static _evalEvent(token, condition, record, isActive) {
+    static _evalEvent(token, condition, savedAt, isActive) {
         switch (condition.eventId) {
             case "combat":
                 return this._evalCombatEvent(token, condition);
@@ -630,7 +741,7 @@ export class VisageAutomation {
             case "weather":
                 return this._evalWeatherEvent(condition);
             case "visibility":
-                return this._evalVisibilityEvent(token, condition, record, isActive);
+                return this._evalVisibilityEvent(token, condition, savedAt, isActive);
             default:
                 return false;
         }
@@ -707,19 +818,33 @@ export class VisageAutomation {
         return condition.operator === "active" ? isMatch : !isMatch;
     }
 
-    static _evalVisibilityEvent(token, condition, record, isActive) {
+    /**
+     * Whether the token's visibility meets the condition. An inactive visage only applies on a
+     * change: the token must have been hidden or shown within VISIBILITY_CHANGE_WINDOW_MS, and
+     * after the visage was last saved. Without the second rule, a token hidden a moment before
+     * its rule was saved would be changed by the save. A change in the same millisecond as the
+     * save counts as before it: the save time is taken when the save starts, so a token hidden
+     * just before can share its millisecond. The change time comes from
+     * _visibility, so a change made before the engine started watching the token (while
+     * the canvas was being drawn, say) still counts.
+     *
+     * The saved time is the saving client's clock, so it assumes clocks agree to within a moment;
+     * only a change in the second or two around a save could be judged on the wrong side of it.
+     * @param {Token} token
+     * @param {Object} condition
+     * @param {number} savedAt - When the visage was last saved, or 0.
+     * @param {boolean} isActive - Whether the visage is applied to the token.
+     * @private
+     */
+    static _evalVisibilityEvent(token, condition, savedAt, isActive) {
         const isHidden = token.document.hidden;
         const wantsHidden = condition.operator === "active";
         const isMet = wantsHidden ? isHidden : !isHidden;
 
-        // --- EDGE TRACKING ---
-        // Suppress the initial wave: if the Visage isn't currently active on the token,
-        // ONLY allow it to apply if the token explicitly toggled its visibility within the last 3000ms.
-        if (isMet && !isActive && record) {
-            const timeSinceChange = Date.now() - (record._visibilityChangedAt || 0);
-            if (timeSinceChange > 3000) {
-                return false;
-            }
+        if (isMet && !isActive) {
+            const changedAt = this._visibility.get(token.id)?.changedAt ?? 0;
+            const isRecent = Date.now() - changedAt <= VISIBILITY_CHANGE_WINDOW_MS;
+            if (!isRecent || changedAt <= savedAt) return false;
         }
 
         return isMet;

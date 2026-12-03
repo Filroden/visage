@@ -215,6 +215,18 @@ export class VisageDataModel extends foundry.abstract.DataModel {
                         // Visual & Audio Properties
                         path: new StringField({ required: false, nullable: true, label: "VISAGE.Editor.Effects.Path" }),
                         scale: new NumberField({ initial: 1, nullable: true, label: "VISAGE.Config.List.Scale" }),
+                        // How a visual effect is sized: by `scale` (relative to the token, the default, so
+                        // effects saved before radius sizing existed keep their size) or by `radius` (a
+                        // distance in the scene's units, from the token's centre). The radius can be read
+                        // from game data through `radiusPath`; when the path gives no number, `radius` is
+                        // used, and with neither the effect isn't played.
+                        sizeMode: new StringField({ initial: "scale", required: false, choices: ["scale", "radius"], label: "VISAGE.Editor.Effects.SizeMode" }),
+                        radius: new NumberField({ initial: null, required: false, nullable: true, min: 0, label: "VISAGE.Editor.Effects.Radius" }),
+                        radiusPath: new StringField({ initial: null, required: false, nullable: true, label: "VISAGE.Editor.Effects.RadiusPath" }),
+                        // For an effect sized by radius: whether its art is measured when it is applied and
+                        // scaled so the edge of the art sits on the radius (most art doesn't reach
+                        // the edge of its frame). Off, the frame's edge sits on the radius.
+                        fitArt: new BooleanField({ initial: true, label: "VISAGE.Editor.Effects.FitArt" }),
                         opacity: new NumberField({ initial: 1, min: 0, max: 1, nullable: true, label: "VISAGE.Config.Opacity.Label" }),
                         bindRotation: new BooleanField({ initial: true, label: "VISAGE.Editor.Effects.BindRotation" }),
                         bindToSprite: new BooleanField({ initial: true, label: "VISAGE.Editor.Effects.BindToSprite" }),

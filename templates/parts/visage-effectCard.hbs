@@ -3,6 +3,9 @@
     delete live in that settings panel. The eye stays on the row so an effect can be switched on
     or off in the preview without leaving the current layer.
 
+    A warning icon shows on an effect sized by radius that has neither a radius nor a path, as it
+    won't play; it is visible while the effect's settings are closed.
+
     Rows can be dragged to change their order within their own group. Moving an effect above or
     below the token is done with the Layer setting instead, so dragging never changes that.
 --}}
@@ -18,6 +21,9 @@
             <span class="visage-layer-meta">{{this.metaLabel}}</span>
         </span>
     </button>
+    {{#if this.radiusMissing}}
+        <i class="visage-icon warning visage-layer-warning" role="img" aria-label="{{localize 'VISAGE.Editor.Effects.NoRadiusWarning'}}" data-tooltip="{{localize 'VISAGE.Editor.Effects.NoRadiusWarning'}}"></i>
+    {{/if}}
     <button type="button" class="visage-layer-eye" data-action="toggleEffect" data-effect-id="{{this.id}}" aria-pressed="{{#if this.disabled}}false{{else}}true{{/if}}" data-tooltip="{{localize 'VISAGE.Editor.Layers.ToggleVisibility'}}" aria-label="{{localize 'VISAGE.Editor.Layers.ToggleVisibility'}}">
         <i class="visage-icon {{#if this.disabled}}visage-hidden{{else}}visible{{/if}}"></i>
     </button>

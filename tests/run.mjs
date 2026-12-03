@@ -8,6 +8,7 @@
 //   npm run test:all                           each of the three test worlds in turn
 //   npm test -- --worlds dnd5e-test,rmu-test   each listed world in turn (by world id)
 //   npm test -- --only "moves"                 only tests whose name contains the text
+//   npm test -- --suite automation,effects     only the listed suites (in their usual order)
 //   npm test -- --headed                       show the browser window
 //   npm test -- --describe                     print system facts for writing a system profile
 //
@@ -33,12 +34,12 @@ const HELPERS_SOURCE = read("lib", "browser-helpers.js");
  * test runs Visage's whole-world migration, which should not run between token scenarios.
  */
 const SUITES = [
-    { file: "visage-suite.js", global: "VisageTestSuite" },
-    { file: "appearance-suite.js", global: "VisageAppearanceSuite" },
-    { file: "automation-suite.js", global: "VisageAutomationSuite" },
-    { file: "players-suite.js", global: "VisagePlayersSuite" },
-    { file: "effects-suite.js", global: "VisageEffectsSuite" },
-    { file: "data-suite.js", global: "VisageDataSuite" },
+    { name: "token", file: "visage-suite.js", global: "VisageTestSuite" },
+    { name: "appearance", file: "appearance-suite.js", global: "VisageAppearanceSuite" },
+    { name: "automation", file: "automation-suite.js", global: "VisageAutomationSuite" },
+    { name: "players", file: "players-suite.js", global: "VisagePlayersSuite" },
+    { name: "effects", file: "effects-suite.js", global: "VisageEffectsSuite" },
+    { name: "data", file: "data-suite.js", global: "VisageDataSuite" },
 ].map((suite) => ({ ...suite, source: read(suite.file) }));
 
 /** The whole suite in one world may take a while: fixtures, animations and several moves per scenario. */
@@ -63,17 +64,36 @@ const AUDIO_ARGS = ["--autoplay-policy=no-user-gesture-required"];
 const unlockAudio = (page) => page.keyboard.press("Shift");
 
 function parseArguments(argv) {
-    const options = { worlds: [], only: "", headed: false, describe: false };
+    const options = { worlds: [], suites: [], only: "", headed: false, describe: false };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         if (arg === "--headed") options.headed = true;
         else if (arg === "--describe") options.describe = true;
         else if (arg === "--worlds") options.worlds = splitList(argv[++i]);
         else if (arg === "--only") options.only = argv[++i] ?? "";
+        else if (arg === "--suite") options.suites = splitList(argv[++i]);
         else throw new Error(`Unknown option: ${arg}`);
     }
     if (!options.worlds.length) options.worlds = splitList(process.env.VISAGE_TEST_WORLDS);
+    checkSuiteNames(options.suites);
     return options;
+}
+
+/** Stops the run before it starts if --suite names a suite that doesn't exist. */
+function checkSuiteNames(names) {
+    const known = SUITES.map((suite) => suite.name);
+    const unknown = names.filter((name) => !known.includes(name.toLowerCase()));
+    if (unknown.length) throw new Error(`Unknown suite: ${unknown.join(", ")}. The suites are: ${known.join(", ")}.`);
+}
+
+/**
+ * The suites to run: those named with --suite, or all of them. They always run in the order of
+ * SUITES, whatever order they were named in, so a suite sees the same state it does in a full run.
+ */
+function selectedSuites(names) {
+    if (!names.length) return SUITES;
+    const wanted = new Set(names.map((name) => name.toLowerCase()));
+    return SUITES.filter((suite) => wanted.has(suite.name));
 }
 
 function splitList(value) {
@@ -200,9 +220,9 @@ async function inWorld(browser, worldId, work) {
     }
 }
 
-async function testWorld(page, only) {
+async function testWorld(page, { only, suites: names }) {
     const suites = [];
-    for (const suite of SUITES) suites.push(await runSuite(page, suite, only));
+    for (const suite of selectedSuites(names)) suites.push(await runSuite(page, suite, only));
     return { environment: suites[0]?.environment, suites };
 }
 
@@ -276,7 +296,7 @@ async function runTests(browser, options, targets) {
     const worlds = [];
     const totals = { passed: 0, failed: 0, skipped: 0, known: 0 };
     for (const worldId of targets) {
-        const report = await inWorld(browser, worldId, (page) => testWorld(page, options.only));
+        const report = await inWorld(browser, worldId, (page) => testWorld(page, options));
         worlds.push(report);
         const counts = printWorld(report);
         for (const key of Object.keys(totals)) totals[key] += counts[key];

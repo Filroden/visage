@@ -4678,6 +4678,24 @@ button.visage-tool-icon {
     flex: 0 0 auto;
 }
 
+/* Where the values are read from (shown to fields that can read from an effect or the actor) */
+.visage-attribute-picker-content .visage-picker-source {
+    display: flex;
+    flex-direction: column;
+    gap: var(--visage-space-s);
+    flex: 0 0 auto;
+}
+
+.visage-attribute-picker-content .visage-picker-source select {
+    width: 100%;
+}
+
+.visage-attribute-picker-content .visage-picker-sample {
+    margin: 0;
+    font-size: var(--visage-font-size-xs);
+    color: var(--visage-text-muted);
+}
+
 .visage-attribute-picker-content .search-bar input {
     box-sizing: border-box;
     width: 100%;
@@ -4722,6 +4740,11 @@ button.visage-tool-icon {
     padding: var(--visage-space-xs) var(--visage-space-s);
     cursor: pointer;
     transition: all 0.1s ease;
+}
+
+.visage-attribute-list .attribute-item[hidden],
+.visage-attribute-list .empty-state[hidden] {
+    display: none;
 }
 
 .visage-attribute-list .attribute-item:hover {
@@ -5090,4 +5113,100 @@ button.visage-tool-icon {
     align-self: stretch;
     margin-block: var(--visage-size-2);
     border-inline-start: 1px solid var(--visage-border-main);
+}
+
+/* --- Effects Sized by Radius ---
+   The radius and "Read from" fields in an effect's Placement section, the reading line under the
+   path, and the warning shown on an effect that has neither a radius nor a path. */
+
+.visage .visage-field-unit {
+    flex: 0 0 auto;
+    font-size: var(--visage-size-12);
+    color: var(--visage-text-muted);
+    white-space: nowrap;
+}
+
+.visage .visage-radius-fallback {
+    font-weight: normal;
+    color: var(--visage-text-muted);
+}
+
+.visage .visage-path-input {
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: var(--visage-size-12);
+}
+
+.visage .visage-reading {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--visage-size-6);
+    margin: 0;
+    font-size: var(--visage-size-12);
+    line-height: var(--visage-line-height-body);
+    color: var(--visage-text-muted);
+}
+
+.visage .visage-reading[hidden] {
+    display: none;
+}
+
+.visage .visage-reading .visage-icon {
+    flex: 0 0 auto;
+    margin-block-start: var(--visage-size-2);
+}
+
+.visage .visage-reading.found {
+    color: var(--visage-color-success);
+}
+
+.visage .visage-reading.warning {
+    color: var(--visage-color-warning);
+}
+
+.visage .visage-field-hint {
+    margin: 0;
+    font-size: var(--visage-size-12);
+    line-height: var(--visage-line-height-body);
+    color: var(--visage-text-muted);
+}
+
+.visage input.visage-input-warning {
+    border-color: var(--visage-color-warning);
+}
+
+.visage .visage-layer-warning {
+    flex: 0 0 auto;
+    color: var(--visage-color-warning);
+}
+
+
+/* --- Fitting Art to a Radius ---
+   The "Fit the art to the radius" row (its checkbox with the "Measure again" button at the end),
+   and the dashed ring the preview draws at the selected effect's radius. The ring sits above the
+   effects (whose highest layer is 10) and ignores the mouse, so the stage can still be dragged. */
+
+.visage .visage-art-fit {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--visage-size-6);
+}
+
+.visage .visage-art-fit button[hidden] {
+    display: none;
+}
+
+.visage-preview-content .visage-radius-ring {
+    position: absolute;
+    top: 50%;
+    inset-inline-start: 50%;
+    transform: translate(-50%, -50%);
+    border: 0.125rem dashed var(--visage-text-primary);
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 11;
+}
+
+.visage-preview-content .visage-radius-ring:dir(rtl) {
+    transform: translate(50%, -50%);
 }

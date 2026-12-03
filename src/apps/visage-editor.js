@@ -30,6 +30,8 @@ import { VisageRMU } from "../integrations/visage-rmu.js";
 import { VisageTokenizer } from "../integrations/visage-tokenizer.js";
 import { VisageAutomationText } from "../core/visage-automation-text.js";
 import { VisageRangeDisplay } from "../utils/visage-range-display.js";
+import { VisageDataPaths } from "../core/visage-data-paths.js";
+import { VisageArtFit } from "../integrations/visage-art-fit.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -57,7 +59,20 @@ const EFFECT_ICONS = Object.freeze({
 });
 
 /** Form fields whose change has to re-render the editor (they change which fields or rows exist). */
-const RERENDER_FIELDS = new Set(["effectZIndex"]);
+const RERENDER_FIELDS = new Set(["effectZIndex", "effectSizeMode"]);
+
+/**
+ * The distance per square the preview stage assumes for an effect sized by radius. The stage has
+ * no scene, so it can't use the real one; the radius hint says so.
+ */
+const PREVIEW_GRID_DISTANCE = 5;
+
+/**
+ * How long a change of canvas selection waits before the editor follows it. Selecting a new token
+ * releases the old one first, so controlToken fires twice in a row; waiting lets both settle and
+ * the editor updates once, for the final selection.
+ */
+const SELECTION_REFRESH_DEBOUNCE_MS = 50;
 
 /**
  * Automation condition fields whose change has to re-render the editor: they change which other
@@ -216,6 +231,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             addCondition: VisageEditor.prototype._onAddCondition,
             deleteCondition: VisageEditor.prototype._onDeleteCondition,
             openAttributePicker: VisageEditor.prototype._onOpenAttributePicker,
+            measureArt: VisageEditor.prototype._onMeasureArt,
             toggleCondition: VisageEditor.prototype._onToggleCondition,
             openTimeline: VisageEditor.prototype._onOpenTimeline,
             addTmfx: VisageEditor.prototype._onAddTmfx,
@@ -265,9 +281,34 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     _onFirstRender(context, options) {
         super._onFirstRender?.(context, options);
 
-        // The global editor copies from the one token selected on the canvas, so its copy
-        // buttons follow the canvas selection while the editor is open
-        this._controlTokenHook = Hooks.on("controlToken", () => this._refreshCopyButtons());
+        // Parts of the editor read the token selected on the canvas (the global editor's copy
+        // buttons, and the radius reading and preview, which check a path against the selected
+        // token's actor), so they follow the selection while the editor is open
+        const onSelectionChanged = foundry.utils.debounce(() => this._onCanvasSelectionChanged(), SELECTION_REFRESH_DEBOUNCE_MS);
+        this._controlTokenHook = Hooks.on("controlToken", onSelectionChanged);
+    }
+
+    /**
+     * Brings everything that depends on the canvas selection up to date, without a re-render
+     * (which would take the focus from a field being typed in). The preview is only redrawn when
+     * an effect is sized by radius, as nothing else in it depends on the selection.
+     * @private
+     */
+    _onCanvasSelectionChanged() {
+        if (!this.rendered) return;
+        this._refreshCopyButtons();
+        this._refreshRadiusSample();
+    }
+
+    /**
+     * Brings everything that depends on the radius sample (see _radiusSample) up to date, without
+     * a re-render: the reading line, and the preview when an effect is sized by radius (the
+     * preview redraw also brings the art fit line up to date, see _updatePreview).
+     * @private
+     */
+    _refreshRadiusSample() {
+        this._refreshRadiusReading();
+        if (this._effects?.some((effect) => VisageDataPaths.readsRadius(effect))) this._updatePreview();
     }
 
     /**
@@ -505,6 +546,12 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
                 if (e.target.matches?.(VisageRangeDisplay.SLIDER_SELECTOR)) this._resetSliderDefault(e.target);
             });
 
+            // A radius effect's "(fallback value)" note, reading line and warnings follow the radius
+            // and path fields as they are typed in. Delegated from the root, so bound once.
+            this.element.addEventListener("input", (e) => {
+                if (e.target.matches?.('input[name="effectRadius"], input[name="effectRadiusPath"]')) this._refreshRadiusReading();
+            });
+
             this._rootListenersBound = true;
         }
 
@@ -704,7 +751,269 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             icon: EFFECT_ICONS[effect.type] ?? EFFECT_ICONS.visual,
             metaLabel: this._getEffectMetaText(effect),
             selected: effect.id === this._activeEffectId,
+            radiusMissing: this._isRadiusMissing(effect),
         };
+    }
+
+    // ==========================================
+    // RADIUS EFFECTS
+    // ==========================================
+
+    /**
+     * Whether an effect sized by radius has neither a radius nor a path, so it would never play.
+     * @private
+     */
+    _isRadiusMissing(effect) {
+        return VisageDataPaths.readsRadius(effect) && VisageDataPaths.toNumber(effect.radius) === null && !(effect.radiusPath ?? "").trim();
+    }
+
+    /**
+     * What a radius path is checked against in the editor: the selected token's actor, otherwise
+     * the Visage's own actor (none for a global Visage with nothing selected), and the effects on
+     * it that this Visage's status conditions match, found as the automation engine finds them.
+     * @returns {{actor: Actor, effects: ActiveEffect[]}|null}
+     * @private
+     */
+    _radiusSample() {
+        const actor = canvas.tokens?.controlled?.[0]?.actor ?? this.actor ?? null;
+        if (!actor) return null;
+        for (const condition of this._statusConditions()) {
+            const effects = VisageDataPaths.matchingEffects(actor, condition);
+            if (effects.length > 0) return { actor, effects };
+        }
+        return { actor, effects: [] };
+    }
+
+    /**
+     * This Visage's enabled "status is active" conditions: the ones that can trigger it with an
+     * active effect, and so supply the effects an `@effect.` path reads from.
+     * @returns {Object[]}
+     * @private
+     */
+    _statusConditions() {
+        return (this._automationData?.conditions ?? []).filter((condition) => !condition.disabled && condition.type === "status" && condition.operator === "active");
+    }
+
+    /**
+     * The reading line under a radius path: what the path reads as on the sample (see
+     * _radiusSample), or why it can't be used and what happens instead. Null when there is
+     * nothing to say (a typed radius with no path). It only warns: nothing stops a Visage being
+     * saved, as the data a path reads often doesn't exist until the effect is active.
+     * @param {number|null} radius - The typed radius.
+     * @param {string} path - The path, trimmed.
+     * @returns {{state: string, icon: string, text: string}|null}
+     * @private
+     */
+    _radiusReading(radius, path) {
+        const t = (key, data) => (data ? game.i18n.format(`VISAGE.Editor.Effects.Reading.${key}`, data) : game.i18n.localize(`VISAGE.Editor.Effects.Reading.${key}`));
+        const warning = (text) => ({ state: "warning", icon: "warning", text });
+
+        if (!path) return radius === null ? warning(t("Neither")) : null;
+
+        const sample = this._radiusSample();
+        if (!sample) return { state: "", icon: "info", text: t("NoSample") };
+
+        const fromEffects = VisageDataPaths.parse(path).source === "effect";
+        const candidates = fromEffects ? sample.effects.map((effect) => ({ effect, value: VisageDataPaths.read(path, { effects: [effect] }) })) : [{ value: VisageDataPaths.read(path, { actor: sample.actor }) }];
+        const found = candidates.filter((candidate) => candidate.value !== undefined);
+        const numbers = found.map((candidate) => ({ ...candidate, number: VisageDataPaths.toNumber(candidate.value) })).filter((candidate) => candidate.number !== null);
+
+        if (numbers.length > 0) {
+            const best = numbers.reduce((largest, candidate) => (candidate.number > largest.number ? candidate : largest));
+            const text = fromEffects ? t("FromEffect", { value: best.number, effect: best.effect.name, actor: sample.actor.name }) : t("FromActor", { value: best.number, actor: sample.actor.name });
+            return { state: "found", icon: "check-circle", text };
+        }
+
+        const instead = t(radius === null ? "WontPlay" : "UsesRadius");
+        if (found.length > 0) return warning(`${t("WrongType")} ${instead}`);
+        return warning(`${t(this._notFoundKey(fromEffects, sample), { actor: sample.actor.name })} ${instead}`);
+    }
+
+    /**
+     * Why a path found nothing on the sample. For an `@effect.` path there are three reasons, each
+     * with a different fix: the Visage has no status condition (so nothing triggers it, and no
+     * effect is ever read from), the sample has no effect the condition matches, or the matched
+     * effects don't hold the path.
+     * @private
+     */
+    _notFoundKey(fromEffects, sample) {
+        if (!fromEffects) return "NotFoundActor";
+        if (this._statusConditions().length === 0) return "NoStatusCondition";
+        if (sample.effects.length === 0) return "NoMatchingEffect";
+        return "NotFoundEffect";
+    }
+
+    /**
+     * Brings the radius fields' surroundings up to date as they are typed in, without a re-render
+     * (which would take the focus away): the "(fallback value)" note, the reading line, the
+     * warning outlines, and the warning icon on the effect's row in the Layers list.
+     * @private
+     */
+    _refreshRadiusReading() {
+        const radiusInput = this.element.querySelector('input[name="effectRadius"]');
+        const pathInput = this.element.querySelector('input[name="effectRadiusPath"]');
+        if (!radiusInput || !pathInput) return;
+
+        const radius = VisageDataPaths.toNumber(radiusInput.value);
+        const path = pathInput.value.trim();
+        const missing = radius === null && !path;
+
+        this.element.querySelector(".visage-radius-fallback")?.toggleAttribute("hidden", !path);
+        radiusInput.classList.toggle("visage-input-warning", missing);
+        pathInput.classList.toggle("visage-input-warning", missing);
+
+        const reading = this._radiusReading(radius, path);
+        const line = this.element.querySelector(".visage-radius-reading");
+        if (line) {
+            line.hidden = !reading;
+            line.className = `visage-reading ${reading?.state ?? ""}`.trim();
+            line.querySelector(".visage-icon").className = `visage-icon ${reading?.icon ?? ""}`.trim();
+            line.querySelector(".visage-reading-text").textContent = reading?.text ?? "";
+        }
+
+        this._setRowRadiusWarning(this._activeEffectId, missing);
+    }
+
+    /**
+     * Shows or hides the "no radius" warning icon on an effect's row in the Layers list.
+     * @private
+     */
+    _setRowRadiusWarning(effectId, missing) {
+        const row = this.element.querySelector(`.visage-layer[data-id="${effectId}"]`);
+        if (!row) return;
+        const existing = row.querySelector(".visage-layer-warning");
+        if (!missing) return existing?.remove();
+        if (existing) return;
+
+        const label = game.i18n.localize("VISAGE.Editor.Effects.NoRadiusWarning");
+        const icon = document.createElement("i");
+        icon.className = "visage-icon warning visage-layer-warning";
+        icon.setAttribute("role", "img");
+        icon.setAttribute("aria-label", label);
+        icon.dataset.tooltip = label;
+        row.querySelector(".visage-layer-eye")?.before(icon);
+    }
+
+    /**
+     * The scale at which the preview stage draws an effect sized by radius, relative to the
+     * token: its diameter in squares at PREVIEW_GRID_DISTANCE per square, over the token's size in
+     * squares. The radius is the one the effect would get on the sample (see _radiusSample), or
+     * its typed radius; with neither it isn't drawn.
+     * @private
+     */
+    _previewRadiusScale(effect) {
+        const diameter = this._previewRadiusDiameter(effect);
+        if (diameter === null) return 0;
+        return diameter / this._previewArtFill(effect) / (this._previewTokenSize || 1);
+    }
+
+    /**
+     * The diameter, in squares at PREVIEW_GRID_DISTANCE per square, of the circle an effect sized
+     * by radius covers in the preview: the radius it would get on the sample (see _radiusSample),
+     * or its typed radius. Null with neither.
+     * @private
+     */
+    _previewRadiusDiameter(effect) {
+        const { number } = VisageDataPaths.resolveEffectRadius(effect, this._radiusSample() ?? {});
+        return number > 0 ? (2 * number) / PREVIEW_GRID_DISTANCE : null;
+    }
+
+    /**
+     * The file a radius effect previews: the one the sample token would be given (see
+     * VisageArtFit.pickFile), so a database path naming several files shows the same one the
+     * canvas would. Without a selected token, the editor's own token stands in (none for a global
+     * Visage, which still picks consistently). Null when Visage can't pick the file.
+     * @private
+     */
+    _previewArtFile(effect) {
+        const tokenId = canvas.tokens?.controlled?.[0]?.id ?? this.tokenId;
+        return VisageArtFit.pickFile(effect.path, VisageArtFit.seed(tokenId, this.visageId, effect.id));
+    }
+
+    /**
+     * How far out a radius effect's previewed art reaches (see VisageArtFit.measure), or 1 (its
+     * frame on the radius) when fitting is off, or until the art is measured, or when it can't be.
+     * @private
+     */
+    _previewArtFill(effect) {
+        if (effect.fitArt === false) return 1;
+        const file = this._previewArtFile(effect);
+        const { fill } = file ? VisageArtFit.peek(file) : { fill: null };
+        return fill > 0 ? fill : 1;
+    }
+
+    /**
+     * The line under "Fit the art to the radius": how far out the previewed art reaches, that it is
+     * being measured, or why it can't be fitted and what happens instead. Asking for it starts the
+     * measurement when the art hasn't been measured yet. Null when fitting is off or there is no
+     * art to fit.
+     * @returns {{state: string, icon: string, text: string}|null}
+     * @private
+     */
+    _artFitStatus(effect) {
+        if (effect.fitArt === false || !effect.path) return null;
+        const t = (key, data) => (data ? game.i18n.format(`VISAGE.Editor.Effects.ArtFit.${key}`, data) : game.i18n.localize(`VISAGE.Editor.Effects.ArtFit.${key}`));
+
+        if (VisageArtFit.isFilePattern(effect.path)) return { state: "warning", icon: "warning", text: t("FilePattern") };
+        const file = this._previewArtFile(effect);
+        if (!file) return null;
+
+        const { measured, fill } = VisageArtFit.peek(file);
+        if (!measured) {
+            this._measureArtFor(file);
+            return { state: "", icon: "info", text: t("Measuring") };
+        }
+        if (fill === null) return { state: "warning", icon: "warning", text: t("Failed") };
+
+        const count = VisageArtFit.candidates(effect.path).length;
+        const measuredText = t("Measured", { percent: Math.round(fill * 100) });
+        const text = count > 1 ? `${measuredText} ${t("OneOf", { count })}` : measuredText;
+        return { state: "found", icon: "check-circle", text };
+    }
+
+    /**
+     * Measures a file for the preview, then redraws the preview (and with it the art fit line) at
+     * the measured size. A file already being measured isn't asked for twice.
+     * @private
+     */
+    _measureArtFor(file) {
+        this._artMeasures ??= new Set();
+        if (this._artMeasures.has(file)) return;
+        this._artMeasures.add(file);
+        VisageArtFit.measure(file).then(() => {
+            this._artMeasures.delete(file);
+            if (this.rendered) this._updatePreview();
+        });
+    }
+
+    /**
+     * Brings the art fit line and the "Measure again" button up to date without a re-render.
+     * @private
+     */
+    _refreshArtFit() {
+        const effect = this._effects?.find((e) => e.id === this._activeEffectId);
+        const line = this.element?.querySelector(".visage-art-fit-reading");
+        if (!effect || !line) return;
+
+        const status = this._artFitStatus(effect);
+        line.hidden = !status;
+        line.className = `visage-reading visage-art-fit-reading ${status?.state ?? ""}`.trim();
+        line.querySelector(".visage-icon").className = `visage-icon ${status?.icon ?? ""}`.trim();
+        line.querySelector(".visage-reading-text").textContent = status?.text ?? "";
+        this.element.querySelector('[data-action="measureArt"]')?.toggleAttribute("hidden", !status);
+    }
+
+    /**
+     * Measures the selected effect's previewed art again, for art replaced on the server since it
+     * was measured. This also clears the measurement this client uses when the effect is applied.
+     * @private
+     */
+    _onMeasureArt() {
+        const effect = this._effects?.find((e) => e.id === this._activeEffectId);
+        const file = effect ? this._previewArtFile(effect) : null;
+        if (!file) return;
+        VisageArtFit.forget(file);
+        this._refreshArtFit();
     }
 
     /**
@@ -768,6 +1077,10 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
                     path: effect.path,
                     type: effect.type,
                     scale: Math.round((effect.scale ?? 1) * 100),
+                    sizeMode: effect.sizeMode ?? "scale",
+                    radius: effect.radius ?? "",
+                    radiusPath: effect.radiusPath ?? "",
+                    fitArt: effect.fitArt ?? true,
                     opacity: effect.opacity ?? 1,
                     rotation: effect.rotation ?? 0,
                     rotationRandom: effect.rotationRandom ?? false,
@@ -792,6 +1105,12 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
                     scaleInDuration: effect.scaleInDuration || "",
                     scaleEase: effect.scaleEase || "",
                 });
+
+                if (VisageDataPaths.readsRadius(effect)) {
+                    inspectorData.radiusMissing = this._isRadiusMissing(effect);
+                    inspectorData.reading = this._radiusReading(VisageDataPaths.toNumber(effect.radius), (effect.radiusPath ?? "").trim());
+                    inspectorData.artFit = this._artFitStatus(effect);
+                }
 
                 // Calculate if the Advanced drawer should be highlighted green
                 inspectorData.hasAdvancedSettings = !!(
@@ -1057,7 +1376,18 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
         effect.rotationRandom = !!formData.effectRotationRandom;
         effect.bindRotation = !!formData.effectBindRotation;
-        effect.bindToSprite = !!formData.effectBindToSprite;
+        // The checkbox is only on the form in scale mode, and an unticked checkbox is missing from
+        // the form data, so reading it in radius mode would switch it off. The scale field shows
+        // which mode the form was drawn in (the size choice may already say the other one).
+        if (formData.effectScale !== undefined) effect.bindToSprite = !!formData.effectBindToSprite;
+
+        // Size: scale, or a radius (a typed value and an optional path to read it from)
+        if (formData.effectSizeMode !== undefined) effect.sizeMode = formData.effectSizeMode;
+        if (formData.effectRadius !== undefined) effect.radius = VisageDataPaths.toNumber(formData.effectRadius);
+        if (formData.effectRadiusPath !== undefined) effect.radiusPath = String(formData.effectRadiusPath ?? "").trim() || null;
+        // As with "Bind to Sprite", the checkbox is only on the form in radius mode, which the
+        // radius field shows
+        if (formData.effectRadius !== undefined) effect.fitArt = !!formData.effectFitArt;
 
         if (formData.effectTint !== undefined) effect.tint = formData.effectTint;
         if (formData.effectZIndex !== undefined) effect.zOrder = formData.effectZIndex;
@@ -1639,6 +1969,10 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
         this._editorView = view;
         this._applyEditorView();
+
+        // Switching views doesn't re-render, but a status condition added or changed in
+        // Automation changes the effects a radius path reads from
+        if (view === EDITOR_VIEWS.DESIGN) this._refreshRadiusSample();
     }
 
     /**
@@ -1793,44 +2127,28 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         this.render();
     }
 
+    /**
+     * Opens the attribute picker for the path field named by the button's data-target (the
+     * automation's attribute condition by default). A button can also say where its field reads
+     * from (data-sources, such as "effect,actor") and which type of value it needs
+     * (data-value-type); without them the picker lists the actor's system data as before.
+     */
     _onOpenAttributePicker(event, target) {
-        // --- 1. Find a Reference Actor ---
-        let referenceActor = this.actor; // Works perfectly for Local Editor
+        const sources = (target.dataset.sources ?? "").split(",").filter(Boolean);
+        const sample = sources.length > 0 ? this._radiusSample() : null;
+        const referenceActor = sample?.actor ?? this._attributeReferenceActor();
+        if (!referenceActor) return;
 
-        if (!referenceActor) {
-            // Fallback A: The currently selected token on the canvas
-            referenceActor = canvas.tokens.controlled[0]?.actor;
-        }
-        if (!referenceActor) {
-            // Fallback B: The first player-owned character in the world
-            referenceActor = game.actors.find((a) => a.hasPlayerOwner);
-        }
-        if (!referenceActor) {
-            // Fallback C: Literally any actor in the world directory
-            referenceActor = game.actors.contents[0];
-        }
-
-        // If the world is completely empty, we must abort.
-        if (!referenceActor) {
-            return ui.notifications.warn(game.i18n.localize("VISAGE.Notifications.Error.NoActorForAttributes"));
-        }
-
-        // If we used a fallback (Global Editor), politely inform the GM
-        if (!this.actor) {
-            ui.notifications.info(
-                game.i18n.format("VISAGE.Notifications.AttributeProxy", {
-                    name: referenceActor.name,
-                }),
-            );
-        }
-
-        // --- 2. Launch the Picker ---
         // Determine which input field to fill (defaults to inspector.path if none provided)
         const targetInputName = target.dataset.target || "inspector.path";
 
         new VisageAttributePicker({
             actor: referenceActor,
             isLocal: this.isLocal,
+            sources,
+            valueType: target.dataset.valueType,
+            preferredEffects: sample?.effects ?? [],
+            hasStatusCondition: this._statusConditions().length > 0,
             onSelect: (path) => {
                 const pathInput = this.element.querySelector(`input[name="${targetInputName}"]`);
                 if (pathInput) {
@@ -1840,6 +2158,26 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
                 }
             },
         }).render(true);
+    }
+
+    /**
+     * The actor whose values the attribute picker lists when there's no better sample: the Visage's
+     * own actor, otherwise the selected token's, a player's character, or any actor (the GM is told
+     * which stands in). Null, with a warning, in a world with no actors.
+     * @returns {Actor|null}
+     * @private
+     */
+    _attributeReferenceActor() {
+        if (this.actor) return this.actor;
+
+        const referenceActor = canvas.tokens.controlled[0]?.actor ?? game.actors.find((a) => a.hasPlayerOwner) ?? game.actors.contents[0];
+        if (!referenceActor) {
+            ui.notifications.warn(game.i18n.localize("VISAGE.Notifications.Error.NoActorForAttributes"));
+            return null;
+        }
+
+        ui.notifications.info(game.i18n.format("VISAGE.Notifications.AttributeProxy", { name: referenceActor.name }));
+        return referenceActor;
     }
 
     _onToggleCondition(event, target) {
@@ -1869,6 +2207,11 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             rotation: 0,
             rotationRandom: false,
             bindRotation: true,
+            // Size (by scale, or by a radius read from game data)
+            sizeMode: "scale",
+            radius: null,
+            radiusPath: null,
+            fitArt: true,
             // Position
             bindToSprite: true,
             offsetX: 0,
@@ -2132,6 +2475,9 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         const context = await VisageData.buildPresentationContext({ changes });
         this._updateUIBadges(context.meta, changes);
         this._mediaController.syncAudio(this._effects || [], this.rendered);
+
+        // The file a radius effect previews can change with its path or the selected token
+        this._refreshArtFit();
     }
 
     _fastUpdateInspectorDOM(changes) {
@@ -2214,12 +2560,22 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         const imgTransform = `translate(-${translateX}%, -${translateY}%) scale(${imgScaleX}, ${imgScaleY})`;
         const ringTransform = `translate(-${translateX}%, -${translateY}%) scale(${globalScale * 0.75})`;
 
+        // The token's size in squares, which effects sized by radius are drawn relative to
+        this._previewTokenSize = Math.max(Number(changes.width) || 1, Number(changes.height) || 1);
+
         // Visual Stack Sorting
         const activeVisuals = (this._effects || []).filter((e) => !e.disabled && e.type === "visual" && e.path);
         const tintedEffects = activeVisuals.filter((e) => e.tint).map((e) => ({ id: e.id, tint: e.tint }));
 
         const mapEffectPreview = (e) => {
             const base = this._mediaController.prepareEffectStyle(e);
+
+            // A radius effect previews the file it would be given on the canvas (see _previewArtFile)
+            const artFile = VisageDataPaths.readsRadius(e) ? this._previewArtFile(e) : null;
+            if (artFile) {
+                base.resolvedPath = artFile;
+                base.isVideo = VisageUtilities.isVideo(artFile);
+            }
 
             // Pass the absolute scales down into the calculator
             const positionCss = this._calculateEffectPreviewStyle(e, anchorX, anchorY, flipX, flipY, tScaleX, tScaleY);
@@ -2231,6 +2587,12 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
         const effectsBelow = activeVisuals.filter((e) => e.zOrder === "below").map(mapEffectPreview);
         const effectsAbove = activeVisuals.filter((e) => e.zOrder === "above").map(mapEffectPreview);
+
+        // A dashed ring at the selected radius effect's radius, so the art's edge can be compared
+        // with it. Its size is a percentage of the token's width, as the effects' sizes are.
+        const selectedEffect = this._editingRing || this._editingLight ? null : activeVisuals.find((e) => e.id === this._activeEffectId);
+        const ringDiameter = VisageDataPaths.readsRadius(selectedEffect) ? this._previewRadiusDiameter(selectedEffect) : null;
+        const radiusRing = ringDiameter === null ? null : { size: (ringDiameter / this._previewTokenSize) * 100 };
 
         // Path Resolution & Context. If it is an unresolved wildcard, pass an empty string so the CSS fallback triggers naturally to prevent 404s.
         const context = await VisageData.buildPresentationContext({ changes });
@@ -2273,6 +2635,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             wrapperClass: "visage-preview-content stage-mode",
             effectsBelow,
             effectsAbove,
+            radiusRing,
             originStyle,
             imgTransform,
             ringTransform,
@@ -2660,9 +3023,11 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
      * @private
      */
     _calculateEffectPreviewStyle(effect, tAnchorX, tAnchorY, flipX, flipY, tScaleX = 1, tScaleY = 1) {
-        const scale = effect.scale ?? 1;
+        // A radius is measured from the token's centre and doesn't follow its image (as on the canvas)
+        const isRadius = VisageDataPaths.readsRadius(effect);
+        const scale = isRadius ? this._previewRadiusScale(effect) : (effect.scale ?? 1);
         const rotation = effect.rotation || 0;
-        const bindToSprite = effect.bindToSprite ?? true;
+        const bindToSprite = !isRadius && (effect.bindToSprite ?? true);
 
         const offsetX = effect.offsetX ?? 0;
         const offsetY = effect.offsetY ?? 0;

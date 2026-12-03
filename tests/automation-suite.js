@@ -8,10 +8,16 @@
  *
  * It covers:
  * - status conditions (the profile's status id, and an Active Effect found by name);
- * - attribute conditions: every number operator, percentages (with an explicit denominator path and
- *   with the `.value` to `.max` default), text and true/false values, and the profile's hit points;
+ * - attribute conditions: every number operator, numbers stored as text (and what isn't a number),
+ *   percentages (with an explicit denominator path and with the `.value` to `.max` default), text
+ *   and true/false values, and the profile's hit points;
+ * - the shared path reading used by conditions and effect settings (the number rule, actor and
+ *   effect paths, the largest value and the fallback);
+ * - effect values read from game data: a radius read from the effect that triggered the Visage,
+ *   the largest of several, a change refreshing the layer, the typed fallback, and a manual apply;
  * - events: combat, targeting, facing, elevation, global light, darkness, regions, time of day
- *   (including Visage's own calendar settings), weather and visibility;
+ *   (including Visage's own calendar settings), weather and visibility (including a token hidden
+ *   while the canvas is being drawn);
  * - combining conditions with AND and OR, disabled conditions, priority between Visages that trigger
  *   together, rapid changes, edits to an active automated Visage, switching an automation off,
  *   linked tokens and global Visages.
@@ -35,6 +41,11 @@
 
     /** What the automated overlays change: opacity only, so nothing interacts with size or system links. */
     const MARK_ALPHA = 0.5;
+
+    /** Where the test auras keep their radius, the radius typed into the test Visage, and its image. */
+    const AURA_RADIUS_FLAG = "flags.world.visageTestRadius";
+    const TYPED_RADIUS = 5;
+    const AURA_IMAGE = "icons/svg/aura.svg";
     const LOW_PRIORITY_ALPHA = 0.7;
     const HIGH_PRIORITY_ALPHA = 0.3;
     const EDITED_ALPHA = 0.2;
@@ -53,6 +64,9 @@
 
     /** How long to wait before checking that the engine has not done something. */
     const QUIET_PERIOD_MS = 1000;
+
+    /** How long a canvas.draw() call may take to start (the canvas stops being ready). */
+    const REDRAW_START_TIMEOUT_MS = 2000;
 
     /** Values used by the attribute scenarios. */
     const THRESHOLD = 10;
@@ -188,6 +202,50 @@
         }
     }
 
+    // ----- Effect values read from game data -----
+
+    /**
+     * A Visage triggered by the fixture's named Active Effect, whose one visual effect is sized by a
+     * radius read from that effect (or typed, as the fallback).
+     */
+    const radiusVisage = (id, { radius = TYPED_RADIUS, radiusPath = `@effect.${AURA_RADIUS_FLAG}` } = {}) =>
+        automatedVisage(id, {
+            changes: { alpha: MARK_ALPHA, effects: [{ id: "VisageTestAura01", type: "visual", label: "Test aura", path: AURA_IMAGE, sizeMode: "radius", radius, radiusPath, loop: true }] },
+            conditions: [{ type: "status", operator: "active", statusId: null, customStatus: FIXTURE_EFFECT_NAME }],
+        });
+
+    /** The radius the applied layer stored for its aura effect (undefined while it isn't applied). */
+    const storedRadius = (token, id) => (token.document.getFlag(MODULE_ID, "activeStack") ?? []).find((layer) => layer.id === id)?.changes?.effects?.[0]?.resolvedRadius;
+
+    /**
+     * The actor's aura effects as the engine sees them: every effect with the aura's name, whether
+     * it is among the actor's applied effects (the list Visage matches against), and its radius.
+     */
+    const auraFacts = (token) => {
+        const applied = new Set(Array.from(token.actor?.appliedEffects ?? []).map((effect) => effect.id));
+        return Array.from(token.actor?.effects ?? [])
+            .filter((effect) => effect.name === FIXTURE_EFFECT_NAME)
+            .map((effect) => ({ id: effect.id, applied: applied.has(effect.id), disabled: effect.disabled, radius: foundry.utils.getProperty(effect, AURA_RADIUS_FLAG) }));
+    };
+
+    const expectStoredRadius = (token, id, expected, when) =>
+        kit.expectEventually(`the stored radius to be ${expected} ${when}`, () => storedRadius(token, id) === expected, () => ({ stored: storedRadius(token, id), stack: stackIds(token), auras: auraFacts(token) }), {
+            timeout: AUTOMATION_TIMEOUT_MS,
+        });
+
+    /** Adds an aura (the fixture's named Active Effect) holding a radius, removed when the scenario ends. */
+    async function addAura(token, radius) {
+        let effect;
+        try {
+            [effect] = await token.actor.createEmbeddedDocuments("ActiveEffect", [{ name: FIXTURE_EFFECT_NAME, img: AURA_IMAGE, [AURA_RADIUS_FLAG]: radius }]);
+        } catch (error) {
+            kit.skip(`The system does not allow Active Effects on this actor (${error.message}).`);
+        }
+        if (!effect) kit.skip("The system did not create the Active Effect.");
+        onCleanUp(() => effect.delete().catch(() => {}));
+        return effect;
+    }
+
     async function automateGlobally(visage) {
         created.push({ id: visage.id, actor: null });
         await kit.api().Data.save(visage);
@@ -217,12 +275,26 @@
      */
     const ENGINE_FILE = `${MODULE_ID}/src/core/visage-automation.js`;
     const DATA_FILE = `${MODULE_ID}/src/data/visage-data.js`;
+    const DATA_PATHS_FILE = `${MODULE_ID}/src/core/visage-data-paths.js`;
 
     let engine;
 
     const fetchedUrl = (file) => performance.getEntriesByType("resource").find((entry) => entry.name.includes(file))?.name ?? null;
 
     /** The running engine, or null if it can't be reached for certain. */
+    /**
+     * The data paths module (the shared path reading and number rule). It holds no state, so any
+     * copy behaves like the running one. The browser's list of fetched files is limited in length
+     * and can lose files fetched late in a world that loads many, so when the module isn't on it,
+     * its address is worked out from the engine's: the two files sit in the same folder.
+     */
+    async function dataPaths() {
+        const engineUrl = fetchedUrl(ENGINE_FILE);
+        const url = fetchedUrl(DATA_PATHS_FILE) ?? (engineUrl ? new URL("visage-data-paths.js", engineUrl).href : null);
+        kit.check(Boolean(url), `Expected to find ${DATA_PATHS_FILE} or ${ENGINE_FILE} among the files Visage loaded.`);
+        return (await import(url)).VisageDataPaths;
+    }
+
     async function automationEngine() {
         if (engine !== undefined) return engine;
         engine = null;
@@ -236,8 +308,9 @@
     }
 
     /**
-     * Whether the engine is watching the token, what it last recorded about its visibility, and
-     * whether the token's actor (its own copy, for an unlinked token) has any automated Visage.
+     * Whether the engine is watching the token, how long ago it recorded the token being hidden or
+     * shown, and whether the token's actor (its own copy, for an unlinked token) has any automated
+     * Visage.
      */
     async function engineRecordOf(token) {
         await automationEngine();
@@ -250,14 +323,104 @@
         // Read straight from the flags: VisageData's getters can write a repaired copy back, and a
         // write here would itself make the engine rebuild its list of watched tokens
         const stored = token.actor?.flags?.[MODULE_ID]?.alternateVisages ?? {};
-        const actorRules = Object.values(stored)
-            .filter((v) => v?.automation?.enabled && !v.deleted)
-            .map((v) => v.id);
+        const automated = Object.values(stored).filter((v) => v?.automation?.enabled && !v.deleted);
+        const actorRules = automated.map((v) => v.id);
+        // How long ago each rule was saved, beside how long ago the engine last recorded the token
+        // being hidden or shown: a visibility rule only fires for a change made after its save
+        const msSinceRuleSaved = Object.fromEntries(automated.map((v) => [v.id, v.updated ? Date.now() - v.updated : null]));
         const registry = running._registry;
+        const known = running._visibility?.get(token.id);
+        const visibility = known ? { hidden: known.hidden, msSinceChange: known.changedAt ? Date.now() - known.changedAt : null } : null;
         const record = registry.get(token.id);
-        if (!record) return { watched: false, watchedTokens: registry.size, actorRules };
-        const age = record._visibilityChangedAt ? Date.now() - record._visibilityChangedAt : null;
-        return { watched: true, rules: record.visages.length, actorRules, lastHidden: record._lastVisibilityState, msSinceVisibilityChange: age };
+        if (!record) return { watched: false, watchedTokens: registry.size, actorRules, msSinceRuleSaved, visibility };
+        return { watched: true, rules: record.visages.length, actorRules, msSinceRuleSaved, hidden: token.document.hidden, visibility };
+    }
+
+    /**
+     * Records, until the scenario ends, every time the running engine rebuilds its list of watched
+     * tokens: when (ms since recording started), the first lines of the call path that asked for
+     * it, whether the canvas was ready and the token placed, the token's own automated Visages read
+     * straight from its flags, whether the engine watched the token and how many tokens it watched
+     * afterwards, and any error the rebuild threw. The rebuild clears the list before refilling it,
+     * so an error part way through leaves it empty or part-built, and Foundry's hook runner only
+     * logs such an error to the console.
+     *
+     * Actor flag updates, Visage data changes and the token's visibility changes are recorded too,
+     * so the order can be read. These hooks were registered after the engine's own, so each is
+     * recorded after the engine has handled it.
+     *
+     * The rebuild is wrapped on the running engine (its own calls go through `this.buildRegistry`,
+     * so the wrapper sees them all) and the original is put back when the scenario ends.
+     * @returns {Promise<() => Object[]>} Reads the record.
+     */
+    async function startRegistryLog(token) {
+        const running = await automationEngine();
+        const log = [];
+        if (!running) return () => log;
+
+        const started = performance.now();
+        const ms = () => Math.round(performance.now() - started);
+        const callPath = () =>
+            (new Error().stack ?? "")
+                .split("\n")
+                .slice(3, 9)
+                .map((line) => line.trim());
+        const ownRules = () =>
+            Object.values(token.actor?.flags?.[MODULE_ID]?.alternateVisages ?? {})
+                .filter((v) => v?.automation?.enabled && !v.deleted)
+                .map((v) => v.id);
+
+        const original = running.buildRegistry;
+        running.buildRegistry = function (...args) {
+            const entry = { event: "rebuild", ms: ms(), calledFrom: callPath(), canvasReady: canvas.ready, tokenPlaced: Boolean(canvas.tokens.get(token.id)), ownRules: ownRules() };
+            try {
+                return original.apply(this, args);
+            } catch (error) {
+                entry.error = String(error?.stack ?? error)
+                    .split("\n")
+                    .slice(0, 4)
+                    .join(" | ");
+                throw error;
+            } finally {
+                entry.watchedAfter = running._registry.has(token.id);
+                entry.watchedTokens = running._registry.size;
+                log.push(entry);
+            }
+        };
+
+        const hooks = [
+            [
+                "updateActor",
+                Hooks.on("updateActor", (actor, changes) => {
+                    if (foundry.utils.hasProperty(changes, `flags.${MODULE_ID}`)) log.push({ event: "actor flags updated", ms: ms(), tokenActor: actor.isToken, ownRules: ownRules() });
+                }),
+            ],
+            [
+                "updateToken",
+                Hooks.on("updateToken", (doc, changes) => {
+                    if (doc.id !== token.id) return;
+                    const stackChanged = foundry.utils.hasProperty(changes, `flags.${MODULE_ID}.activeStack`);
+                    if (!("hidden" in changes || "delta" in changes || stackChanged)) return;
+                    const known = running._visibility?.get(token.id);
+                    log.push({
+                        event: "token updated",
+                        ms: ms(),
+                        keys: Object.keys(changes),
+                        hidden: "hidden" in changes ? changes.hidden : undefined,
+                        stack: stackChanged ? (doc.getFlag(MODULE_ID, "activeStack") ?? []).map((layer) => layer.id) : undefined,
+                        watched: running._registry.has(token.id),
+                        engineVisibility: known ? { hidden: known.hidden, msSinceChange: known.changedAt ? Date.now() - known.changedAt : null } : null,
+                    });
+                }),
+            ],
+            ["visageDataChanged", Hooks.on("visageDataChanged", () => log.push({ event: "visage data changed", ms: ms() }))],
+        ];
+
+        onCleanUp(() => {
+            running.buildRegistry = original;
+            for (const [hook, id] of hooks) Hooks.off(hook, id);
+        });
+        return () => log;
     }
 
     /** What the global light condition reads from the scene the canvas shows. */
@@ -287,9 +450,10 @@
     const expectAlpha = (token, alpha) =>
         kit.expectEventually(`the token's opacity to be ${alpha}`, () => kit.closeTo(token.document.alpha, alpha), () => token.document.alpha, { timeout: AUTOMATION_TIMEOUT_MS });
 
-    async function expectNotApplied(token, id, when) {
+    /** @param {() => Object} [details] - Extra facts for the failure message. */
+    async function expectNotApplied(token, id, when, details = () => ({})) {
         await kit.sleep(QUIET_PERIOD_MS);
-        kit.check(!isApplied(token, id), `Expected ${id} not to be applied ${when}; observed ${kit.describe({ stack: stackIds(token) })}`);
+        kit.check(!isApplied(token, id), `Expected ${id} not to be applied ${when}; observed ${kit.describe({ stack: stackIds(token), ...details() })}`);
     }
 
     async function expectStillApplied(token, id, when) {
@@ -489,6 +653,56 @@
         operatorScenario(8, "neq", THRESHOLD + 1, THRESHOLD),
         operatorScenario(9, "gte", THRESHOLD, THRESHOLD - 1),
         operatorScenario(10, "gt", THRESHOLD + 1, THRESHOLD),
+        {
+            name: "Attribute number: text that is a number counts as that number",
+            async run(token) {
+                // Flags have no data model, so a number can be stored as text
+                const id = automationId(46);
+                await setFlag(token, { value: "5" });
+                await automate(token, automatedVisage(id, { conditions: [flagCondition("gte", THRESHOLD)] }));
+                await expectNotApplied(token, id, `while the value is the text "5"`);
+                await setFlag(token, { value: ` ${THRESHOLD} ` });
+                await expectApplied(token, id, `when the value is the text " ${THRESHOLD} "`);
+            },
+        },
+        {
+            name: "Attribute number: blank text and true or false are not numbers",
+            async run(token) {
+                const id = automationId(47);
+                await setFlag(token, { value: 5 });
+                await automate(token, automatedVisage(id, { conditions: [flagCondition("eq", 0)] }));
+                await setFlag(token, { value: "" });
+                await expectNotApplied(token, id, "while the value is blank text (it isn't 0)");
+                await setFlag(token, { value: false });
+                await expectNotApplied(token, id, "while the value is false (it isn't 0)");
+                await setFlag(token, { value: "0" });
+                await expectApplied(token, id, `when the value is the text "0"`);
+            },
+        },
+        {
+            name: "Data paths: the number rule, actor and effect paths, the largest value and the fallback",
+            noToken: true,
+            async run() {
+                const paths = await dataPaths();
+                const check = (label, actual, expected) => kit.check(Object.is(actual, expected), `Expected ${label} to be ${kit.describe(expected)}; it was ${kit.describe(actual)}.`);
+
+                for (const [raw, expected] of [[15, 15], [-2.5, -2.5], ["15", 15], [" 2.5 ", 2.5], ["1e3", 1000], ["", null], ["  ", null], ["15ft", null], [true, null], [false, null], [null, null], [Number.NaN, null], [Infinity, null], [[1], null]]) {
+                    check(`toNumber(${kit.describe(raw)})`, paths.toNumber(raw), expected);
+                }
+
+                const actor = { system: { level: 7 }, flags: { world: { text: "12" } } };
+                const effects = [{ flags: { test: { radius: 10 } } }, { flags: { test: { radius: "25" } } }, { flags: {} }];
+                check("a path with no prefix", paths.read("system.level", { actor }), 7);
+                check("an @actor path", paths.read("@actor.flags.world.text", { actor }), "12");
+                check("the largest of the matched effects' values", paths.resolveNumber({ value: 5, path: "@effect.flags.test.radius" }, { actor, effects }).number, 25);
+                check("a path that gives nothing", paths.resolveNumber({ value: 5, path: "@effect.flags.test.missing" }, { actor, effects }).source, "value");
+                check("a path that gives text", paths.resolveNumber({ value: 5, path: "@actor.system.name" }, { actor: { system: { name: "Aldric" } } }).number, 5);
+                check("neither a path nor a value", paths.resolveNumber({ value: "", path: "" }, { actor }).source, "none");
+
+                const listed = paths.listFields({ system: { a: 1, b: "2", c: "two", d: true } }, { type: "number" }).map((field) => `${field.path}=${field.value}`);
+                check("the numbers listed", listed.join(","), "system.a=1,system.b=2");
+            },
+        },
         {
             name: "Attribute percentage with a denominator path: applies below half and is removed above it",
             async run(token) {
@@ -763,12 +977,9 @@
         },
         {
             name: "Visibility: applies when the token is hidden and is removed when it's shown",
-            // The engine sometimes isn't watching the token for a while after the rule is saved. A
-            // hide in that time is missed, and when the engine starts watching, the token is taken
-            // to have been hidden already, so the rule doesn't fire until it's hidden again.
-            knownFailure: { intermittent: true, issue: "After a rule is saved, the engine can take a while to start watching an unlinked token, and changes in that time are missed." },
             async run(token) {
                 const id = automationId(29);
+                const registryLog = await startRegistryLog(token);
                 await automate(token, automatedVisage(id, { conditions: [eventCondition("visibility")] }));
                 await expectNotApplied(token, id, "while the token is visible");
                 const beforeHiding = await engineRecordOf(token);
@@ -777,7 +988,7 @@
                 await kit.expectEventually(
                     `${id} to be applied when the token is hidden`,
                     () => isApplied(token, id),
-                    () => ({ stack: stackIds(token), engineBeforeHiding: beforeHiding, engineAfterHiding: afterHiding, engineNow: engineRecordSync(token) }),
+                    () => ({ stack: stackIds(token), engineBeforeHiding: beforeHiding, engineAfterHiding: afterHiding, engineNow: engineRecordSync(token), registry: registryLog() }),
                     { timeout: AUTOMATION_TIMEOUT_MS },
                 );
                 await setHidden(token, false);
@@ -786,12 +997,9 @@
         },
         {
             name: "Visibility: hiding a token straight after saving the rule applies the Visage",
-            // The engine sometimes isn't watching the token for a while after the rule is saved. A
-            // hide in that time is missed, and when the engine starts watching, the token is taken
-            // to have been hidden already, so the rule doesn't fire until it's hidden again.
-            knownFailure: { intermittent: true, issue: "After a rule is saved, the engine can take a while to start watching an unlinked token, and changes in that time are missed." },
             async run(token) {
                 const id = automationId(42);
+                const registryLog = await startRegistryLog(token);
                 await automate(token, automatedVisage(id, { conditions: [eventCondition("visibility")] }));
                 const beforeHiding = await engineRecordOf(token);
                 await setHidden(token, true);
@@ -799,9 +1007,30 @@
                 await kit.expectEventually(
                     `${id} to be applied when the token is hidden`,
                     () => isApplied(token, id),
-                    () => ({ stack: stackIds(token), engineBeforeHiding: beforeHiding, engineAfterHiding: afterHiding }),
+                    () => ({ stack: stackIds(token), engineBeforeHiding: beforeHiding, engineAfterHiding: afterHiding, engineNow: engineRecordSync(token), registry: registryLog() }),
                     { timeout: AUTOMATION_TIMEOUT_MS },
                 );
+            },
+        },
+        {
+            name: "Visibility: a token hidden while the canvas is being drawn applies the Visage once it's drawn",
+            async run(token) {
+                // The engine watches no tokens while the canvas is being drawn (its list is rebuilt
+                // on canvasReady), so it has to learn afterwards that the token was hidden in that
+                // time, rather than take it to have been hidden all along. The rule is saved during
+                // the draw too: a save rebuilds the list, and a rebuild while the canvas isn't ready
+                // leaves it empty.
+                const id = automationId(45);
+                const redraw = canvas.draw();
+                await kit.expectEventually("the canvas to start drawing", () => !canvas.ready, () => ({ ready: canvas.ready }), { timeout: REDRAW_START_TIMEOUT_MS });
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("visibility")] }));
+                await setHidden(token, true);
+                kit.check(!canvas.ready, "Expected to hide the token before the canvas finished drawing, but it had already finished, so this run checked nothing.");
+                await redraw;
+                const redrawn = await kit.drawnToken(token.id);
+                await expectApplied(redrawn, id, "after the canvas is drawn");
+                await setHidden(redrawn, false);
+                await expectRemoved(redrawn, id, "when the token is shown");
             },
         },
         {
@@ -810,12 +1039,78 @@
                 // The engine only reacts to the token being hidden, not to it being hidden already,
                 // so saving the rule doesn't change every hidden token on the scene at once.
                 const id = automationId(30);
+                const registryLog = await startRegistryLog(token);
                 await setHidden(token, true);
                 await automate(token, automatedVisage(id, { conditions: [eventCondition("visibility")] }));
-                await expectNotApplied(token, id, "to a token that was hidden before the rule was saved");
+                await expectNotApplied(token, id, "to a token that was hidden before the rule was saved", () => ({ engineNow: engineRecordSync(token), registry: registryLog() }));
                 await setHidden(token, false);
                 await setHidden(token, true);
                 await expectApplied(token, id, "when the token is hidden again");
+            },
+        },
+
+        // ----- Effect values read from game data -----
+        {
+            name: "Effect values: the radius is read from the effect that triggered the Visage",
+            async run(token) {
+                const id = automationId(48);
+                await automate(token, radiusVisage(id));
+                await addAura(token, 15);
+                await expectApplied(token, id, "when the aura is added");
+                await expectStoredRadius(token, id, 15, "from the aura");
+            },
+        },
+        {
+            name: "Effect values: with several matching effects the largest is used, and the next takes over when it ends",
+            async run(token) {
+                const id = automationId(49);
+                await automate(token, radiusVisage(id));
+                await addAura(token, 15);
+                const larger = await addAura(token, 25);
+                // A system may keep only one effect of a name (RMU allows an aura once), which this
+                // scenario then can't test
+                const auras = auraFacts(token);
+                if (auras.filter((aura) => aura.applied).length < 2) kit.skip(`The system keeps only one effect with the same name: ${kit.describe(auras)}.`);
+                await expectStoredRadius(token, id, 25, "with auras of 15 and 25");
+                await larger.delete();
+                await expectStoredRadius(token, id, 15, "once the larger aura has ended");
+                kit.check(isApplied(token, id), "Expected the Visage to stay applied while the smaller aura remains.");
+            },
+        },
+        {
+            name: "Effect values: changing the effect's value refreshes the applied Visage",
+            async run(token) {
+                const id = automationId(50);
+                await automate(token, radiusVisage(id));
+                const aura = await addAura(token, 15);
+                await expectStoredRadius(token, id, 15, "from the aura");
+                await aura.update({ [AURA_RADIUS_FLAG]: "20" });
+                await expectStoredRadius(token, id, 20, "after the aura's radius changes to the text \"20\"");
+            },
+        },
+        {
+            name: "Effect values: without a usable value the typed radius is used, and with neither none is stored",
+            async run(token) {
+                const typed = automationId(51);
+                const neither = automationId(52);
+                await automate(token, radiusVisage(typed), radiusVisage(neither, { radius: null }));
+                await addAura(token, "wide");
+                await expectStoredRadius(token, typed, TYPED_RADIUS, "when the aura's radius is text that isn't a number");
+                await expectApplied(token, neither, "when the aura is added");
+                kit.check(storedRadius(token, neither) === null, `Expected no radius for a Visage with neither a usable path nor a typed radius; stored ${kit.describe(storedRadius(token, neither))}.`);
+            },
+        },
+        {
+            name: "Effect values: applied by hand, an effect path finds nothing and the typed radius is used",
+            async run(token) {
+                const id = automationId(53);
+                // Saved with its automation off, so only the manual apply puts it on the token
+                const visage = radiusVisage(id);
+                visage.automation.enabled = false;
+                await automate(token, visage);
+                await addAura(token, 15);
+                await kit.applyVisage(token, id);
+                await expectStoredRadius(token, id, TYPED_RADIUS, "when applied by hand");
             },
         },
 
@@ -870,10 +1165,6 @@
         // ----- Priority, timing and editing -----
         {
             name: "Priority: when two identities trigger together, the higher priority one is shown and stays shown",
-            // The engine chooses between identities only among those it is about to apply. On the
-            // token's next evaluation the winner is already applied, so the other identity is the
-            // only candidate and replaces it; the two then swap on every evaluation.
-            knownFailure: { issue: "When two automated identities both meet their conditions, they replace each other on every evaluation." },
             async run(token) {
                 const high = automationId(35);
                 const low = automationId(36);
@@ -890,6 +1181,28 @@
                 await updateToken(token, { rotation: 90 });
                 await expectStillApplied(token, high, "after the token is evaluated again");
                 await kit.expectTexture(token, HIGH_PRIORITY_TEXTURE);
+            },
+        },
+        {
+            name: "Priority: when the higher priority identity's conditions end, the lower one takes over",
+            async run(token) {
+                const high = automationId(43);
+                const low = automationId(44);
+                await setFlag(token, { value: THRESHOLD });
+                await automate(
+                    token,
+                    automatedVisage(low, { mode: "identity", priority: 1, changes: { texture: { src: LOW_PRIORITY_TEXTURE } }, conditions: [flagCondition("eq", THRESHOLD)] }),
+                    automatedVisage(high, { mode: "identity", priority: 5, changes: { texture: { src: HIGH_PRIORITY_TEXTURE } }, conditions: [statusCondition()] }),
+                );
+                await expectApplied(token, low, "while only its own condition is met");
+                await setStatus(token.actor, true);
+                await expectApplied(token, high, "when its condition is also met");
+                await expectRemoved(token, low, "once the higher priority identity takes over");
+                await kit.expectTexture(token, HIGH_PRIORITY_TEXTURE);
+                await setStatus(token.actor, false);
+                await expectApplied(token, low, "when the higher priority identity's condition ends");
+                await expectRemoved(token, high, "when its condition ends");
+                await kit.expectTexture(token, LOW_PRIORITY_TEXTURE);
             },
         },
         {

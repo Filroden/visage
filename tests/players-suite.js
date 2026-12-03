@@ -43,6 +43,10 @@
     /** The engine's debounce plus the GM's apply, as in the automation suite. */
     const AUTOMATION_TIMEOUT_MS = 5000;
 
+    /** How long the player's client may take to receive the GM's change to a token, and how often to look. */
+    const PLAYER_SYNC_TIMEOUT_MS = 5000;
+    const PLAYER_POLL_MS = 100;
+
     /** Fixed ids (Foundry ids are 16 letters or digits), so a rerun replaces rather than duplicates. */
     const IDS = {
         visible: "VisageTestPlVisb",
@@ -128,6 +132,40 @@
             },
             { tokenId: token.id, method, layerId: id ?? null },
         );
+
+    /**
+     * What the player's client sees of a token, for failure messages: its stack, and for each
+     * layer whether the player's copy of the token's actor has that Visage and how it's shown to
+     * players. A player's revert keeps the layers hidden from them, which it can only tell from
+     * these, so a layer missing from either one is removed.
+     */
+    const playerViewOf = (token) =>
+        kit.runAsPlayer(
+            async ({ tokenId, moduleId }) => {
+                const playerToken = await globalThis.VisageTestKit.drawnToken(tokenId);
+                const stack = (playerToken.document.getFlag(moduleId, "activeStack") ?? []).map((layer) => layer.id);
+                const stored = playerToken.actor?.flags?.[moduleId]?.alternateVisages ?? {};
+                const layers = Object.fromEntries(stack.map((id) => [id, stored[id] ? { playerVisibility: stored[id].playerVisibility ?? null, deleted: Boolean(stored[id].deleted) } : "not on the player's actor"]));
+                return { stack, layers, actorOwnership: playerToken.actor?.permission ?? null, actorIsToken: Boolean(playerToken.actor?.isToken) };
+            },
+            { tokenId: token.id, moduleId: MODULE_ID },
+        );
+
+    /**
+     * Waits until the player's client shows the layer in the token's stack. Visage builds a new
+     * stack from the client's own copy and writes it whole, so a player's change made before the
+     * GM's has reached their client would write over the GM's layer. Scenarios that have the
+     * player change a stack the GM has just changed wait for this first.
+     */
+    async function expectPlayerSeesLayer(token, id) {
+        const deadline = performance.now() + PLAYER_SYNC_TIMEOUT_MS;
+        let view = await playerViewOf(token);
+        while (!view.stack.includes(id) && performance.now() < deadline) {
+            await kit.sleep(PLAYER_POLL_MS);
+            view = await playerViewOf(token);
+        }
+        kit.check(view.stack.includes(id), `Expected the player's client to show ${id} in the token's stack; it shows ${kit.describe(view.stack)}.`);
+    }
 
     const playerAvailableIds = (token) =>
         kit.runAsPlayer(
@@ -259,17 +297,32 @@
             },
         },
         {
-            name: "A player's revert leaves a hidden Visage the GM applied",
-            // Visage's revert only checks GM-only mode, so a player's revert (from a macro) clears
-            // every layer, including ones hidden from them. remove, toggleLayer and the Selector's
-            // "Clear All" all keep hidden layers.
-            knownFailure: { issue: "A player's revert through the API removes Visages the GM applied and hid from players." },
+            name: "A player's revert keeps a hidden Visage the GM applied and removes the rest",
             async run(token) {
                 await kit.applyVisage(token, IDS.hidden);
                 await expectApplied(token, IDS.hidden, "by the GM");
+                await expectPlayerSeesLayer(token, IDS.hidden);
+                kit.check((await playerCalls(token, "apply", IDS.visible)) === true, "Expected the player's apply to succeed.");
+                await expectApplied(token, IDS.visible, "by the player");
+                const playerView = await playerViewOf(token);
                 await playerCalls(token, "revert");
-                await kit.sleep(QUIET_PERIOD_MS);
-                kit.check(isApplied(token, IDS.hidden), `Expected the hidden Visage to survive the player's revert; the stack is ${kit.describe(stackIds(token))}.`);
+                await expectRemoved(token, IDS.visible, "by the player's revert");
+                kit.check(
+                    isApplied(token, IDS.hidden),
+                    `Expected the hidden Visage to survive the player's revert; the stack is ${kit.describe(stackIds(token))}. Just before the revert, the player's client saw ${kit.describe(playerView)}.`,
+                );
+            },
+        },
+        {
+            name: "A player's revert clears everything when nothing is hidden from them",
+            async run(token) {
+                await kit.applyVisage(token, IDS.visibleIdentity);
+                await expectPlayerSeesLayer(token, IDS.visibleIdentity);
+                kit.check((await playerCalls(token, "apply", IDS.visible)) === true, "Expected the player's apply to succeed.");
+                await expectApplied(token, IDS.visible, "by the player");
+                await playerCalls(token, "revert");
+                await kit.expectEventually("the stack to be empty after the player's revert", () => stackIds(token).length === 0, () => stackIds(token));
+                await kit.expectTexture(token, BASE_TEXTURE);
             },
         },
         {

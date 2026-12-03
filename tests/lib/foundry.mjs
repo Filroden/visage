@@ -22,7 +22,26 @@ const WORLD_READY_TIMEOUT_MS = 120_000;
 const STATUS_POLL_MS = 1_000;
 const WORLD_SWITCH_TIMEOUT_MS = 180_000;
 
+const NAVIGATION_ATTEMPTS = 3;
+const NAVIGATION_RETRY_DELAY_MS = 1_000;
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Loads a page, trying again when the browser aborts the navigation. Straight after a world shuts
+ * down, the page can still be following Foundry's own redirect to the setup screen, and Chrome
+ * cancels one of the two navigations (net::ERR_ABORTED). Any other error is not retried.
+ */
+async function gotoPage(page, url) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await page.goto(url);
+        } catch (error) {
+            if (attempt >= NAVIGATION_ATTEMPTS || !String(error?.message).includes("ERR_ABORTED")) throw error;
+            await sleep(NAVIGATION_RETRY_DELAY_MS);
+        }
+    }
+}
 
 /**
  * The server's public status: `{ active, world, system, version, ... }`. `active` is false and
@@ -82,7 +101,7 @@ async function chooseUser(page, wanted) {
  * @returns {Promise<string>} The name of the user joined as.
  */
 export async function joinWorld(page, { userName = process.env.FOUNDRY_USER, password = process.env.FOUNDRY_PASSWORD, needsCanvas = true } = {}) {
-    await page.goto(`${FOUNDRY_URL}/join`);
+    await gotoPage(page, `${FOUNDRY_URL}/join`);
     const { select, user } = await chooseUser(page, userName);
     await select.selectOption(user.value);
     if (password) await page.locator('input[name="password"]').first().fill(password);
@@ -99,7 +118,7 @@ export const joinAsPlayer = (page) => joinWorld(page, { userName: PLAYER_USER, p
  * FOUNDRY_ADMIN_KEY this assumes the server has no administrator password.
  */
 async function authoriseSetup(page) {
-    await page.goto(`${FOUNDRY_URL}/setup`);
+    await gotoPage(page, `${FOUNDRY_URL}/setup`);
     if (!page.url().includes("/auth")) return;
     const key = process.env.FOUNDRY_ADMIN_KEY;
     if (!key) throw new Error(`Foundry asks for its administrator password to switch worlds. Set FOUNDRY_ADMIN_KEY in ${SETTINGS_FILE} (start from tests/.env.example) or in the environment.`);

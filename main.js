@@ -481,9 +481,10 @@ Hooks.on("deleteToken", async (tokenDoc, options, userId) => {
     // This prevents race conditions where 4 players delete a token and all 4 try to update the Actor.
     if (game.user.id !== userId) return;
 
-    // 2. Clean up Visual/Audio Effects (Only if Sequencer is active)
+    // 2. Clean up Visual/Audio Effects (Only if Sequencer is active). Every client also does this
+    // for itself when a token is deleted (see Visage.initialize), so nothing is sent to the others.
     if (tokenDoc.object && game.modules.get("sequencer")?.active) {
-        VisageSequencer.revert(tokenDoc.object);
+        VisageSequencer.revert(tokenDoc.object, { broadcast: false });
     }
 
     // 3. Revert Actor Portrait (Linked Tokens Only)

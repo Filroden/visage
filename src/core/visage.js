@@ -5,6 +5,9 @@ import { VisageSequencer } from "../integrations/visage-sequencer.js";
 import { VisageTokenMagic } from "../integrations/visage-tmfx.js";
 import { MODULE_ID, DATA_NAMESPACE } from "./visage-constants.js";
 import { VisageMassEdit } from "../integrations/visage-mass-edit.js";
+import { VisageSocket } from "./visage-socket.js";
+import { VisageDataPaths } from "./visage-data-paths.js";
+import { VisageArtFit } from "../integrations/visage-art-fit.js";
 
 /**
  * The core API class for the Visage module.
@@ -79,26 +82,33 @@ export class Visage {
             restoreMassEdit: VisageMassEdit.forceRestore.bind(VisageMassEdit),
         };
 
+        // 0. Visage's socket channel, which keeps every client's effects and sounds in step
+        VisageSocket.initialize();
+        VisageSequencer.registerMessages();
+
         // 1. Sequencer-Specific Initialisation
         Hooks.once("sequencer.ready", () => {
             Visage.sequencerReady = true;
-            // If the scene is already fully drawn, restore immediately
-            if (canvas.ready) Visage._restoreAll();
         });
 
         // 2. Core Scene Synchronisation
+        // Effects are restored once the canvas is ready for them. With Sequencer active, that is
+        // after Sequencer has set up the newly drawn canvas, not on canvasReady: a short while
+        // after canvasReady (100 to 450ms), Sequencer clears every effect on the canvas while it
+        // sets up its stored effects (destroying them without ending them), then announces
+        // sequencerEffectManagerReady. Effects restored before that are lost. This also covers the
+        // first load, as Sequencer's set-up follows its own sequencer.ready. Without Sequencer
+        // (sounds only), canvasReady is soon enough.
+        Hooks.on("sequencerEffectManagerReady", () => Visage._restoreAll());
         Hooks.on("canvasReady", () => {
-            const seqActive = game.modules.get("sequencer")?.active;
-
-            // Only restore if Sequencer has finished its own boot process
-            if (Visage.sequencerReady || !seqActive) {
-                Visage._restoreAll();
-            }
+            if (!game.modules.get("sequencer")?.active) Visage._restoreAll();
         });
 
         // 3. Token Generation
-        Hooks.on("createToken", (tokenDoc, options, userId) => {
-            if (game.user.id !== userId) return;
+        // Every client restores the new token's effects for itself (a restore plays on this
+        // client only), so a token created with Visages already active (a copy, or one with
+        // Visage flags in its data) shows their effects for everyone, once each.
+        Hooks.on("createToken", (tokenDoc) => {
             const seqActive = game.modules.get("sequencer")?.active;
 
             // Safely check both the physical object and the dependency natively
@@ -107,9 +117,10 @@ export class Visage {
             }
         });
 
-        // Cleanup audio when a token is physically deleted from the canvas
+        // Cleanup audio when a token is physically deleted from the canvas. Every client does
+        // this for itself, so nothing is sent to the others.
         Hooks.on("deleteToken", (tokenDoc) => {
-            VisageSequencer.revert(tokenDoc.id);
+            VisageSequencer.revert(tokenDoc.id, { broadcast: false });
         });
 
         // Terminate all audio gracefully when the scene unloads
@@ -120,11 +131,15 @@ export class Visage {
 
     /**
      * Internal method to restore visual states for all tokens on the canvas.
-     * Called on canvas load to re-apply Sequencer effects stored in flags.
+     * Called once the canvas is ready for effects (see initialize) to replay the effects of each
+     * token's active Visages. Each client calls it for its own canvas, and restores play on that
+     * client only (see VisageSequencer.restore). With Sequencer active, nothing is restored until
+     * Sequencer has started.
      * @private
      */
     static _restoreAll() {
-        if (!Visage.sequencerReady && !game.modules.get("sequencer")?.active) return;
+        if (!canvas.ready) return;
+        if (game.modules.get("sequencer")?.active && !Visage.sequencerReady) return;
         canvas.tokens.placeables.forEach((token) => VisageSequencer.restore(token));
     }
 
@@ -134,6 +149,9 @@ export class Visage {
      * @param {Token|string} tokenOrId - The target Token object or its ID.
      * @param {string} maskId - The ID of the Visage data to apply.
      * @param {Object} [options={}] - Application options.
+     * @param {ActiveEffect[]} [options.triggeringEffects] - The active effects that made an
+     *   automation apply this Visage. `@effect.` paths in its effect settings read from these;
+     *   without them (a Visage applied by hand) such paths find nothing and the typed values are used.
      * @returns {Promise<boolean>} True if application was successful, false otherwise.
      */
     static async apply(tokenOrId, maskId, options = {}) {
@@ -166,6 +184,7 @@ export class Visage {
         // Wrap the read/modify/write cycle in the queue
         return this._queueTask(token.id, async () => {
             const layer = await VisageData.toLayer(data, source);
+            layer.changes.effects = await this._resolveLayerEffects(token, layer, options.triggeringEffects);
 
             // Re-read the stack inside the queue so it is guaranteed to be fresh!
             const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
@@ -206,34 +225,96 @@ export class Visage {
     // ==========================================
 
     /**
+     * Works out what a layer's effects need from the game and their files before they play: the
+     * values they read from game data (see VisageDataPaths.resolveLayerEffects), and for effects
+     * sized by radius, the file they play and how far out its art reaches (see
+     * _resolveEffectArt). Says in the console when an effect's path gave no usable number, so a
+     * GM can see why an effect has its typed size or isn't playing.
+     * @returns {Promise<Object[]>} The layer's effects, with what was worked out for them.
+     * @private
+     */
+    static async _resolveLayerEffects(token, layer, triggeringEffects = []) {
+        const context = { actor: token.actor, effects: triggeringEffects };
+        const effects = VisageDataPaths.resolveLayerEffects(layer.changes.effects, context);
+        for (const effect of effects) {
+            if (!VisageDataPaths.readsRadius(effect) || effect.disabled) continue;
+            const { source, found } = VisageDataPaths.resolveEffectRadius(effect, context);
+            if (source === "path" || (source === "value" && !effect.radiusPath)) continue;
+            const outcome = source === "value" ? `using its radius of ${effect.radius}` : "so it won't play";
+            const read = effect.radiusPath ? `${effect.radiusPath} gave ${found.length ? JSON.stringify(found) : "nothing"}` : "it has no radius";
+            console.warn(`Visage | "${layer.label}" on ${token.name}: effect "${effect.label}": ${read}, ${outcome}.`);
+        }
+        return Promise.all(effects.map((effect) => this._resolveEffectArt(token, layer, effect)));
+    }
+
+    /**
+     * For an effect sized by radius: the file it plays (`resolvedFile`, picked for this token, see
+     * VisageArtFit.pickFile) and how far out that file's art reaches (`resolvedFill`, see
+     * VisageArtFit.measure), stored on the layer so every client and every restore draws the same
+     * file at the same size. With "Fit the art to the radius" off, or when the art can't be
+     * measured, the fill is 1 (the frame's edge sits on the radius).
+     *
+     * An effect that won't play (no radius), or whose file Visage can't pick (a file pattern, or a
+     * database path that doesn't exist), is left for Sequencer to resolve as before.
+     * @returns {Promise<Object>} The effect, with its file and fill when they apply.
+     * @private
+     */
+    static async _resolveEffectArt(token, layer, effect) {
+        if (!VisageDataPaths.readsRadius(effect) || effect.disabled || effect.resolvedRadius === null) return effect;
+
+        const fitArt = effect.fitArt ?? true;
+        const resolvedFile = VisageArtFit.pickFile(effect.path, VisageArtFit.seed(token.document.id, layer.id, effect.id));
+        if (!resolvedFile) {
+            if (fitArt && VisageArtFit.isFilePattern(effect.path)) {
+                console.warn(`Visage | "${layer.label}" on ${token.name}: effect "${effect.label}": the art of a file pattern can't be measured, so its frame sits on the radius.`);
+            }
+            return effect;
+        }
+        if (!fitArt) return { ...effect, resolvedFile, resolvedFill: 1 };
+
+        const fill = await VisageArtFit.measure(resolvedFile);
+        return { ...effect, resolvedFile, resolvedFill: fill ?? 1 };
+    }
+
+    /**
      * Retrieves and validates Visage data, enforcing GM permissions for private globals.
+     * @returns {{data: Object, source: string}|null} Null if the Visage doesn't exist or is hidden from the current user.
      * @private
      */
     static _getVisageData(token, maskId) {
+        const found = this._findVisageSource(token, maskId);
+        if (!found) return null;
+        if (!this._isHiddenFromUser(found)) return found;
+
+        const kind = found.source === "global" ? "private Global" : "hidden Local";
+        console.warn(`Visage | User ${game.user.name} attempted to access ${kind} Visage ${maskId}`);
+        return null;
+    }
+
+    /**
+     * Finds a Visage by id: the token's own (local) Visages first, then the global library.
+     * @returns {{data: Object, source: "local"|"global"}|null}
+     * @private
+     */
+    static _findVisageSource(token, maskId) {
         const localDict = VisageData.getLocalDictionary(token.actor);
-        let source = "local";
-        let data = localDict[maskId] ? foundry.utils.deepClone(localDict[maskId]) : null;
+        if (localDict[maskId]) return { data: foundry.utils.deepClone(localDict[maskId]), source: "local" };
 
-        if (!data) {
-            data = VisageData.getVisage(maskId); // Fetches global directly since we didn't pass an actor
-            source = "global";
-        }
+        const global = VisageData.getVisage(maskId); // Fetches global directly since we didn't pass an actor
+        return global ? { data: global, source: "global" } : null;
+    }
 
-        if (!data) return null;
-
-        if (!game.user.isGM) {
-            if (source === "global" && !data.public) {
-                console.warn(`Visage | User ${game.user.name} attempted to access private Global Visage ${maskId}`);
-                return null;
-            }
-
-            if (source === "local" && data.playerVisibility === "hidden") {
-                console.warn(`Visage | User ${game.user.name} attempted to access hidden Local Visage ${maskId}`);
-                return null;
-            }
-        }
-
-        return { data, source };
+    /**
+     * Whether the current user is barred from a Visage: for a non-GM, a private global Visage or
+     * a local one set to hidden. This is the one rule for what players may apply, remove, switch
+     * off and revert.
+     * @param {{data: Object, source: string}} found - From _findVisageSource.
+     * @private
+     */
+    static _isHiddenFromUser({ data, source }) {
+        if (game.user.isGM) return false;
+        if (source === "global") return !data.public;
+        return data.playerVisibility === "hidden";
     }
 
     /**
@@ -465,6 +546,8 @@ export class Visage {
     /**
      * Reverts a token to its original, default state.
      * Removes all active Visage stacks and visual effects.
+     *
+     * For a player, Visages hidden from them (applied by the GM) stay: see _revertAroundHidden.
      * * @param {Token|string} tokenOrId - The target Token object or its ID.
      * @returns {Promise<boolean>} True if successful.
      */
@@ -473,6 +556,9 @@ export class Visage {
 
         const token = typeof tokenOrId === "string" ? canvas.tokens.get(tokenOrId) : tokenOrId;
         if (!token) return;
+
+        const hiddenIds = this._layerIdsHiddenFromUser(token);
+        if (hiddenIds.length > 0) return this._revertAroundHidden(token, hiddenIds);
 
         return this._queueTask(token.id, async () => {
             const flags = token.document.flags[MODULE_ID] || {};
@@ -494,6 +580,52 @@ export class Visage {
 
             Hooks.callAll("visageReverted", token);
         });
+    }
+
+    /**
+     * The ids of the token's active layers whose Visage is hidden from the current user (always
+     * none for a GM). A layer whose Visage no longer exists isn't counted: nothing enforces it,
+     * so a full revert still clears it.
+     * @param {Token} token
+     * @returns {string[]}
+     * @private
+     */
+    static _layerIdsHiddenFromUser(token) {
+        if (game.user.isGM) return [];
+
+        const stack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+        return stack
+            .filter((layer) => {
+                const found = this._findVisageSource(token, layer.id);
+                return found && this._isHiddenFromUser(found);
+            })
+            .map((layer) => layer.id);
+    }
+
+    /**
+     * A player's revert while Visages hidden from them are active: removes every other layer and
+     * keeps the hidden ones, as the Selector's "Clear All" does. Without this, a player's revert
+     * (for example from a macro) would clear Visages the GM applied and hid from them, which
+     * remove and toggleLayer refuse.
+     *
+     * Each layer goes through remove, so its effects, filters and portrait are torn down as usual.
+     * This runs outside the token's task queue on purpose: remove queues its own work on that
+     * queue, so calling it from inside a queued task would wait on itself forever. The
+     * visageReverted hook doesn't fire, as the token isn't back to its original state.
+     * @param {Token} token
+     * @param {string[]} hiddenIds - Layers to keep.
+     * @returns {Promise<boolean>} True if any layer was removed.
+     * @private
+     */
+    static async _revertAroundHidden(token, hiddenIds) {
+        const stack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+        const removable = stack.filter((layer) => !hiddenIds.includes(layer.id));
+
+        let removedAny = false;
+        for (const layer of removable) {
+            if (await this.remove(token, layer.id)) removedAny = true;
+        }
+        return removedAny;
     }
 
     /**

@@ -10,8 +10,13 @@
  * It covers:
  * - Sequencer visuals: effects start on apply (named `<tag>|<effect id>` with the layer as their
  *   origin), end on remove, on revert and on switching identity, honour delays and disabled
- *   effects, follow a layer being switched off and on, leave other Sequencer effects alone, and
- *   aren't duplicated on another client, including after that client's canvas reloads;
+ *   effects, follow a layer being switched off and on, leave other Sequencer effects (stored ones
+ *   too) and other modules' Sequencer data alone, and aren't duplicated on another client,
+ *   including after that client's canvas reloads; effects sized by radius are drawn at twice the
+ *   radius in grid squares, follow the scene's distance per square, ignore the token's size, and
+ *   aren't played without a radius; with the art fitted, the frame is enlarged by how far out the
+ *   art reaches; art is measured correctly; and a database path naming several files gives a
+ *   token the same file every time;
  * - Visage sounds: looping sounds start and stop with their layer, fade in and out, stop on revert,
  *   and one-shot sounds end by themselves;
  * - Token Magic FX: filters named `visage-<layer>-<effect>-<n>` are added and removed with their
@@ -58,6 +63,13 @@
     /** Names that Visage never uses, for effects and filters added outside Visage. */
     const OUTSIDE_EFFECT_NAME = "outside-test-effect";
     const OUTSIDE_FILTER_ID = "outside-test-filter";
+
+    /**
+     * Data another module keeps under a token's flags.sequencer.effects (Sequencer 4 itself keeps
+     * stored effects in its own journal). Marked with Sequencer's current flag version, so
+     * Sequencer's start-up migration would leave it alone too; it goes with the test token.
+     */
+    const OUTSIDE_SEQUENCER_FLAG = [["outsideTestEntry", { name: "outside-test-stored", flagVersion: "4.0.0" }]];
 
     const MODULES = { sequencer: "sequencer", tokenMagic: "tokenmagic", dat: "dylans-animated-tokens" };
 
@@ -154,6 +166,65 @@
         return Sequencer.EffectManager.getEffects({ object: token }).map((canvasEffect) => ({ name: canvasEffect.data?.name ?? "", origin: canvasEffect.data?.origin ?? null }));
     }
 
+    /**
+     * The size of each of a layer's Sequencer effects on the token: the size Sequencer was given
+     * (for a radius effect, a diameter in grid squares) and the drawn sprite's width in pixels.
+     */
+    const effectSizes = (token, tag) =>
+        Sequencer.EffectManager.getEffects({ object: token })
+            .filter((canvasEffect) => (canvasEffect.data?.name ?? "").startsWith(`${tag}|`))
+            .map((canvasEffect) => ({ size: canvasEffect.data?.size ?? null, spriteWidth: Math.round(canvasEffect.sprite?.width ?? 0) }));
+
+    /** Whether an effect is drawn at a diameter of `squares` grid squares (Sequencer's size, or the sprite, to within 2 pixels). */
+    const hasDiameter = ({ size, spriteWidth }, squares) => (size?.gridUnits === true && Math.abs((size.width ?? 0) - squares) < 0.01) || Math.abs(spriteWidth - squares * canvas.grid.size) <= 2;
+
+    const expectDiameter = (token, tag, squares, when) =>
+        kit.expectEventually(`the effect to be ${squares} squares across ${when}`, () => effectSizes(token, tag).some((info) => hasDiameter(info, squares)), () => ({ effects: effectSizes(token, tag), gridSize: canvas.grid.size, gridDistance: canvas.scene.grid.distance }), {
+            timeout: EFFECT_TIMEOUT_MS,
+        });
+
+    /**
+     * An effect sized by a typed radius, with its frame's edge on the radius (fitting the art is
+     * switched off, so the expected size doesn't depend on how far out the test image reaches).
+     */
+    const radiusVisual = (radius, fields = {}) => visual({ sizeMode: "radius", radius, fitArt: false, ...fields });
+
+    /** The applied layer's copy of an effect, from the token's stack. */
+    const layerEffect = (token, layerId, effectId) =>
+        (token.document.getFlag(MODULE_ID, "activeStack") ?? []).find((layer) => layer.id === layerId)?.changes?.effects?.find((copy) => copy.id === effectId) ?? null;
+
+    /** A Sequencer database name for the art fitting test's own entries (see test 40). */
+    const TEST_DATABASE = "visagetests";
+
+    /**
+     * The art fitting module (picking and measuring an effect's art). It holds only a cache of
+     * measurements, so any copy gives the same answers as the running one. The browser's list of
+     * fetched files can lose files in a world that loads many, so when the module isn't on it, its
+     * address is worked out from the Sequencer bridge's, which sits in the same folder.
+     */
+    async function artFit() {
+        const fetchedUrl = (file) => performance.getEntriesByType("resource").find((entry) => entry.name.includes(`${MODULE_ID}/src/integrations/${file}`))?.name ?? null;
+        const bridgeUrl = fetchedUrl("visage-sequencer.js");
+        const url = fetchedUrl("visage-art-fit.js") ?? (bridgeUrl ? new URL("visage-art-fit.js", bridgeUrl).href : null);
+        kit.check(Boolean(url), "Expected to find visage-art-fit.js or visage-sequencer.js among the files Visage loaded.");
+        return (await import(url)).VisageArtFit;
+    }
+
+    /** A PNG data URL of a square frame `size` pixels across, with a solid circle of `radius` pixels at its centre. */
+    function circleImage(size, radius) {
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const context = canvas.getContext("2d");
+        if (radius > 0) {
+            context.fillStyle = "#ffffff";
+            context.beginPath();
+            context.arc(size / 2, size / 2, radius, 0, 2 * Math.PI);
+            context.fill();
+        }
+        return canvas.toDataURL("image/png");
+    }
+
     const effectsTagged = (token, tag) => sequencerEffectsOn(token).filter((e) => e.name.startsWith(`${tag}|`) || e.name === tag);
 
     const expectEffects = (token, tag, count, when) =>
@@ -171,7 +242,9 @@
     async function playOutsideEffect(token) {
         onCleanUp(() => Sequencer.EffectManager.endEffects({ name: OUTSIDE_EFFECT_NAME }));
         await new Sequence().effect().file(EFFECT_IMAGE).attachTo(token).name(OUTSIDE_EFFECT_NAME).duration(600000).play();
-        await kit.expectEventually("the outside effect to be playing", () => outsideEffects(token).length === 1, () => sequencerEffectsOn(token), { timeout: EFFECT_TIMEOUT_MS });
+        await kit.expectEventually("the outside effect to be playing", () => outsideEffects(token).length === 1, () => ({ effects: sequencerEffectsOn(token), log: readEffectLog() }), {
+            timeout: EFFECT_TIMEOUT_MS,
+        });
     }
 
     /** Counts the player's copies of the token's effects with this tag. */
@@ -184,6 +257,11 @@
             { tokenId: token.id, prefix: `${tag}|` },
         );
 
+    /**
+     * Waits until the player's client shows this many copies of the token's effects with the tag,
+     * then checks the count holds over a quiet period, so a copy that only shows for a moment (one
+     * attached to a sprite that a canvas redraw is discarding, say) doesn't count.
+     */
     async function expectPlayerEffects(token, tag, count, when) {
         const deadline = performance.now() + EFFECT_TIMEOUT_MS;
         let observed = await playerEffectCount(token, tag);
@@ -192,7 +270,55 @@
             observed = await playerEffectCount(token, tag);
         }
         kit.check(observed === count, `Expected the player's client to show ${count} ${tag} effect(s) ${when}; it shows ${observed}.`);
+        await kit.sleep(QUIET_PERIOD_MS);
+        const settled = await playerEffectCount(token, tag);
+        kit.check(settled === count, `Expected the player's client to keep showing ${count} ${tag} effect(s) ${when}; it showed ${count}, then ${settled}.`);
     }
+
+    /**
+     * Starts recording, on whichever client runs it, every Sequencer effect created and ended whose
+     * name starts with the prefix, with the call path that ended it, so a test can show what removed
+     * an effect. Sequencer announces both through the createSequencerEffect and endedSequencerEffect
+     * hooks. Read the record with readEffectLog; it is replaced each time recording starts.
+     *
+     * It also records the canvas being drawn, Sequencer finishing its set-up of the drawn canvas
+     * and changes to a token's Sequencer flags. Sequencer's set-up destroys every effect on the
+     * canvas without the endedSequencerEffect hook, so an effect that was created, never ended and
+     * is gone after a "sequencer ready" entry was cleared by that set-up.
+     * Written to run as player code too, so it uses only its arguments and globals.
+     */
+    const startEffectLog = ({ prefix }) => {
+        const log = [];
+        const started = performance.now();
+        const nameOf = (effect) => effect?.data?.name ?? "";
+        const entry = (event, effect) => ({ event, name: nameOf(effect), ms: Math.round(performance.now() - started) });
+        const stackLines = () =>
+            (new Error().stack ?? "")
+                .split("\n")
+                .slice(2, 12)
+                .map((line) => line.trim());
+        for (const id of globalThis.__visageEffectLogHooks ?? []) Hooks.off(id.hook, id.id);
+        globalThis.__visageEffectLogHooks = [
+            { hook: "createSequencerEffect", id: Hooks.on("createSequencerEffect", (effect) => nameOf(effect).startsWith(prefix) && log.push(entry("created", effect))) },
+            {
+                hook: "endedSequencerEffect",
+                id: Hooks.on("endedSequencerEffect", (effect) => nameOf(effect).startsWith(prefix) && log.push({ ...entry("ended", effect), stack: stackLines() })),
+            },
+            { hook: "canvasReady", id: Hooks.on("canvasReady", () => log.push(entry("canvas drawn"))) },
+            { hook: "sequencerEffectManagerReady", id: Hooks.on("sequencerEffectManagerReady", () => log.push(entry("sequencer ready"))) },
+            {
+                hook: "updateToken",
+                id: Hooks.on("updateToken", (doc, changes) => {
+                    const flags = changes?.flags ?? {};
+                    if ("sequencer" in flags || "-=sequencer" in flags) log.push({ ...entry("sequencer flags changed"), token: doc.id, stack: stackLines() });
+                }),
+            },
+        ];
+        globalThis.__visageEffectLog = log;
+        return true;
+    };
+
+    const readEffectLog = () => globalThis.__visageEffectLog ?? null;
 
     /** Connects the player before a scenario applies anything, so their client's start-up restore is out of the way. */
     const connectPlayer = (scene) => kit.runAsPlayer(({ sceneId }) => globalThis.VisageTestKit.showScene(sceneId), { sceneId: scene.id });
@@ -213,6 +339,24 @@
 
     const expectSoundStopped = (path, when, timeout = EFFECT_TIMEOUT_MS) =>
         kit.expectEventually(`${path} to stop ${when}`, () => playingSounds(path).length === 0, () => playingSounds(path).map((s) => s.volume), { timeout });
+
+    /**
+     * Waits until the player's client is (or isn't) playing a sound, for up to `timeout` ms, and
+     * returns whether it is. Skips the test if the player's browser hasn't allowed audio.
+     */
+    async function playerHears(path, wanted, timeout = EFFECT_TIMEOUT_MS) {
+        const state = await kit.runAsPlayer(
+            async ({ soundPath, want, wait }) => {
+                const deadline = performance.now() + wait;
+                const playing = () => [...(game.audio.playing?.values?.() ?? [])].some((s) => typeof s.src === "string" && s.src.includes(soundPath) && s.playing);
+                while (playing() !== want && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+                return { playing: playing(), locked: game.audio.locked };
+            },
+            { soundPath: path, want: wanted, wait: timeout },
+        );
+        if (state.locked) kit.skip("The player's browser hasn't allowed audio to play.");
+        return state;
+    }
 
     // ======================================================================
     // Token Magic FX
@@ -241,6 +385,36 @@
             () => tmfxFilterIds(token),
             { timeout: EFFECT_TIMEOUT_MS },
         );
+
+    /**
+     * The running Visage's Token Magic FX bridge, imported from the exact URL the browser loaded it
+     * from (an import from any other URL would be a second copy, not the code Visage is running).
+     * Null if the browser hasn't loaded it.
+     */
+    async function runningTokenMagicBridge() {
+        const url = performance.getEntriesByType("resource").find((entry) => entry.name.includes(`${MODULE_ID}/src/integrations/visage-tmfx.js`))?.name;
+        if (!url) return null;
+        return (await import(url)).VisageTokenMagic;
+    }
+
+    /**
+     * For a failed revert: what the running Visage would remove, and how Token Magic FX keeps the
+     * token's filters (the keys of each entry, without the filter settings).
+     */
+    async function revertDiagnostics(token) {
+        const bridge = await runningTokenMagicBridge();
+        const entries = token.document.getFlag("tokenmagic", "filters") ?? [];
+        const shapeOf = (value, depth = 0) => {
+            if (!value || typeof value !== "object" || depth > 2) return typeof value;
+            return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, shapeOf(inner, depth + 1)]));
+        };
+        return {
+            visageVersion: game.modules.get(MODULE_ID)?.version,
+            runningCodeHasFix: typeof bridge?._visageFilterIds === "function",
+            idsVisageWouldRemove: typeof bridge?._visageFilterIds === "function" ? [...bridge._visageFilterIds(token)] : null,
+            entryShapes: (Array.isArray(entries) ? entries : Object.values(entries)).map((entry) => shapeOf(entry)),
+        };
+    }
 
     async function addOutsideFilter(token) {
         await TokenMagic.addUpdateFilters(token, [{ ...glow(0x00ff00), filterId: OUTSIDE_FILTER_ID }]);
@@ -292,10 +466,6 @@
         },
         {
             name: "Sequencer: an identity's effect ends when the identity is switched for another",
-            // Seen only in RMU, and not every run: the first identity's effect (on an identity that
-            // also changes the token's image) never shows. The revert scenario's identity effect,
-            // which leaves the image alone, always does.
-            knownFailure: { intermittent: true, issue: "An identity's Sequencer effect sometimes doesn't show when the identity also changes the token's image (seen in RMU)." },
             async run(token) {
                 requireModule(MODULES.sequencer);
                 const first = await saveVisage(token, 2, { mode: "identity", effects: [visual()], changes: { texture: { src: IDENTITY_TEXTURE } } });
@@ -317,6 +487,7 @@
                 requireModule(MODULES.sequencer);
                 const identity = await saveVisage(token, 4, { mode: "identity", effects: [visual()] });
                 const overlay = await saveVisage(token, 5, { effects: [visual({ path: SECOND_EFFECT_IMAGE })] });
+                startEffectLog({ prefix: "" });
                 await playOutsideEffect(token);
                 await kit.applyVisage(token, identity);
                 await kit.applyVisage(token, overlay);
@@ -326,7 +497,141 @@
                 await expectEffects(token, BASE_TAG, 0, "after revert");
                 await expectEffects(token, maskTag(overlay), 0, "after revert");
                 await kit.sleep(QUIET_PERIOD_MS);
-                kit.check(outsideEffects(token).length === 1, `Expected the outside effect to keep playing; observed ${kit.describe(sequencerEffectsOn(token))}`);
+                kit.check(
+                    outsideEffects(token).length === 1,
+                    `Expected the outside effect to keep playing; observed ${kit.describe(sequencerEffectsOn(token))}. The GM's client recorded: ${kit.describe(readEffectLog())}`,
+                );
+            },
+        },
+        {
+            name: "Sequencer: an effect sized by radius is drawn at twice the radius, and resizing the token doesn't change it",
+            async run(token) {
+                requireModule(MODULES.sequencer);
+                // A radius of two squares' distance gives a circle four squares across
+                const id = await saveVisage(token, 35, { effects: [radiusVisual(2 * canvas.scene.grid.distance)] });
+                await kit.applyVisage(token, id);
+                await expectDiameter(token, maskTag(id), 4, "for a radius of two squares");
+                const size = token.document.width + 1;
+                await token.document.update({ width: size, height: size }, { animate: false });
+                await kit.sleep(QUIET_PERIOD_MS);
+                await expectDiameter(token, maskTag(id), 4, `after the token is resized to ${size}x${size}`);
+            },
+        },
+        {
+            name: "Sequencer: a radius follows the scene's distance per square, including after the canvas reloads",
+            async run(token) {
+                requireModule(MODULES.sequencer);
+                const scene = token.document.parent;
+                const distance = scene.grid.distance;
+                const id = await saveVisage(token, 36, { effects: [radiusVisual(2 * distance)] });
+                await kit.applyVisage(token, id);
+                await expectDiameter(token, maskTag(id), 4, "at the scene's own distance per square");
+
+                // Doubling the distance per square halves the circle; the grid change redraws the
+                // canvas, so this also checks the restored effect
+                onCleanUp(async () => {
+                    await scene.update({ "grid.distance": distance });
+                    await kit.waitForCanvasSettled();
+                });
+                await scene.update({ "grid.distance": distance * 2 });
+                await kit.waitForCanvasSettled();
+                const redrawn = await kit.drawnToken(token.id);
+                await expectDiameter(redrawn, maskTag(id), 2, "with twice the distance per square");
+            },
+        },
+        {
+            name: "Sequencer: an effect sized by radius with no radius isn't played, and the layer's other effects are",
+            async run(token) {
+                requireModule(MODULES.sequencer);
+                const id = await saveVisage(token, 37, { effects: [radiusVisual(null), visual({ path: SECOND_EFFECT_IMAGE })] });
+                await kit.applyVisage(token, id);
+                await expectEffects(token, maskTag(id), 1, "(only the effect sized by scale)");
+            },
+        },
+        {
+            name: "Sequencer: with the art fitted, the frame is enlarged so the art's edge sits on the radius",
+            async run(token) {
+                requireModule(MODULES.sequencer);
+                const fill = await (await artFit()).measure(EFFECT_IMAGE);
+                kit.check(fill > 0, `Expected ${EFFECT_IMAGE} to be measurable; it measured ${kit.describe(fill)}.`);
+
+                const effect = radiusVisual(2 * canvas.scene.grid.distance, { fitArt: true });
+                const id = await saveVisage(token, 38, { effects: [effect] });
+                await kit.applyVisage(token, id);
+                const stored = layerEffect(token, id, effect.id);
+                kit.check(stored?.resolvedFile === EFFECT_IMAGE && Math.abs((stored?.resolvedFill ?? 0) - fill) < 0.001, `Expected the layer to store the file and its fill of ${fill}; it stored ${kit.describe({ file: stored?.resolvedFile, fill: stored?.resolvedFill })}.`);
+                await expectDiameter(token, maskTag(id), 4 / fill, `for a radius of two squares and art reaching ${Math.round(fill * 100)}% of its frame`);
+            },
+        },
+        {
+            name: "Art fit: a circle drawn to half its frame measures as a half, and art with nothing visible can't be measured",
+            noToken: true,
+            async run() {
+                const fit = await artFit();
+                // The edge holds 95% of the visible weight, which for a solid disc is at 97.5% of its radius
+                const half = await fit.measure(circleImage(200, 50));
+                kit.check(Math.abs(half - 0.5 * Math.sqrt(0.95)) <= 0.02, `Expected a circle of radius 50 in a 200 pixel frame to measure about 0.49; it measured ${kit.describe(half)}.`);
+                const empty = await fit.measure(circleImage(200, 0));
+                kit.check(empty === null, `Expected an empty image to be unmeasurable; it measured ${kit.describe(empty)}.`);
+                kit.check(fit.pickFile("folder/aura-*.webm", "seed") === null, "Expected a file pattern not to be picked from.");
+                kit.check(fit.pickFile(EFFECT_IMAGE, "seed") === EFFECT_IMAGE, "Expected a file path to pick itself.");
+            },
+        },
+        {
+            name: "Sequencer: a database path naming several files gives the token the same file each time it's applied",
+            async run(token) {
+                requireModule(MODULES.sequencer);
+                // Entries of the test's own, so the test doesn't depend on any art module
+                Sequencer.Database.registerEntries(TEST_DATABASE, { aura: { first: EFFECT_IMAGE, second: SECOND_EFFECT_IMAGE } }, true, true);
+                const fit = await artFit();
+                const candidates = fit.candidates(`${TEST_DATABASE}.aura`);
+                kit.check(candidates.length === 2, `Expected the test path to name both files; it named ${kit.describe(candidates)}.`);
+
+                const effect = radiusVisual(canvas.scene.grid.distance, { path: `${TEST_DATABASE}.aura` });
+                const id = await saveVisage(token, 40, { effects: [effect] });
+                await kit.applyVisage(token, id);
+                const first = layerEffect(token, id, effect.id)?.resolvedFile;
+                kit.check(candidates.includes(first), `Expected the layer to store one of ${kit.describe(candidates)}; it stored ${kit.describe(first)}.`);
+
+                await kit.removeVisage(token, id);
+                await kit.applyVisage(token, id);
+                const again = layerEffect(token, id, effect.id)?.resolvedFile;
+                kit.check(again === first, `Expected the same file when applied again (${first}); it was ${kit.describe(again)}.`);
+                await expectEffects(token, maskTag(id), 1, "for the effect playing the picked file");
+            },
+        },
+        {
+            name: "Sequencer: a revert and a canvas reload leave stored effects and Sequencer data from elsewhere alone",
+            async run(token) {
+                // Sequencer keeps stored (persistent) effects in its own journal. Anything under a
+                // token's flags.sequencer.effects belongs to someone else, and Visage must leave it.
+                requireModule(MODULES.sequencer);
+                const id = await saveVisage(token, 34, { effects: [visual()] });
+                onCleanUp(() => Sequencer.EffectManager.endEffects({ name: OUTSIDE_EFFECT_NAME }));
+                await new Sequence().effect().file(EFFECT_IMAGE).attachTo(token).name(OUTSIDE_EFFECT_NAME).persist().play();
+                await kit.expectEventually("the stored outside effect to be playing", () => outsideEffects(token).length === 1, () => sequencerEffectsOn(token), {
+                    timeout: EFFECT_TIMEOUT_MS,
+                });
+                await token.document.setFlag("sequencer", "effects", OUTSIDE_SEQUENCER_FLAG);
+
+                await kit.applyVisage(token, id);
+                await expectEffects(token, maskTag(id), 1, "for the overlay");
+                await kit.api().revert(token.id);
+                await expectEffects(token, maskTag(id), 0, "after revert");
+                await kit.sleep(QUIET_PERIOD_MS);
+                kit.check(outsideEffects(token).length === 1, `Expected the stored outside effect to keep playing after revert; observed ${kit.describe(sequencerEffectsOn(token))}`);
+                const afterRevert = token.document.getFlag("sequencer", "effects");
+                kit.check(foundry.utils.objectsEqual(afterRevert, OUTSIDE_SEQUENCER_FLAG), `Expected the token's Sequencer data to be left alone after revert; it is ${kit.describe(afterRevert)}`);
+
+                // A canvas reload restores every token's Visage effects, and Sequencer its stored ones
+                await canvas.draw();
+                await kit.waitForCanvasSettled();
+                const redrawn = await kit.drawnToken(token.id);
+                await kit.expectEventually("the stored outside effect to be playing after the canvas reloads", () => outsideEffects(redrawn).length === 1, () => sequencerEffectsOn(redrawn), {
+                    timeout: EFFECT_TIMEOUT_MS,
+                });
+                const afterReload = redrawn.document.getFlag("sequencer", "effects");
+                kit.check(foundry.utils.objectsEqual(afterReload, OUTSIDE_SEQUENCER_FLAG), `Expected the token's Sequencer data to be left alone after the canvas reloads; it is ${kit.describe(afterReload)}`);
             },
         },
         {
@@ -374,10 +679,6 @@
         },
         {
             name: "Sequencer: another client shows a looping effect once, also after its canvas reloads",
-            // Each client restores Visage's effects when its canvas is drawn, by ending them and
-            // playing them again. Both the ending and the playing reach every client, so the GM
-            // ends up with a second copy each time a player's canvas reloads.
-            knownFailure: { issue: "When another user's canvas reloads, every looping Visage effect is duplicated on the clients that were already showing it." },
             async run(token, { scene }) {
                 requireModule(MODULES.sequencer);
                 await connectPlayer(scene);
@@ -385,17 +686,92 @@
                 await kit.applyVisage(token, id);
                 await expectEffects(token, maskTag(id), 1, "on the GM's client");
                 await expectPlayerEffects(token, maskTag(id), 1, "after the GM applied it");
+                await kit.runAsPlayer(startEffectLog, { prefix: maskTag(id) });
                 // A player joining or changing scene redraws their canvas, which restores Visage's effects
                 await kit.runAsPlayer(async ({ sceneId }) => {
                     await canvas.draw();
                     await globalThis.VisageTestKit.showScene(sceneId);
                 }, { sceneId: scene.id });
-                await expectPlayerEffects(token, maskTag(id), 1, "after the player's canvas reloaded");
+                try {
+                    await expectPlayerEffects(token, maskTag(id), 1, "after the player's canvas reloaded");
+                } catch (error) {
+                    const playerLog = await kit.runAsPlayer(() => globalThis.__visageEffectLog ?? null);
+                    throw new Error(`${error.message} The player's client recorded: ${kit.describe(playerLog)}`);
+                }
                 await kit.sleep(QUIET_PERIOD_MS);
                 const onGm = effectsTagged(token, maskTag(id)).length;
                 kit.check(onGm === 1, `Expected the GM's client to still show the effect once after the player's reload; it shows ${onGm}.`);
                 await kit.removeVisage(token, id);
                 await expectPlayerEffects(token, maskTag(id), 0, "after the GM removed it");
+            },
+        },
+
+        {
+            name: "Sequencer: after the GM's canvas reloads, both clients still show a looping effect once",
+            async run(token, { scene }) {
+                requireModule(MODULES.sequencer);
+                await connectPlayer(scene);
+                const id = await saveVisage(token, 29, { effects: [visual()] });
+                await kit.applyVisage(token, id);
+                await expectEffects(token, maskTag(id), 1, "on the GM's client");
+                await expectPlayerEffects(token, maskTag(id), 1, "after the GM applied it");
+                startEffectLog({ prefix: maskTag(id) });
+                await canvas.draw();
+                await kit.waitForScene(scene.id);
+                const redrawn = await kit.drawnToken(token.id);
+                await expectEffects(redrawn, maskTag(id), 1, "on the GM's client after its canvas reloaded");
+                await kit.sleep(QUIET_PERIOD_MS);
+                const shown = effectsTagged(redrawn, maskTag(id)).length;
+                kit.check(shown === 1, `Expected the GM's client to show the effect once; it shows ${shown}. The GM's client recorded: ${kit.describe(readEffectLog())}`);
+                await expectPlayerEffects(token, maskTag(id), 1, "after the GM's canvas reloaded");
+            },
+        },
+        {
+            name: "Sequencer: a copy of a token with an active Visage shows its effect once on each client",
+            async run(token, { scene }) {
+                requireModule(MODULES.sequencer);
+                await connectPlayer(scene);
+                const id = await saveVisage(token, 30, { effects: [visual()] });
+                await kit.applyVisage(token, id);
+                await expectEffects(token, maskTag(id), 1, "on the original token");
+                const data = token.document.toObject();
+                delete data._id;
+                data.x += canvas.grid.size * 3;
+                const [copyDoc] = await scene.createEmbeddedDocuments("Token", [data]);
+                onCleanUp(() => scene.tokens.has(copyDoc.id) && copyDoc.delete());
+                const copy = await kit.drawnToken(copyDoc.id);
+                await expectEffects(copy, maskTag(id), 1, "on the copy, on the GM's client");
+                await expectPlayerEffects(copy, maskTag(id), 1, "on the copy, on the player's client");
+                await kit.sleep(QUIET_PERIOD_MS);
+                kit.check(effectsTagged(copy, maskTag(id)).length === 1, `Expected the GM's client to show the copy's effect once; it shows ${effectsTagged(copy, maskTag(id)).length}.`);
+                kit.check(effectsTagged(token, maskTag(id)).length === 1, `Expected the original token's effect to be unchanged; it shows ${effectsTagged(token, maskTag(id)).length}.`);
+            },
+        },
+
+        {
+            name: "Sequencer: when a player removes a Visage the GM applied, its effect ends on every client",
+            async run(token, { scene }) {
+                requireModule(MODULES.sequencer);
+                await connectPlayer(scene);
+                const player = await kit.runAsPlayer(() => game.user.id);
+                const actor = game.actors.get(token.document.actorId);
+                const owner = foundry.CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER;
+                onCleanUp(() => actor.update({ [`ownership.-=${player}`]: null }));
+                await actor.update({ [`ownership.${player}`]: owner });
+                const id = await saveVisage(token, 33, { effects: [visual()] });
+                await kit.applyVisage(token, id);
+                await expectEffects(token, maskTag(id), 1, "on the GM's client");
+                await expectPlayerEffects(token, maskTag(id), 1, "after the GM applied it");
+                const removed = await kit.runAsPlayer(
+                    async ({ tokenId, layerId }) => {
+                        const playerToken = await globalThis.VisageTestKit.drawnToken(tokenId);
+                        return globalThis.VisageTestKit.api().remove(playerToken.id, layerId);
+                    },
+                    { tokenId: token.id, layerId: id },
+                );
+                kit.check(removed === true, `Expected the player's remove to succeed; it returned ${kit.describe(removed)}.`);
+                await expectEffects(token, maskTag(id), 0, "on the GM's client after the player removed it");
+                await expectPlayerEffects(token, maskTag(id), 0, "after the player removed it");
             },
         },
 
@@ -453,26 +829,43 @@
         },
         {
             name: "Sound: the player hears a looping sound the GM applies",
-            // Visage plays a layer's sounds only on the client that applied the layer. Other
-            // clients only start them when their own canvas is next drawn.
-            knownFailure: { issue: "Other users don't hear a Visage's sounds until their canvas reloads." },
             async run(token, { scene }) {
                 requireAudio();
                 await connectPlayer(scene);
                 const id = await saveVisage(token, 14, { effects: [sound()] });
                 await kit.applyVisage(token, id);
                 await expectSoundPlaying(LOOP_SOUND, "on the GM's client");
-                const heard = await kit.runAsPlayer(
-                    async ({ path, timeout }) => {
-                        const deadline = performance.now() + timeout;
-                        const playing = () => [...(game.audio.playing?.values?.() ?? [])].some((s) => typeof s.src === "string" && s.src.includes(path) && s.playing);
-                        while (!playing() && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 250));
-                        return { playing: playing(), locked: game.audio.locked };
-                    },
-                    { path: LOOP_SOUND, timeout: EFFECT_TIMEOUT_MS },
-                );
-                if (heard.locked) kit.skip("The player's browser hasn't allowed audio to play.");
+                const heard = await playerHears(LOOP_SOUND, true);
                 kit.check(heard.playing, "Expected the player's client to play the sound too.");
+            },
+        },
+        {
+            name: "Sound: the player's copy fades out and stops when the GM removes the layer",
+            async run(token, { scene }) {
+                requireAudio();
+                await connectPlayer(scene);
+                const id = await saveVisage(token, 31, { effects: [sound({ fadeOut: FADE_MS })] });
+                await kit.applyVisage(token, id);
+                kit.check((await playerHears(LOOP_SOUND, true)).playing, "Expected the player's client to play the sound.");
+                await kit.removeVisage(token, id);
+                await kit.sleep(FADE_MS / 3);
+                kit.check((await playerHears(LOOP_SOUND, true, 0)).playing, "Expected the player's sound to still be fading out shortly after the GM removed the layer.");
+                const after = await playerHears(LOOP_SOUND, false, FADE_MS + EFFECT_TIMEOUT_MS);
+                kit.check(!after.playing, "Expected the player's sound to stop once its fade-out ended.");
+            },
+        },
+        {
+            name: "Sound: the player doesn't hear a sound on a token hidden from them",
+            async run(token, { scene }) {
+                requireAudio();
+                await connectPlayer(scene);
+                await token.document.update({ hidden: true });
+                const id = await saveVisage(token, 32, { effects: [sound()] });
+                await kit.applyVisage(token, id);
+                await expectSoundPlaying(LOOP_SOUND, "on the GM's client");
+                await kit.sleep(QUIET_PERIOD_MS);
+                const heard = await playerHears(LOOP_SOUND, false, 0);
+                kit.check(!heard.playing, "Expected the player not to hear a sound on a token hidden from them.");
             },
         },
 
@@ -505,9 +898,6 @@
         },
         {
             name: "Token Magic FX: revert removes Visage's filters and leaves other filters",
-            // Visage's revert reads each filter's id from the top level of the filter entry, but
-            // Token Magic FX keeps it inside the entry, so revert finds none of Visage's filters.
-            knownFailure: { issue: "Revert (and applying with clearStack) leaves Visage's Token Magic FX filters on the token." },
             async run(token) {
                 requireModule(MODULES.tokenMagic);
                 const fx = filter([glow(0xff0000)]);
@@ -515,8 +905,29 @@
                 await addOutsideFilter(token);
                 await kit.applyVisage(token, id);
                 await expectFilters(token, [visageFilterId(id, fx.id)], true, "after applying");
+                const diagnostics = await revertDiagnostics(token);
                 await kit.api().revert(token.id);
-                await expectFilters(token, [visageFilterId(id, fx.id)], false, "after revert");
+                await kit.expectEventually(
+                    `filter ${visageFilterId(id, fx.id)} to be off the token after revert`,
+                    () => !tmfxFilterIds(token).includes(visageFilterId(id, fx.id)),
+                    () => ({ filters: tmfxFilterIds(token), beforeRevert: diagnostics }),
+                    { timeout: EFFECT_TIMEOUT_MS },
+                );
+                kit.check(tmfxFilterIds(token).includes(OUTSIDE_FILTER_ID), `Expected the outside filter to stay; filters: ${kit.describe(tmfxFilterIds(token))}`);
+            },
+        },
+        {
+            name: "Token Magic FX: applying a Visage that clears the stack removes the previous layers' filters",
+            async run(token) {
+                requireModule(MODULES.tokenMagic);
+                const fx = filter([glow(0xff0000)]);
+                const overlay = await saveVisage(token, 27, { effects: [fx] });
+                const identity = await saveVisage(token, 28, { mode: "identity", changes: { texture: { src: IDENTITY_TEXTURE } } });
+                await addOutsideFilter(token);
+                await kit.applyVisage(token, overlay);
+                await expectFilters(token, [visageFilterId(overlay, fx.id)], true, "after applying the overlay");
+                await kit.api().apply(token.id, identity, { clearStack: true });
+                await expectFilters(token, [visageFilterId(overlay, fx.id)], false, "after applying a Visage that clears the stack");
                 kit.check(tmfxFilterIds(token).includes(OUTSIDE_FILTER_ID), `Expected the outside filter to stay; filters: ${kit.describe(tmfxFilterIds(token))}`);
             },
         },

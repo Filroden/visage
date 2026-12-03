@@ -6,7 +6,9 @@
     "pack": "node scripts/pack.mjs",
     "foundry-id": "node scripts/foundry-id.mjs",
     "lint": "eslint .",
+    "pretest": "npm run pack",
     "test": "node tests/run.mjs",
+    "pretest:all": "npm run pack",
     "test:all": "node tests/run.mjs --worlds character-tracker-test-world,pf2e-test,dnd5e-test-world",
     "release-check": "node scripts/release-check.mjs"
   },
