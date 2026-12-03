@@ -1,6 +1,7 @@
 import { VisageUtilities } from "../utils/visage-utilities.js";
 import { VisageComposer } from "../core/visage-composer.js";
 import { VisageSocket } from "../core/visage-socket.js";
+import { VisageDataPaths } from "../core/visage-data-paths.js";
 
 /**
  * The messages this file sends on Visage's socket channel, so the other clients keep a token's
@@ -147,6 +148,11 @@ export class VisageSequencer {
             const path = this._resolveEffectPath(effect.path);
             if (!path || typeof path !== "string") continue;
 
+            // An effect sized by radius with no radius to draw isn't played (see _radiusDiameter)
+            const isRadius = VisageDataPaths.readsRadius(effect);
+            const diameter = isRadius ? this._radiusDiameter(effect) : null;
+            if (isRadius && diameter === null) continue;
+
             const isLoop = effect.loop ?? true;
             const trueDelayMS = (effect.delay || 0) * 1000 + offsetMS;
             const effectScale = effect.scale ?? 1;
@@ -160,7 +166,8 @@ export class VisageSequencer {
                     const sequence = new Sequence();
                     const { anchorX, anchorY, scaleX, scaleY, mirrorX: flipX, mirrorY: flipY } = anticipatedState;
                     const bindRotation = effect.bindRotation ?? true;
-                    const bindToSprite = effect.bindToSprite ?? true;
+                    // A radius is measured from the token's centre, so it doesn't follow the image
+                    const bindToSprite = !isRadius && (effect.bindToSprite ?? true);
 
                     const tScaleX = Math.abs(scaleX ?? 1);
                     const tScaleY = Math.abs(scaleY ?? 1);
@@ -197,7 +204,6 @@ export class VisageSequencer {
                         .attachTo(token, {
                             bindRotation: bindRotation,
                         })
-                        .scaleToObject(effectScale, { considerTokenScale: true })
                         .anchor({ x: 0.5, y: 0.5 })
                         .mirrorX(flipX)
                         .mirrorY(flipY)
@@ -206,6 +212,11 @@ export class VisageSequencer {
                         .belowTokens(effect.zOrder === "below")
                         .name(effectName)
                         .origin(layerId);
+
+                    // A radius is a fixed distance on the scene, so the token's size and image scale
+                    // don't change it; a scale is relative to the token
+                    if (isRadius) seqEffect.size(diameter, { gridUnits: true });
+                    else seqEffect.scaleToObject(effectScale, { considerTokenScale: true });
 
                     if (isRestore) this._playOnThisClientOnly(seqEffect);
 
@@ -243,6 +254,26 @@ export class VisageSequencer {
                 playTask();
             }
         }
+    }
+
+    /**
+     * The diameter, in grid squares, of an effect sized by radius: twice its radius (in the scene's
+     * distance units, measured from the token's centre) divided by the scene's distance per square.
+     * Null when there is no radius to draw, so the effect isn't played: an aura at an invented size
+     * would look real and mislead the table.
+     *
+     * The radius is the one worked out when the layer was applied (see
+     * VisageDataPaths.resolveLayerEffects), so every client draws the same size. A copy of an
+     * effect without one falls back to its typed radius.
+     * @param {Object} effect
+     * @returns {number|null}
+     * @private
+     */
+    static _radiusDiameter(effect) {
+        const radius = effect.resolvedRadius !== undefined ? effect.resolvedRadius : VisageDataPaths.toNumber(effect.radius);
+        const gridDistance = canvas.scene?.grid?.distance;
+        if (!(radius > 0) || !(gridDistance > 0)) return null;
+        return (2 * radius) / gridDistance;
     }
 
     /**
@@ -722,7 +753,9 @@ export class VisageSequencer {
             const effectId = nameParts.length === 2 ? nameParts[1] : null;
 
             const visageEffect = visuals.find((v) => v.id === effectId);
-            const bindToSprite = visageEffect?.bindToSprite ?? true;
+            // As when the effect was played: a radius effect stays centred on the token, and its
+            // size (a scene distance) is left alone
+            const bindToSprite = !VisageDataPaths.readsRadius(visageEffect) && (visageEffect?.bindToSprite ?? true);
 
             let userOffsetX = visageEffect?.offsetX ?? 0;
             let userOffsetY = visageEffect?.offsetY ?? 0;

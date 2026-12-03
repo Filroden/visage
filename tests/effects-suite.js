@@ -12,7 +12,9 @@
  *   origin), end on remove, on revert and on switching identity, honour delays and disabled
  *   effects, follow a layer being switched off and on, leave other Sequencer effects (stored ones
  *   too) and other modules' Sequencer data alone, and aren't duplicated on another client,
- *   including after that client's canvas reloads;
+ *   including after that client's canvas reloads; effects sized by radius are drawn at twice the
+ *   radius in grid squares, follow the scene's distance per square, ignore the token's size, and
+ *   aren't played without a radius;
  * - Visage sounds: looping sounds start and stop with their layer, fade in and out, stop on revert,
  *   and one-shot sounds end by themselves;
  * - Token Magic FX: filters named `visage-<layer>-<effect>-<n>` are added and removed with their
@@ -161,6 +163,26 @@
     function sequencerEffectsOn(token) {
         return Sequencer.EffectManager.getEffects({ object: token }).map((canvasEffect) => ({ name: canvasEffect.data?.name ?? "", origin: canvasEffect.data?.origin ?? null }));
     }
+
+    /**
+     * The size of each of a layer's Sequencer effects on the token: the size Sequencer was given
+     * (for a radius effect, a diameter in grid squares) and the drawn sprite's width in pixels.
+     */
+    const effectSizes = (token, tag) =>
+        Sequencer.EffectManager.getEffects({ object: token })
+            .filter((canvasEffect) => (canvasEffect.data?.name ?? "").startsWith(`${tag}|`))
+            .map((canvasEffect) => ({ size: canvasEffect.data?.size ?? null, spriteWidth: Math.round(canvasEffect.sprite?.width ?? 0) }));
+
+    /** Whether an effect is drawn at a diameter of `squares` grid squares (Sequencer's size, or the sprite, to within 2 pixels). */
+    const hasDiameter = ({ size, spriteWidth }, squares) => (size?.gridUnits === true && Math.abs((size.width ?? 0) - squares) < 0.01) || Math.abs(spriteWidth - squares * canvas.grid.size) <= 2;
+
+    const expectDiameter = (token, tag, squares, when) =>
+        kit.expectEventually(`the effect to be ${squares} squares across ${when}`, () => effectSizes(token, tag).some((info) => hasDiameter(info, squares)), () => ({ effects: effectSizes(token, tag), gridSize: canvas.grid.size, gridDistance: canvas.scene.grid.distance }), {
+            timeout: EFFECT_TIMEOUT_MS,
+        });
+
+    /** An effect sized by a typed radius. */
+    const radiusVisual = (radius) => visual({ sizeMode: "radius", radius });
 
     const effectsTagged = (token, tag) => sequencerEffectsOn(token).filter((e) => e.name.startsWith(`${tag}|`) || e.name === tag);
 
@@ -438,6 +460,51 @@
                     outsideEffects(token).length === 1,
                     `Expected the outside effect to keep playing; observed ${kit.describe(sequencerEffectsOn(token))}. The GM's client recorded: ${kit.describe(readEffectLog())}`,
                 );
+            },
+        },
+        {
+            name: "Sequencer: an effect sized by radius is drawn at twice the radius, and resizing the token doesn't change it",
+            async run(token) {
+                requireModule(MODULES.sequencer);
+                // A radius of two squares' distance gives a circle four squares across
+                const id = await saveVisage(token, 35, { effects: [radiusVisual(2 * canvas.scene.grid.distance)] });
+                await kit.applyVisage(token, id);
+                await expectDiameter(token, maskTag(id), 4, "for a radius of two squares");
+                const size = token.document.width + 1;
+                await token.document.update({ width: size, height: size }, { animate: false });
+                await kit.sleep(QUIET_PERIOD_MS);
+                await expectDiameter(token, maskTag(id), 4, `after the token is resized to ${size}x${size}`);
+            },
+        },
+        {
+            name: "Sequencer: a radius follows the scene's distance per square, including after the canvas reloads",
+            async run(token) {
+                requireModule(MODULES.sequencer);
+                const scene = token.document.parent;
+                const distance = scene.grid.distance;
+                const id = await saveVisage(token, 36, { effects: [radiusVisual(2 * distance)] });
+                await kit.applyVisage(token, id);
+                await expectDiameter(token, maskTag(id), 4, "at the scene's own distance per square");
+
+                // Doubling the distance per square halves the circle; the grid change redraws the
+                // canvas, so this also checks the restored effect
+                onCleanUp(async () => {
+                    await scene.update({ "grid.distance": distance });
+                    await kit.waitForCanvasSettled();
+                });
+                await scene.update({ "grid.distance": distance * 2 });
+                await kit.waitForCanvasSettled();
+                const redrawn = await kit.drawnToken(token.id);
+                await expectDiameter(redrawn, maskTag(id), 2, "with twice the distance per square");
+            },
+        },
+        {
+            name: "Sequencer: an effect sized by radius with no radius isn't played, and the layer's other effects are",
+            async run(token) {
+                requireModule(MODULES.sequencer);
+                const id = await saveVisage(token, 37, { effects: [radiusVisual(null), visual({ path: SECOND_EFFECT_IMAGE })] });
+                await kit.applyVisage(token, id);
+                await expectEffects(token, maskTag(id), 1, "(only the effect sized by scale)");
             },
         },
         {
