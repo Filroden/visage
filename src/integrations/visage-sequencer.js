@@ -720,13 +720,6 @@ export class VisageSequencer {
     }
 
     /**
-     * Seamlessly updates the physical matrix (anchor/flip/offset) of active Sequencer effects
-     * without tearing them down, restarting loops, or interrupting audio.
-     * @param {Token} token - The target token.
-     * @param {string} layerId - The ID of the Visage layer to update.
-     * @param {Object} anticipatedState - The resolved matrix state.
-     */
-    /**
      * Realigns a layer's visual effects to the token's new texture frame (anchor, scale and
      * mirroring), on this client and (through Visage's socket channel) every other. Each client
      * updates only the copies it may update; Sequencer passes those updates on to the others.

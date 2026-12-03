@@ -1,5 +1,4 @@
 import { Visage } from "../../core/visage.js";
-import { VisageData } from "../../data/visage-data.js";
 import { DATA_NAMESPACE } from "../../core/visage-constants.js";
 
 /**
@@ -9,7 +8,11 @@ import { DATA_NAMESPACE } from "../../core/visage-constants.js";
 export class VisageStackController {
     /**
      * Clears all overlays from a token's stack.
-     * Protects the active identity, and prevents players from removing GM-hidden overlays.
+     * Protects the active identity, and keeps every layer whose Visage is hidden from the current
+     * user (for a player, a private global Visage or a local one set to hidden). The visibility
+     * rule is Visage's own, the same one apply, remove, toggleLayer and revert enforce, so "Clear
+     * All" can't drift from what the API allows. A layer whose Visage no longer exists isn't
+     * hidden, so it is cleared.
      */
     static async revertGlobal(tokenId) {
         const token = canvas.tokens.get(tokenId);
@@ -17,25 +20,14 @@ export class VisageStackController {
 
         const currentFormKey = token.document.getFlag(DATA_NAMESPACE, "identity") || "default";
         const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+        const hiddenIds = new Set(Visage._layerIdsHiddenFromUser(token));
 
         const layersToRemove = currentStack.filter((layer) => {
             // 1. Never remove the active Identity
             if (layer.id === currentFormKey || layer.mode === "identity") return false;
 
-            // 2. GMs can remove all remaining overlays
-            if (game.user.isGM) return true;
-
-            // 3. Players cannot remove hidden/private overlays
-            const localDict = VisageData.getLocalDictionary(token.actor);
-            const isLocal = !!localDict[layer.id];
-            const source = VisageData.getVisage(layer.id, token.actor);
-
-            if (source) {
-                if (!isLocal && !source.public) return false;
-                if (isLocal && source.playerVisibility === "hidden") return false;
-            }
-
-            return true;
+            // 2. Keep layers hidden from the current user (always none for a GM)
+            return !hiddenIds.has(layer.id);
         });
 
         // Route removals through the core API to ensure Sequencer/TMFX teardowns fire correctly
