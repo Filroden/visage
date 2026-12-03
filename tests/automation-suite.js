@@ -13,6 +13,8 @@
  *   and true/false values, and the profile's hit points;
  * - the shared path reading used by conditions and effect settings (the number rule, actor and
  *   effect paths, the largest value and the fallback);
+ * - effect values read from game data: a radius read from the effect that triggered the Visage,
+ *   the largest of several, a change refreshing the layer, the typed fallback, and a manual apply;
  * - events: combat, targeting, facing, elevation, global light, darkness, regions, time of day
  *   (including Visage's own calendar settings), weather and visibility (including a token hidden
  *   while the canvas is being drawn);
@@ -39,6 +41,11 @@
 
     /** What the automated overlays change: opacity only, so nothing interacts with size or system links. */
     const MARK_ALPHA = 0.5;
+
+    /** Where the test auras keep their radius, the radius typed into the test Visage, and its image. */
+    const AURA_RADIUS_FLAG = "flags.world.visageTestRadius";
+    const TYPED_RADIUS = 5;
+    const AURA_IMAGE = "icons/svg/aura.svg";
     const LOW_PRIORITY_ALPHA = 0.7;
     const HIGH_PRIORITY_ALPHA = 0.3;
     const EDITED_ALPHA = 0.2;
@@ -193,6 +200,50 @@
             created.push({ id: visage.id, actor });
             await kit.api().Data.save(visage, actor);
         }
+    }
+
+    // ----- Effect values read from game data -----
+
+    /**
+     * A Visage triggered by the fixture's named Active Effect, whose one visual effect is sized by a
+     * radius read from that effect (or typed, as the fallback).
+     */
+    const radiusVisage = (id, { radius = TYPED_RADIUS, radiusPath = `@effect.${AURA_RADIUS_FLAG}` } = {}) =>
+        automatedVisage(id, {
+            changes: { alpha: MARK_ALPHA, effects: [{ id: "VisageTestAura01", type: "visual", label: "Test aura", path: AURA_IMAGE, sizeMode: "radius", radius, radiusPath, loop: true }] },
+            conditions: [{ type: "status", operator: "active", statusId: null, customStatus: FIXTURE_EFFECT_NAME }],
+        });
+
+    /** The radius the applied layer stored for its aura effect (undefined while it isn't applied). */
+    const storedRadius = (token, id) => (token.document.getFlag(MODULE_ID, "activeStack") ?? []).find((layer) => layer.id === id)?.changes?.effects?.[0]?.resolvedRadius;
+
+    /**
+     * The actor's aura effects as the engine sees them: every effect with the aura's name, whether
+     * it is among the actor's applied effects (the list Visage matches against), and its radius.
+     */
+    const auraFacts = (token) => {
+        const applied = new Set(Array.from(token.actor?.appliedEffects ?? []).map((effect) => effect.id));
+        return Array.from(token.actor?.effects ?? [])
+            .filter((effect) => effect.name === FIXTURE_EFFECT_NAME)
+            .map((effect) => ({ id: effect.id, applied: applied.has(effect.id), disabled: effect.disabled, radius: foundry.utils.getProperty(effect, AURA_RADIUS_FLAG) }));
+    };
+
+    const expectStoredRadius = (token, id, expected, when) =>
+        kit.expectEventually(`the stored radius to be ${expected} ${when}`, () => storedRadius(token, id) === expected, () => ({ stored: storedRadius(token, id), stack: stackIds(token), auras: auraFacts(token) }), {
+            timeout: AUTOMATION_TIMEOUT_MS,
+        });
+
+    /** Adds an aura (the fixture's named Active Effect) holding a radius, removed when the scenario ends. */
+    async function addAura(token, radius) {
+        let effect;
+        try {
+            [effect] = await token.actor.createEmbeddedDocuments("ActiveEffect", [{ name: FIXTURE_EFFECT_NAME, img: AURA_IMAGE, [AURA_RADIUS_FLAG]: radius }]);
+        } catch (error) {
+            kit.skip(`The system does not allow Active Effects on this actor (${error.message}).`);
+        }
+        if (!effect) kit.skip("The system did not create the Active Effect.");
+        onCleanUp(() => effect.delete().catch(() => {}));
+        return effect;
     }
 
     async function automateGlobally(visage) {
@@ -995,6 +1046,71 @@
                 await setHidden(token, false);
                 await setHidden(token, true);
                 await expectApplied(token, id, "when the token is hidden again");
+            },
+        },
+
+        // ----- Effect values read from game data -----
+        {
+            name: "Effect values: the radius is read from the effect that triggered the Visage",
+            async run(token) {
+                const id = automationId(48);
+                await automate(token, radiusVisage(id));
+                await addAura(token, 15);
+                await expectApplied(token, id, "when the aura is added");
+                await expectStoredRadius(token, id, 15, "from the aura");
+            },
+        },
+        {
+            name: "Effect values: with several matching effects the largest is used, and the next takes over when it ends",
+            async run(token) {
+                const id = automationId(49);
+                await automate(token, radiusVisage(id));
+                await addAura(token, 15);
+                const larger = await addAura(token, 25);
+                // A system may keep only one effect of a name (RMU allows an aura once), which this
+                // scenario then can't test
+                const auras = auraFacts(token);
+                if (auras.filter((aura) => aura.applied).length < 2) kit.skip(`The system keeps only one effect with the same name: ${kit.describe(auras)}.`);
+                await expectStoredRadius(token, id, 25, "with auras of 15 and 25");
+                await larger.delete();
+                await expectStoredRadius(token, id, 15, "once the larger aura has ended");
+                kit.check(isApplied(token, id), "Expected the Visage to stay applied while the smaller aura remains.");
+            },
+        },
+        {
+            name: "Effect values: changing the effect's value refreshes the applied Visage",
+            async run(token) {
+                const id = automationId(50);
+                await automate(token, radiusVisage(id));
+                const aura = await addAura(token, 15);
+                await expectStoredRadius(token, id, 15, "from the aura");
+                await aura.update({ [AURA_RADIUS_FLAG]: "20" });
+                await expectStoredRadius(token, id, 20, "after the aura's radius changes to the text \"20\"");
+            },
+        },
+        {
+            name: "Effect values: without a usable value the typed radius is used, and with neither none is stored",
+            async run(token) {
+                const typed = automationId(51);
+                const neither = automationId(52);
+                await automate(token, radiusVisage(typed), radiusVisage(neither, { radius: null }));
+                await addAura(token, "wide");
+                await expectStoredRadius(token, typed, TYPED_RADIUS, "when the aura's radius is text that isn't a number");
+                await expectApplied(token, neither, "when the aura is added");
+                kit.check(storedRadius(token, neither) === null, `Expected no radius for a Visage with neither a usable path nor a typed radius; stored ${kit.describe(storedRadius(token, neither))}.`);
+            },
+        },
+        {
+            name: "Effect values: applied by hand, an effect path finds nothing and the typed radius is used",
+            async run(token) {
+                const id = automationId(53);
+                // Saved with its automation off, so only the manual apply puts it on the token
+                const visage = radiusVisage(id);
+                visage.automation.enabled = false;
+                await automate(token, visage);
+                await addAura(token, 15);
+                await kit.applyVisage(token, id);
+                await expectStoredRadius(token, id, TYPED_RADIUS, "when applied by hand");
             },
         },
 
