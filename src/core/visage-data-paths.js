@@ -113,6 +113,54 @@ export class VisageDataPaths {
     }
 
     /**
+     * Gives a layer's copy of each effect the values it reads from game data. Only a visual effect
+     * sized by radius reads anything (its `radius`, and its `radiusPath` if set); the result is
+     * stored on the copy as `resolvedRadius`, or null when neither gives a number, in which case
+     * the effect isn't played. Values are worked out when a layer is applied and kept on the layer,
+     * so every client, and every restore after a canvas reload, uses the same number without
+     * needing the data it came from.
+     * @param {Object[]} effects - The layer's effects. They are not changed: new objects are returned
+     *   for the effects that read values.
+     * @param {Object} context - As for readAll.
+     * @returns {Object[]}
+     */
+    static resolveLayerEffects(effects = [], context = {}) {
+        return effects.map((effect) => (this.readsRadius(effect) ? { ...effect, resolvedRadius: this.resolveEffectRadius(effect, context).number } : effect));
+    }
+
+    /**
+     * Whether any effect would now read a different value from game data than the applied layer
+     * stored for it, meaning the layer needs refreshing (a different effect now matches, or the
+     * value it holds has changed).
+     * @param {Object[]} effects - The Visage's effects, as saved.
+     * @param {Object[]} layerEffects - The applied layer's copies of them.
+     * @param {Object} context - As for readAll.
+     * @returns {boolean}
+     */
+    static layerValuesChanged(effects = [], layerEffects = [], context = {}) {
+        return effects
+            .filter((effect) => this.readsRadius(effect) && !effect.disabled)
+            .some((effect) => {
+                const stored = layerEffects.find((copy) => copy.id === effect.id)?.resolvedRadius ?? null;
+                return this.resolveEffectRadius(effect, context).number !== stored;
+            });
+    }
+
+    /** Whether an effect is a visual effect sized by radius, and so reads its radius from data. */
+    static readsRadius(effect) {
+        return effect?.type === "visual" && effect.sizeMode === "radius";
+    }
+
+    /**
+     * An effect's radius: from its path if that gives a number (the largest, if several matched
+     * effects have one), otherwise its typed radius.
+     * @returns {{number: number|null, source: "path"|"value"|"none", found: Array<*>}}
+     */
+    static resolveEffectRadius(effect, context = {}) {
+        return this.resolveNumber({ value: effect.radius, path: effect.radiusPath }, context);
+    }
+
+    /**
      * The active effects on an actor that match a status condition: an effect whose name, slug or
      * one of its status ids is the condition's status (case ignored, and hyphens in a status id
      * read as spaces, so a typed "dim light" matches "dim-light"). An effect that carries the

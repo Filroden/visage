@@ -362,11 +362,11 @@ export class VisageAutomation {
         const activeStack = token.document.getFlag(MODULE_ID, "activeStack") || [];
 
         // 1. Build the Transition Queue
-        const { queue, refreshSet, metIdentities } = await this._buildTransitionQueue(token, record.visages, activeStack, VisageApi);
+        const { queue, refreshSet, metIdentities, triggeringEffects } = await this._buildTransitionQueue(token, record.visages, activeStack, VisageApi);
 
         // 2. Process Transitions
         await this._processRemovals(token, queue.remove, VisageApi);
-        await this._processApplies(token, queue.apply, refreshSet, VisageApi, metIdentities);
+        await this._processApplies(token, queue.apply, refreshSet, VisageApi, metIdentities, triggeringEffects);
     }
 
     /**
@@ -375,21 +375,27 @@ export class VisageAutomation {
      * Also returns every identity whose conditions are met and which applies on entry, whether or
      * not it is already applied. Choosing between identities needs all of them (see
      * _identityToApply), not only the ones queued to apply.
-     * @returns {Promise<{queue: {apply: Object[], remove: Object[]}, refreshSet: Set<string>, metIdentities: Object[]}>}
+     *
+     * It also returns, for each Visage whose conditions are met, the active effects that triggered
+     * it (see _triggeringEffects). They are passed to apply, for `@effect.` paths to read from, and
+     * an applied Visage is refreshed when the values it reads from them change.
+     * @returns {Promise<{queue: {apply: Object[], remove: Object[]}, refreshSet: Set<string>, metIdentities: Object[], triggeringEffects: Map<string, ActiveEffect[]>}>}
      * @private
      */
     static async _buildTransitionQueue(token, visages, activeStack, VisageApi) {
         const queue = { apply: [], remove: [] };
         const refreshSet = new Set();
         const metIdentities = [];
+        const triggeringEffects = new Map();
 
         for (const visage of visages) {
             const isActive = await VisageApi.isActive(token.id, visage.id);
             const hasMetConditions = this._checkConditions(token.actor, token, visage.automation, visage.updated ?? 0, isActive);
 
             if (hasMetConditions === null) continue;
+            if (hasMetConditions) triggeringEffects.set(visage.id, this._triggeringEffects(token.actor, visage.automation));
 
-            const needsRefresh = isActive && this._checkNeedsRefresh(visage, activeStack);
+            const needsRefresh = isActive && (this._checkNeedsRefresh(visage, activeStack) || this._checkValuesChanged(token, visage, activeStack, triggeringEffects.get(visage.id)));
 
             if (needsRefresh) refreshSet.add(visage.id);
             if (hasMetConditions && this._appliesAsIdentity(visage)) metIdentities.push(visage);
@@ -397,7 +403,38 @@ export class VisageAutomation {
             this._routeToQueue(queue, visage, hasMetConditions, isActive, needsRefresh);
         }
 
-        return { queue, refreshSet, metIdentities };
+        return { queue, refreshSet, metIdentities, triggeringEffects };
+    }
+
+    /**
+     * The active effects that trigger a Visage: those matched by its first enabled status
+     * condition that is looking for an active status and finds one. `@effect.` paths read from
+     * these. Empty when no such condition matches anything (an attribute or event rule, or a
+     * status condition looking for an inactive status).
+     * @param {Actor} actor
+     * @param {Object} automation - The Visage's automation settings.
+     * @returns {ActiveEffect[]}
+     * @private
+     */
+    static _triggeringEffects(actor, automation) {
+        for (const condition of automation?.conditions ?? []) {
+            if (condition.disabled || condition.type !== "status" || condition.operator !== "active") continue;
+            const effects = VisageDataPaths.matchingEffects(actor, condition);
+            if (effects.length > 0) return effects;
+        }
+        return [];
+    }
+
+    /**
+     * Whether an applied Visage's effects would now read different values from game data than
+     * its layer stored (for example, the largest matching aura has ended and a smaller one
+     * remains), so the layer needs refreshing.
+     * @private
+     */
+    static _checkValuesChanged(token, visage, activeStack, triggeringEffects = []) {
+        const activeInstance = activeStack.find((layer) => layer.id === visage.id);
+        if (!activeInstance) return false;
+        return VisageDataPaths.layerValuesChanged(visage.changes?.effects, activeInstance.changes?.effects, { actor: token.actor, effects: triggeringEffects });
     }
 
     /**
@@ -439,12 +476,15 @@ export class VisageAutomation {
      * Processes the apply queue, handling stack priorities, teardowns, and the Highlander Rule.
      * @param {Token} token
      * @param {Object[]} applies - Visages queued to apply.
-     * @param {Set<string>} refreshSet - Ids of applied visages whose data has changed since.
+     * @param {Set<string>} refreshSet - Ids of applied visages whose data, or the values they read
+     *   from game data, have changed since.
      * @param {Object} VisageApi
      * @param {Object[]} metIdentities - Every identity whose conditions are met (see _buildTransitionQueue).
+     * @param {Map<string, ActiveEffect[]>} [triggeringEffects] - The effects that triggered each
+     *   Visage, passed to apply.
      * @private
      */
-    static async _processApplies(token, applies, refreshSet, VisageApi, metIdentities) {
+    static async _processApplies(token, applies, refreshSet, VisageApi, metIdentities, triggeringEffects = new Map()) {
         if (applies.length === 0) return;
 
         const overlays = applies.filter((v) => v.mode !== "identity");
@@ -465,7 +505,7 @@ export class VisageAutomation {
             }
 
             if (needsRefresh || !(await VisageApi.isActive(token.id, visage.id))) {
-                await VisageApi.apply(token.id, visage.id);
+                await VisageApi.apply(token.id, visage.id, { triggeringEffects: triggeringEffects.get(visage.id) ?? [] });
             }
         }
     }

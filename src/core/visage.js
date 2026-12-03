@@ -6,6 +6,7 @@ import { VisageTokenMagic } from "../integrations/visage-tmfx.js";
 import { MODULE_ID, DATA_NAMESPACE } from "./visage-constants.js";
 import { VisageMassEdit } from "../integrations/visage-mass-edit.js";
 import { VisageSocket } from "./visage-socket.js";
+import { VisageDataPaths } from "./visage-data-paths.js";
 
 /**
  * The core API class for the Visage module.
@@ -147,6 +148,9 @@ export class Visage {
      * @param {Token|string} tokenOrId - The target Token object or its ID.
      * @param {string} maskId - The ID of the Visage data to apply.
      * @param {Object} [options={}] - Application options.
+     * @param {ActiveEffect[]} [options.triggeringEffects] - The active effects that made an
+     *   automation apply this Visage. `@effect.` paths in its effect settings read from these;
+     *   without them (a Visage applied by hand) such paths find nothing and the typed values are used.
      * @returns {Promise<boolean>} True if application was successful, false otherwise.
      */
     static async apply(tokenOrId, maskId, options = {}) {
@@ -179,6 +183,7 @@ export class Visage {
         // Wrap the read/modify/write cycle in the queue
         return this._queueTask(token.id, async () => {
             const layer = await VisageData.toLayer(data, source);
+            layer.changes.effects = this._resolveLayerEffects(token, layer, options.triggeringEffects);
 
             // Re-read the stack inside the queue so it is guaranteed to be fresh!
             const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
@@ -217,6 +222,27 @@ export class Visage {
     // ==========================================
     // APPLY HELPER METHODS
     // ==========================================
+
+    /**
+     * Works out the values a layer's effects read from game data (see
+     * VisageDataPaths.resolveLayerEffects), and says in the console when an effect's path gave no
+     * usable number, so a GM can see why an effect has its typed size or isn't playing.
+     * @returns {Object[]} The layer's effects, with their values.
+     * @private
+     */
+    static _resolveLayerEffects(token, layer, triggeringEffects = []) {
+        const context = { actor: token.actor, effects: triggeringEffects };
+        const effects = VisageDataPaths.resolveLayerEffects(layer.changes.effects, context);
+        for (const effect of effects) {
+            if (!VisageDataPaths.readsRadius(effect) || effect.disabled) continue;
+            const { source, found } = VisageDataPaths.resolveEffectRadius(effect, context);
+            if (source === "path" || (source === "value" && !effect.radiusPath)) continue;
+            const outcome = source === "value" ? `using its radius of ${effect.radius}` : "so it won't play";
+            const read = effect.radiusPath ? `${effect.radiusPath} gave ${found.length ? JSON.stringify(found) : "nothing"}` : "it has no radius";
+            console.warn(`Visage | "${layer.label}" on ${token.name}: effect "${effect.label}": ${read}, ${outcome}.`);
+        }
+        return effects;
+    }
 
     /**
      * Retrieves and validates Visage data, enforcing GM permissions for private globals.
