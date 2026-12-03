@@ -27,5 +27,8 @@
     "VISAGE.Dialog.SanitizeWorld.Title": "Sanitise ALL Token Lights",
 
     "_comment": "Updated to v5.5.1",
-    "VISAGE.Editor.Sections.Colors": "Colours"
+    "VISAGE.Editor.Sections.Colors": "Colours",
+
+    "_comment_V5_14_KEYS": "--- V5.14 KEYS ---",
+    "VISAGE.Editor.Effects.RadiusHint": "Measured from the token's centre, in the scene's units. The path is used when it gives a number; otherwise the radius above. When several effects match, the largest radius is used. The preview assumes 5 units per square, and its dashed ring shows the radius."
 }

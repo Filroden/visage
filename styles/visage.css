@@ -4678,6 +4678,24 @@ button.visage-tool-icon {
     flex: 0 0 auto;
 }
 
+/* Where the values are read from (shown to fields that can read from an effect or the actor) */
+.visage-attribute-picker-content .visage-picker-source {
+    display: flex;
+    flex-direction: column;
+    gap: var(--visage-space-s);
+    flex: 0 0 auto;
+}
+
+.visage-attribute-picker-content .visage-picker-source select {
+    width: 100%;
+}
+
+.visage-attribute-picker-content .visage-picker-sample {
+    margin: 0;
+    font-size: var(--visage-font-size-xs);
+    color: var(--visage-text-muted);
+}
+
 .visage-attribute-picker-content .search-bar input {
     box-sizing: border-box;
     width: 100%;
@@ -4722,6 +4740,11 @@ button.visage-tool-icon {
     padding: var(--visage-space-xs) var(--visage-space-s);
     cursor: pointer;
     transition: all 0.1s ease;
+}
+
+.visage-attribute-list .attribute-item[hidden],
+.visage-attribute-list .empty-state[hidden] {
+    display: none;
 }
 
 .visage-attribute-list .attribute-item:hover {

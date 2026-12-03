@@ -1,4 +1,51 @@
 <div class="visage-attribute-picker-content">
+    {{! Where values are read from: shown only to a field that can read from more than one place.
+        Changing either control re-renders the list. }}
+    {{#if hasSources}}
+        <div class="visage-picker-source">
+            <div class="visage-mode-toggle">
+                {{#each sourceOptions}}
+                    <input
+                        type="radio"
+                        name="pickerSource"
+                        id="visage-picker-source-{{this.value}}"
+                        value="{{this.value}}"
+                        {{#if this.isChecked}}checked{{/if}}
+                    />
+                    <label
+                        class="{{#if @first}}visage-btn-first{{else}}visage-btn-second{{/if}}"
+                        for="visage-picker-source-{{this.value}}"
+                    >{{this.label}}</label>
+                {{/each}}
+            </div>
+
+            {{#if showEffects}}
+                <select
+                    name="pickerEffect"
+                    aria-label="{{localize 'VISAGE.AttributePicker.Effect'}}"
+                >
+                    {{#each effectOptions}}
+                        <option
+                            value="{{this.uuid}}"
+                            {{#if this.isSelected}}selected{{/if}}
+                        >{{this.label}}</option>
+                    {{/each}}
+                </select>
+            {{/if}}
+
+            {{#if sampleText}}
+                <p class="visage-picker-sample">{{sampleText}}</p>
+            {{/if}}
+
+            {{#if conditionWarning}}
+                <p class="visage-reading warning">
+                    <i class="visage-icon warning"></i>
+                    <span class="visage-reading-text">{{conditionWarning}}</span>
+                </p>
+            {{/if}}
+        </div>
+    {{/if}}
+
     <div class="search-bar">
         <i class="visage-icon search"></i>
         <input
@@ -12,15 +59,12 @@
 
     <div class="visage-attribute-list visage-scrollable">
         {{#if isEmpty}}
-            <div class="empty-state">{{localize
-                    "VISAGE.AttributePicker.Empty"
-                }}</div>
+            <div class="empty-state">{{emptyText}}</div>
         {{else}}
             {{! This hidden div is used by the JS live-search }}
-            <div
-                class="empty-state empty-state-dynamic"
-                style="display: none;"
-            >{{localize "VISAGE.AttributePicker.Empty"}}</div>
+            <div class="empty-state empty-state-dynamic" hidden>{{localize
+                    "VISAGE.AttributePicker.Empty"
+                }}</div>
 
             {{#each attributes}}
                 <div

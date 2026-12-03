@@ -297,8 +297,17 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     _onCanvasSelectionChanged() {
         if (!this.rendered) return;
         this._refreshCopyButtons();
+        this._refreshRadiusSample();
+    }
+
+    /**
+     * Brings everything that depends on the radius sample (see _radiusSample) up to date, without
+     * a re-render: the reading line, and the preview when an effect is sized by radius (the
+     * preview redraw also brings the art fit line up to date, see _updatePreview).
+     * @private
+     */
+    _refreshRadiusSample() {
         this._refreshRadiusReading();
-        // The preview redraw also brings the art fit line up to date (see _updatePreview)
         if (this._effects?.some((effect) => VisageDataPaths.readsRadius(effect))) this._updatePreview();
     }
 
@@ -768,12 +777,21 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     _radiusSample() {
         const actor = canvas.tokens?.controlled?.[0]?.actor ?? this.actor ?? null;
         if (!actor) return null;
-        for (const condition of this._automationData?.conditions ?? []) {
-            if (condition.disabled || condition.type !== "status" || condition.operator !== "active") continue;
+        for (const condition of this._statusConditions()) {
             const effects = VisageDataPaths.matchingEffects(actor, condition);
             if (effects.length > 0) return { actor, effects };
         }
         return { actor, effects: [] };
+    }
+
+    /**
+     * This Visage's enabled "status is active" conditions: the ones that can trigger it with an
+     * active effect, and so supply the effects an `@effect.` path reads from.
+     * @returns {Object[]}
+     * @private
+     */
+    _statusConditions() {
+        return (this._automationData?.conditions ?? []).filter((condition) => !condition.disabled && condition.type === "status" && condition.operator === "active");
     }
 
     /**
@@ -808,7 +826,21 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
         const instead = t(radius === null ? "WontPlay" : "UsesRadius");
         if (found.length > 0) return warning(`${t("WrongType")} ${instead}`);
-        return warning(`${t(fromEffects ? "NotFoundEffect" : "NotFoundActor", { actor: sample.actor.name })} ${instead}`);
+        return warning(`${t(this._notFoundKey(fromEffects, sample), { actor: sample.actor.name })} ${instead}`);
+    }
+
+    /**
+     * Why a path found nothing on the sample. For an `@effect.` path there are three reasons, each
+     * with a different fix: the Visage has no status condition (so nothing triggers it, and no
+     * effect is ever read from), the sample has no effect the condition matches, or the matched
+     * effects don't hold the path.
+     * @private
+     */
+    _notFoundKey(fromEffects, sample) {
+        if (!fromEffects) return "NotFoundActor";
+        if (this._statusConditions().length === 0) return "NoStatusCondition";
+        if (sample.effects.length === 0) return "NoMatchingEffect";
+        return "NotFoundEffect";
     }
 
     /**
@@ -1937,6 +1969,10 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
         this._editorView = view;
         this._applyEditorView();
+
+        // Switching views doesn't re-render, but a status condition added or changed in
+        // Automation changes the effects a radius path reads from
+        if (view === EDITOR_VIEWS.DESIGN) this._refreshRadiusSample();
     }
 
     /**
@@ -2091,44 +2127,28 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         this.render();
     }
 
+    /**
+     * Opens the attribute picker for the path field named by the button's data-target (the
+     * automation's attribute condition by default). A button can also say where its field reads
+     * from (data-sources, such as "effect,actor") and which type of value it needs
+     * (data-value-type); without them the picker lists the actor's system data as before.
+     */
     _onOpenAttributePicker(event, target) {
-        // --- 1. Find a Reference Actor ---
-        let referenceActor = this.actor; // Works perfectly for Local Editor
+        const sources = (target.dataset.sources ?? "").split(",").filter(Boolean);
+        const sample = sources.length > 0 ? this._radiusSample() : null;
+        const referenceActor = sample?.actor ?? this._attributeReferenceActor();
+        if (!referenceActor) return;
 
-        if (!referenceActor) {
-            // Fallback A: The currently selected token on the canvas
-            referenceActor = canvas.tokens.controlled[0]?.actor;
-        }
-        if (!referenceActor) {
-            // Fallback B: The first player-owned character in the world
-            referenceActor = game.actors.find((a) => a.hasPlayerOwner);
-        }
-        if (!referenceActor) {
-            // Fallback C: Literally any actor in the world directory
-            referenceActor = game.actors.contents[0];
-        }
-
-        // If the world is completely empty, we must abort.
-        if (!referenceActor) {
-            return ui.notifications.warn(game.i18n.localize("VISAGE.Notifications.Error.NoActorForAttributes"));
-        }
-
-        // If we used a fallback (Global Editor), politely inform the GM
-        if (!this.actor) {
-            ui.notifications.info(
-                game.i18n.format("VISAGE.Notifications.AttributeProxy", {
-                    name: referenceActor.name,
-                }),
-            );
-        }
-
-        // --- 2. Launch the Picker ---
         // Determine which input field to fill (defaults to inspector.path if none provided)
         const targetInputName = target.dataset.target || "inspector.path";
 
         new VisageAttributePicker({
             actor: referenceActor,
             isLocal: this.isLocal,
+            sources,
+            valueType: target.dataset.valueType,
+            preferredEffects: sample?.effects ?? [],
+            hasStatusCondition: this._statusConditions().length > 0,
             onSelect: (path) => {
                 const pathInput = this.element.querySelector(`input[name="${targetInputName}"]`);
                 if (pathInput) {
@@ -2138,6 +2158,26 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
                 }
             },
         }).render(true);
+    }
+
+    /**
+     * The actor whose values the attribute picker lists when there's no better sample: the Visage's
+     * own actor, otherwise the selected token's, a player's character, or any actor (the GM is told
+     * which stands in). Null, with a warning, in a world with no actors.
+     * @returns {Actor|null}
+     * @private
+     */
+    _attributeReferenceActor() {
+        if (this.actor) return this.actor;
+
+        const referenceActor = canvas.tokens.controlled[0]?.actor ?? game.actors.find((a) => a.hasPlayerOwner) ?? game.actors.contents[0];
+        if (!referenceActor) {
+            ui.notifications.warn(game.i18n.localize("VISAGE.Notifications.Error.NoActorForAttributes"));
+            return null;
+        }
+
+        ui.notifications.info(game.i18n.format("VISAGE.Notifications.AttributeProxy", { name: referenceActor.name }));
+        return referenceActor;
     }
 
     _onToggleCondition(event, target) {

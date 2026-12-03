@@ -306,7 +306,7 @@
                         <label for="effect-radius-path-{{@root.appId}}">{{localize "VISAGE.Editor.Effects.RadiusPath"}}</label>
                         <div class="visage-form-fields">
                             <input type="text" id="effect-radius-path-{{@root.appId}}" name="effectRadiusPath" value="{{inspector.radiusPath}}" placeholder="{{localize 'VISAGE.Editor.Effects.RadiusPathPlaceholder'}}" class="visage-path-input {{#if inspector.radiusMissing}}visage-input-warning{{/if}}" spellcheck="false">
-                            <button type="button" data-action="openAttributePicker" data-target="effectRadiusPath" data-tooltip="{{localize 'VISAGE.Editor.Effects.ChooseValue'}}" aria-label="{{localize 'VISAGE.Editor.Effects.ChooseValue'}}">
+                            <button type="button" data-action="openAttributePicker" data-target="effectRadiusPath" data-sources="effect,actor" data-value-type="number" data-tooltip="{{localize 'VISAGE.Editor.Effects.ChooseValue'}}" aria-label="{{localize 'VISAGE.Editor.Effects.ChooseValue'}}">
                                 <i class="visage-icon attribute-picker"></i>
                             </button>
                         </div>

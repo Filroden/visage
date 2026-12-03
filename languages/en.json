@@ -738,7 +738,7 @@
     "VISAGE.Editor.Effects.SceneUnits": "scene units",
     "VISAGE.Editor.Effects.RadiusPathPlaceholder": "@effect.… or @actor.…",
     "VISAGE.Editor.Effects.ChooseValue": "Choose a value",
-    "VISAGE.Editor.Effects.RadiusHint": "Measured from the token's centre, in the scene's units. The path is used when it gives a number; otherwise the radius above. When several effects match, the largest radius is used. The preview assumes 5 units per square, and its dashed ring shows the radius.",
+    "VISAGE.Editor.Effects.RadiusHint": "Measured from the token's center, in the scene's units. The path is used when it gives a number; otherwise the radius above. When several effects match, the largest radius is used. The preview assumes 5 units per square, and its dashed ring shows the radius.",
     "VISAGE.Editor.Effects.BindToSpriteRadius": "\"Bind to Sprite\" doesn't apply to a radius: its size doesn't follow the token's image.",
     "VISAGE.Editor.Effects.NoRadiusWarning": "This effect has no radius or path, so it won't play.",
     "VISAGE.Editor.Effects.Reading.FromActor": "Reads as {value}, from {actor}.",
@@ -757,5 +757,16 @@
     "VISAGE.Editor.Effects.ArtFit.Measured": "The art reaches {percent}% of the way to its frame's edge, and is scaled to fit.",
     "VISAGE.Editor.Effects.ArtFit.OneOf": "This path has {count} files: each token is given one of them, measured when the effect is applied.",
     "VISAGE.Editor.Effects.ArtFit.Failed": "The art couldn't be measured, so its frame's edge sits on the radius.",
-    "VISAGE.Editor.Effects.ArtFit.FilePattern": "Art picked by a file pattern can't be measured, so its frame's edge sits on the radius."
+    "VISAGE.Editor.Effects.ArtFit.FilePattern": "Art picked by a file pattern can't be measured, so its frame's edge sits on the radius.",
+    "VISAGE.AttributePicker.Source.effect": "Triggering effect",
+    "VISAGE.AttributePicker.Source.actor": "Actor",
+    "VISAGE.AttributePicker.Effect": "Effect to browse",
+    "VISAGE.AttributePicker.EffectMatches": "{name} (matches this Visage's status condition)",
+    "VISAGE.AttributePicker.NoEffects": "{actor} has no active effects to browse.",
+    "VISAGE.AttributePicker.FromEffect": "Values from {effect} on {actor}. The path you choose is read from whichever effect triggers this Visage.",
+    "VISAGE.AttributePicker.FromActor": "Values from {actor}.",
+    "VISAGE.AttributePicker.NumbersOnly": "Only numbers are listed.",
+    "VISAGE.Editor.Effects.Reading.NoStatusCondition": "An @effect path reads from the effect that triggers this Visage, but it has no status condition yet. Add one in Automation.",
+    "VISAGE.Editor.Effects.Reading.NoMatchingEffect": "{actor} has no effect that matches this Visage's status condition.",
+    "VISAGE.AttributePicker.NoStatusCondition": "This Visage has no status condition yet, so no effect triggers it and an @effect path can't be read. Add one in Automation."
 }
