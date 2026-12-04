@@ -10,11 +10,17 @@ import { VisageDataPaths } from "./visage-data-paths.js";
 import { VisageArtFit } from "../integrations/visage-art-fit.js";
 import { VisageVisibility } from "./visage-visibility.js";
 import { VisageStackWriter } from "./visage-stack-writer.js";
+import { VisageStackOps } from "./visage-stack-ops.js";
 
 /**
  * The core API class for the Visage module.
  * Manages the application, removal, and restoration of visual modifications (Visages) on tokens.
  * Acts as the central controller orchestrating Data, Composer, and Sequencer components.
+ *
+ * Every change to a token's stack is written by VisageStackWriter, which sends it to the active
+ * GM's client when this client isn't that one. Building the change, checking what the user may
+ * do, and playing and stopping effects, sounds, macros and Token Magic FX filters all happen here,
+ * on the client that made the change, before or after the write.
  */
 export class Visage {
     static sequencerReady = false;
@@ -185,18 +191,23 @@ export class Visage {
             }
         }
 
-        // Wrap the read/modify/write cycle in the queue
+        // Queued, so this client's own changes to the token play and write one after another
         return this._queueTask(token.id, async () => {
             const layer = await VisageData.toLayer(data, source);
             layer.changes.effects = await this._resolveLayerEffects(token, layer, options.triggeringEffects);
+            const change = { layer, switchIdentity, clearStack };
+            const isBase = switchIdentity || clearStack;
 
-            // Re-read the stack inside the queue so it is guaranteed to be fresh!
+            // 1. The stack this client expects. The writer makes the change to the token's stack as
+            // it is when the change is written, which can hold a change from another client that
+            // hasn't reached this one yet; the effects are realigned to the written stack after.
             const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+            const currentIdentity = token.document.getFlag(DATA_NAMESPACE, "identity") ?? null;
+            const { stack } = VisageStackOps.apply({ stack: currentStack, identity: currentIdentity }, change);
 
-            // 2. Compute Stack and Data Deltas
-            const { stack, updateFlags } = await this._prepareApplyStack(token, layer, { switchIdentity, clearStack }, currentStack);
-            const { originalState, anticipatedState, matrixChanged } = this._evaluateMatrixDiff(token.document, currentStack, stack);
-            const targetPortrait = VisageComposer.resolvePortrait(stack, originalState, token.actor?.img);
+            // 2. Tear down what the new layer replaces, then work out the token's new frame
+            await this._applyTeardown(token, layer, change, currentStack);
+            const { anticipatedState, matrixChanged } = this._evaluateMatrixDiff(token.document, currentStack, stack);
 
             // 3. Compute Timing Anchors
             const activeEffects = layer.changes.effects.filter((e) => !e.disabled);
@@ -204,22 +215,24 @@ export class Visage {
             const offsetMS = Math.abs(minDelaySeconds) * 1000;
 
             // 4. Orchestrate Subsystems
-            this._runVisualFX(token, layer, stack, matrixChanged, anticipatedState, switchIdentity || clearStack);
+            this._runVisualFX(token, layer, stack, matrixChanged, anticipatedState, isBase);
             this._runMacros(token, data, offsetMS, activeEffects);
             this._runTMFX(token, layer.id, offsetMS, activeEffects);
 
-            // 5. Execute Core Data Update
-            const executeDataUpdate = async () => {
-                await this._runDataUpdate(token, updateFlags, targetPortrait);
-                Hooks.callAll("visageApplied", token, data);
-            };
-
             if (offsetMS > 0) {
-                // Pause the queue so the pre-effect can play before the DB is written
+                // Pause the queue so the pre-effect can play before the stack is written
                 await new Promise((resolve) => setTimeout(resolve, offsetMS));
             }
 
-            await executeDataUpdate();
+            // 5. Write the change (on the active GM's client, if this isn't it)
+            const result = await VisageStackWriter.change(token.document, "apply", change);
+            if (!result.ok) {
+                await this._stopRefusedLayer(token, layer, isBase);
+                return false;
+            }
+
+            this._realignToWrittenStack(token, stack, result.stack);
+            Hooks.callAll("visageApplied", token, data);
             return true;
         });
     }
@@ -297,36 +310,54 @@ export class Visage {
     }
 
     /**
-     * Safely handles tearing down old layers and inserting the new one.
+     * Ends the effects and filters of whatever the new layer replaces: every layer when the
+     * stack is cleared, the current identity when switching identity, and the layer's own earlier
+     * copy when the Visage is already applied. The stack itself is changed by the writer.
      * @private
      */
-    static async _prepareApplyStack(token, layer, options, currentStack) {
-        let stack = foundry.utils.deepClone(currentStack);
-        const updateFlags = {};
+    static async _applyTeardown(token, layer, { switchIdentity, clearStack }, currentStack) {
+        let remaining = currentStack;
+        if (clearStack) remaining = await this._handleClearStackTeardown(token);
+        else if (switchIdentity) remaining = await this._handleSwitchIdentityTeardown(token, currentStack);
 
-        // 1. Execute required teardowns
-        if (options.clearStack) {
-            stack = await this._handleClearStackTeardown(token);
-            updateFlags[`flags.${DATA_NAMESPACE}.identity`] = layer.id;
-        } else if (options.switchIdentity) {
-            stack = await this._handleSwitchIdentityTeardown(token, stack);
-            updateFlags[`flags.${DATA_NAMESPACE}.identity`] = layer.id;
-        }
-
-        // 2. Wipe old TMFX state if overwriting an existing Visage with the exact same ID
-        const overwrittenLayer = stack.find((l) => l.id === layer.id);
+        // Wipe old TMFX state if overwriting an existing Visage with the exact same ID
+        const overwrittenLayer = remaining.find((l) => l.id === layer.id);
         if (overwrittenLayer && VisageTokenMagic.isActive) {
             await VisageTokenMagic.removeLayer(token, overwrittenLayer);
         }
+    }
 
-        // 3. Inject the new layer
-        stack = stack.filter((l) => l.id !== layer.id);
-        if (options.switchIdentity) stack.unshift(layer);
-        else stack.push(layer);
+    /**
+     * Stops the effects and filters of a layer the writer refused to add. Its effects have
+     * already started (they play before the write, so a pre-effect can lead), so without this
+     * they would keep playing for a layer that isn't on the token. The writer only refuses what
+     * this client's own checks allow when the two clients disagree about what the user may do
+     * (for example, a Visage hidden from players a moment ago), so this is rare. A macro the
+     * layer ran, and layers the teardown ended, are not brought back.
+     * @private
+     */
+    static async _stopRefusedLayer(token, layer, isBase) {
+        await VisageSequencer.remove(token, layer.id, isBase);
+        if (VisageTokenMagic.isActive) await VisageTokenMagic.removeLayer(token, layer);
+    }
 
-        updateFlags[`flags.${DATA_NAMESPACE}.activeStack`] = stack;
+    /**
+     * Realigns the token's effects when the stack the writer wrote isn't the one this client
+     * expected (a change from another client reached the token first), so they follow the
+     * token's actual frame (anchor, scale and mirroring).
+     * @param {Token} token
+     * @param {Object[]} expectedStack - The stack this client worked out and lined the effects up with.
+     * @param {Object[]} writtenStack - The stack the writer wrote.
+     * @private
+     */
+    static _realignToWrittenStack(token, expectedStack, writtenStack) {
+        if (!writtenStack?.length || sameLayers(expectedStack, writtenStack)) return;
 
-        return { stack, updateFlags };
+        const { anticipatedState, matrixChanged } = this._evaluateMatrixDiff(token.document, expectedStack, writtenStack);
+        if (!matrixChanged) return;
+        for (const layer of writtenStack) {
+            if (!layer.disabled) VisageSequencer.refreshMatrix(token, layer.id, anticipatedState);
+        }
     }
 
     /**
@@ -366,15 +397,6 @@ export class Visage {
             }
         }
         await VisageSequencer.apply(token, layer, isBase, false, anticipatedState);
-    }
-
-    static async _runDataUpdate(token, updateFlags, targetPortrait) {
-        await token.document.update(updateFlags);
-        await VisageComposer.compose(token);
-
-        if (targetPortrait && token.actor && token.actor.img !== targetPortrait) {
-            await token.actor.update({ img: targetPortrait });
-        }
     }
 
     static _runMacros(token, data, offsetMS, activeFX) {
@@ -433,27 +455,14 @@ export class Visage {
         }
 
         return this._queueTask(token.id, async () => {
-            const currentIdentity = token.document.getFlag(DATA_NAMESPACE, "identity");
             const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
 
-            // Safely extract the target from the stack
-            const stack = foundry.utils.deepClone(currentStack).filter((l) => l.id !== maskId);
-            if (stack.length === currentStack.length) return false; // Exit if nothing was actually removed
+            // The writer removes the layer from the token's current stack (and restores the
+            // portrait); this client then stops its effects and filters
+            const result = await VisageStackWriter.change(token.document, "remove", { layerId: maskId });
+            if (!result.ok || !result.changed) return false;
 
-            // 1. Calculate Deltas & Flags
-            const { originalState, anticipatedState, matrixChanged } = this._evaluateMatrixDiff(token.document, currentStack, stack);
-            const updateFlags = this._buildRemovalFlags(maskId, currentIdentity, stack);
-
-            // 2. Update Core Data
-            await token.document.update(updateFlags);
-            await VisageComposer.compose(token);
-
-            // 3. Tear down Visual/Shader Subsystems & Restore UI
-            await this._stopRemovedVisualFX(token, maskId, currentIdentity === maskId, matrixChanged, stack, anticipatedState);
-            await this._stopRemovedTMFX(token, maskId, currentStack);
-            await this._restorePortraitAfterRemoval(token, stack, originalState);
-
-            Hooks.callAll("visageRemoved", token, maskId);
+            await this._stopRemovedLayers(token, result, currentStack);
             return true;
         });
     }
@@ -463,38 +472,32 @@ export class Visage {
     // ==========================================
 
     /**
-     * Builds the V14 deletion flags for removing a Visage.
+     * After the writer has removed layers: stops each removed layer's effects and filters, fires
+     * visageRemoved for it, and realigns the layers that are left if the token's frame changed.
+     *
+     * The frame is compared after the write, from the token's own data, so it only runs while
+     * layers are left: removing the last layer also clears the token's original state, and with no
+     * layers there is nothing to realign.
+     * @param {Token} token
+     * @param {import("./visage-stack-writer.js").StackResult} result - The writer's result.
+     * @param {Object[]} previousStack - This client's copy of the stack before the change, for the
+     *   removed layers' Token Magic FX filters.
      * @private
      */
-    static _buildRemovalFlags(maskId, currentIdentity, stack) {
-        const updateFlags = {};
-
-        // Use V14 explicit deletion operators for atomic batch updates
-        if (currentIdentity === maskId) {
-            updateFlags[`flags.${DATA_NAMESPACE}.identity`] = new foundry.data.operators.ForcedDeletion();
+    static async _stopRemovedLayers(token, result, previousStack) {
+        for (const layerId of result.removedIds) {
+            await VisageSequencer.remove(token, layerId, layerId === result.previousIdentity);
+            await this._stopRemovedTMFX(token, layerId, previousStack);
+            Hooks.callAll("visageRemoved", token, layerId);
         }
 
-        if (stack.length === 0) {
-            updateFlags[`flags.${DATA_NAMESPACE}.activeStack`] = new foundry.data.operators.ForcedDeletion();
-        } else {
-            updateFlags[`flags.${DATA_NAMESPACE}.activeStack`] = stack;
-        }
+        const survivors = result.stack ?? [];
+        if (survivors.length === 0) return;
 
-        return updateFlags;
-    }
-
-    /**
-     * Halts Sequencer animations for a removed layer and realigns survivors.
-     * @private
-     */
-    static async _stopRemovedVisualFX(token, maskId, isBase, matrixChanged, stack, anticipatedState) {
-        await VisageSequencer.remove(token, maskId, isBase);
-
-        // Re-align survivors if the underlying physical frame changed
-        if (matrixChanged && stack.length > 0) {
-            for (const activeLayer of stack) {
-                VisageSequencer.refreshMatrix(token, activeLayer.id, anticipatedState);
-            }
+        const { anticipatedState, matrixChanged } = this._evaluateMatrixDiff(token.document, previousStack, survivors);
+        if (!matrixChanged) return;
+        for (const layer of survivors) {
+            VisageSequencer.refreshMatrix(token, layer.id, anticipatedState);
         }
     }
 
@@ -510,25 +513,16 @@ export class Visage {
     }
 
     /**
-     * Restores the actor's portrait if necessary after removal.
-     * @private
-     */
-    static async _restorePortraitAfterRemoval(token, stack, originalState) {
-        if (!token.actor) return;
-
-        const targetPortrait = VisageComposer.resolvePortrait(stack, originalState, originalState?.portrait);
-        if (targetPortrait && token.actor.img !== targetPortrait) {
-            await token.actor.update({ img: targetPortrait });
-        }
-    }
-
-    /**
      * Reverts a token to its original, default state.
      * Removes all active Visage stacks and visual effects.
      *
-     * For a player, Visages hidden from them (applied by the GM) stay: see _revertAroundHidden.
-     * * @param {Token|string} tokenOrId - The target Token object or its ID.
-     * @returns {Promise<boolean>} True if successful.
+     * For a player, Visages hidden from them (applied by the GM) stay, as the Selector's "Clear
+     * All" keeps them: the writer removes every other layer in one write, and this client stops
+     * their effects and fires visageRemoved for each. Without that, a player's revert (for example
+     * from a macro) would clear Visages the GM applied and hid from them, which remove and
+     * toggleLayer refuse. visageReverted fires only when the token is back to its original state.
+     * @param {Token|string} tokenOrId - The target Token object or its ID.
+     * @returns {Promise<boolean>} True if anything was reverted or removed.
      */
     static async revert(tokenOrId) {
         if (!game.user.isGM && game.settings.get(MODULE_ID, "gmOnlyMode")) return false;
@@ -536,12 +530,16 @@ export class Visage {
         const token = typeof tokenOrId === "string" ? canvas.tokens.get(tokenOrId) : tokenOrId;
         if (!token) return;
 
-        const hiddenIds = VisageVisibility.hiddenLayerIds(token.actor, token.document.getFlag(DATA_NAMESPACE, "activeStack") || []);
-        if (hiddenIds.length > 0) return this._revertAroundHidden(token, hiddenIds);
-
         return this._queueTask(token.id, async () => {
-            const flags = token.document.flags[MODULE_ID] || {};
-            const originalPortrait = flags.originalState?.portrait;
+            const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+
+            // The writer reverts the token's data and portrait; this client then stops the effects
+            const result = await VisageStackWriter.change(token.document, "revert");
+            if (!result.ok) return false;
+            if (!result.reverted) {
+                await this._stopRemovedLayers(token, result, currentStack);
+                return result.removedIds.length > 0;
+            }
 
             // Remove all Sequencer effects
             await VisageSequencer.revert(token);
@@ -549,42 +547,9 @@ export class Visage {
             // Remove all Visage-owned TMFX filters
             if (VisageTokenMagic.isActive) await VisageTokenMagic.revert(token);
 
-            // Revert Token Data (Composer wipes flags here)
-            await VisageComposer.revertToDefault(token.document);
-
-            // Revert Actor Portrait (using cached value)
-            if (token.actor && originalPortrait && token.actor.img !== originalPortrait) {
-                await token.actor.update({ img: originalPortrait });
-            }
-
             Hooks.callAll("visageReverted", token);
+            return true;
         });
-    }
-
-    /**
-     * A player's revert while Visages hidden from them are active: removes every other layer and
-     * keeps the hidden ones, as the Selector's "Clear All" does. Without this, a player's revert
-     * (for example from a macro) would clear Visages the GM applied and hid from them, which
-     * remove and toggleLayer refuse.
-     *
-     * Each layer goes through remove, so its effects, filters and portrait are torn down as usual.
-     * This runs outside the token's task queue on purpose: remove queues its own work on that
-     * queue, so calling it from inside a queued task would wait on itself forever. The
-     * visageReverted hook doesn't fire, as the token isn't back to its original state.
-     * @param {Token} token
-     * @param {string[]} hiddenIds - Layers to keep.
-     * @returns {Promise<boolean>} True if any layer was removed.
-     * @private
-     */
-    static async _revertAroundHidden(token, hiddenIds) {
-        const stack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
-        const removable = stack.filter((layer) => !hiddenIds.includes(layer.id));
-
-        let removedAny = false;
-        for (const layer of removable) {
-            if (await this.remove(token, layer.id)) removedAny = true;
-        }
-        return removedAny;
     }
 
     /**
@@ -668,8 +633,14 @@ export class Visage {
     /**
      * Toggles the visibility of a specific layer in the stack.
      * This triggers a "Loud Update" (plays effects if turning ON).
+     *
+     * On or off is decided from this client's copy of the stack, and the writer is told which
+     * (rather than to flip it), so two users switching the same layer at once both get what they
+     * asked for. If the writer finds the layer already in that state, another client has already
+     * started or stopped its effects, so nothing more happens here.
      * @param {Token|string} tokenOrId
      * @param {string} layerId
+     * @returns {Promise<boolean|undefined>} False if refused; undefined if the token or layer isn't there.
      */
     static async toggleLayer(tokenOrId, layerId) {
         if (!game.user.isGM && game.settings.get(MODULE_ID, "gmOnlyMode")) return false;
@@ -685,22 +656,22 @@ export class Visage {
 
         return this._queueTask(token.id, async () => {
             const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
-            const stack = foundry.utils.deepClone(currentStack);
-            const layer = stack.find((l) => l.id === layerId);
-            if (!layer) return;
+            const current = currentStack.find((l) => l.id === layerId);
+            if (!current) return;
 
-            // 1. Toggle State & Compute Deltas
-            layer.disabled = !layer.disabled;
-            const isVisible = !layer.disabled;
-            const { anticipatedState, matrixChanged } = this._evaluateMatrixDiff(token.document, currentStack, stack);
+            // 1. Write the new state
+            const disabled = !current.disabled;
+            const result = await VisageStackWriter.change(token.document, "setDisabled", { layerId, disabled });
+            if (!result.ok) return false;
+            if (!result.changed) return true;
 
-            // 2. Update Core Data
-            await token.document.update({ [`flags.${DATA_NAMESPACE}.activeStack`]: stack });
-            await VisageComposer.compose(token);
-
-            // 3. Fire Subsystems
-            await this._toggleSequencerFX(token, layer, stack, isVisible, matrixChanged, anticipatedState);
+            // 2. Fire Subsystems, from the stack as written
+            const layer = result.stack.find((l) => l.id === layerId) ?? { ...current, disabled };
+            const isVisible = !disabled;
+            const { anticipatedState, matrixChanged } = this._evaluateMatrixDiff(token.document, currentStack, result.stack);
+            await this._toggleSequencerFX(token, layer, result.stack, isVisible, matrixChanged, anticipatedState);
             await this._toggleTMFX(token, layer, isVisible);
+            return true;
         });
     }
 
@@ -747,6 +718,7 @@ export class Visage {
      * This triggers a "Silent Update" (updates data/Z-index, skips One-Shots).
      * @param {Token|string} tokenOrId
      * @param {Array<string>} newOrderIds - Array of Layer IDs in the desired order (Bottom to Top).
+     * @returns {Promise<boolean|undefined>} False if refused; undefined if the token isn't there.
      */
     static async reorderStack(tokenOrId, newOrderIds) {
         if (!game.user.isGM && game.settings.get(MODULE_ID, "gmOnlyMode")) return false;
@@ -755,27 +727,15 @@ export class Visage {
         if (!token) return;
 
         return this._queueTask(token.id, async () => {
-            const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+            // 1. The writer sorts the token's current stack and recomposes it (stacking rules)
+            const result = await VisageStackWriter.change(token.document, "reorder", { order: newOrderIds });
+            if (!result.ok) return false;
 
-            // Sort the stack to match the new ID order
-            const newStack = currentStack.sort((a, b) => {
-                const indexA = newOrderIds.indexOf(a.id);
-                const indexB = newOrderIds.indexOf(b.id);
-                return (indexA === -1 ? 0 : indexA) - (indexB === -1 ? 0 : indexB);
-            });
-
-            // 1. Update Data
-            await token.document.update({
-                [`flags.${DATA_NAMESPACE}.activeStack`]: newStack,
-            });
-
-            // 2. Update Composer (Recalculate Stacking Rules)
-            await VisageComposer.compose(token);
-
-            // 3. Update Sequencer (Z-Index Only)
+            // 2. Update Sequencer (Z-Index Only)
             if (Visage.sequencerReady && VisageSequencer.updateStackOrder) {
                 await VisageSequencer.updateStackOrder(token);
             }
+            return true;
         });
     }
 
@@ -816,4 +776,15 @@ export class Visage {
 
         return { originalState, anticipatedState, matrixChanged };
     }
+}
+
+/**
+ * Whether two stacks hold the same layers in the same order, each switched on or off alike.
+ * @param {Object[]} a
+ * @param {Object[]} b
+ * @returns {boolean}
+ */
+function sameLayers(a, b) {
+    if (a.length !== b.length) return false;
+    return a.every((layer, index) => layer.id === b[index].id && Boolean(layer.disabled) === Boolean(b[index].disabled));
 }
