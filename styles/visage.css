@@ -3079,7 +3079,9 @@ li.context-item .visage-icon-domino {
     background: var(--visage-bg-panel);
 }
 
-.visage .visage-condition-card.visage-disabled .visage-condition-sentence {
+/* Direct child only: a status condition's test is a sentence nested inside the condition's own,
+   and would otherwise be faded twice */
+.visage .visage-condition-card.visage-disabled > .visage-condition-sentence {
     opacity: 0.5;
 }
 
@@ -3150,6 +3152,22 @@ li.context-item .visage-icon-domino {
 /* A field that needs a whole line, such as the scene darkness slider */
 .visage .visage-sentence-block {
     flex: 1 0 100%;
+}
+
+/* A status condition's test on its Active Effect: a second sentence on its own line, laid out as
+   the condition's own sentence is (it carries that class too) */
+.visage .visage-condition-test {
+    flex: 1 0 100%;
+}
+
+/* The status condition's "Add a test" control: a quiet text button at the end of the sentence */
+.visage .visage-condition-add-test {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--visage-size-4);
+    width: auto;
+    padding-inline: var(--visage-size-8);
+    font-size: var(--visage-size-12);
 }
 
 .visage .visage-condition-add {

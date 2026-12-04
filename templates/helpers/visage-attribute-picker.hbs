@@ -1,23 +1,26 @@
 <div class="visage-attribute-picker-content">
-    {{! Where values are read from: shown only to a field that can read from more than one place.
-        Changing either control re-renders the list. }}
+    {{! Where values are read from: shown only to a field that reads from a chosen source. The
+        source toggle appears only when there is more than one source. Changing either control
+        re-renders the list. }}
     {{#if hasSources}}
         <div class="visage-picker-source">
-            <div class="visage-mode-toggle">
-                {{#each sourceOptions}}
-                    <input
-                        type="radio"
-                        name="pickerSource"
-                        id="visage-picker-source-{{this.value}}"
-                        value="{{this.value}}"
-                        {{#if this.isChecked}}checked{{/if}}
-                    />
-                    <label
-                        class="{{#if @first}}visage-btn-first{{else}}visage-btn-second{{/if}}"
-                        for="visage-picker-source-{{this.value}}"
-                    >{{this.label}}</label>
-                {{/each}}
-            </div>
+            {{#if showSourceToggle}}
+                <div class="visage-mode-toggle">
+                    {{#each sourceOptions}}
+                        <input
+                            type="radio"
+                            name="pickerSource"
+                            id="visage-picker-source-{{this.value}}"
+                            value="{{this.value}}"
+                            {{#if this.isChecked}}checked{{/if}}
+                        />
+                        <label
+                            class="{{#if @first}}visage-btn-first{{else}}visage-btn-second{{/if}}"
+                            for="visage-picker-source-{{this.value}}"
+                        >{{this.label}}</label>
+                    {{/each}}
+                </div>
+            {{/if}}
 
             {{#if showEffects}}
                 <select

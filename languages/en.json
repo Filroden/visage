@@ -770,5 +770,10 @@
     "VISAGE.Editor.Effects.Reading.NoMatchingEffect": "{actor} has no effect that matches this Visage's status condition.",
     "VISAGE.AttributePicker.NoStatusCondition": "This Visage has no status condition yet, so no effect triggers it and an @effect path can't be read. Add one in Automation.",
     "_comment_V5_15_KEYS": "--- V5.15 KEYS ---",
-    "VISAGE.Automation.Text.Status.ActiveWithTest": "the actor has {status} where {test}"
+    "VISAGE.Automation.Text.Status.ActiveWithTest": "the actor has {status} where {test}",
+    "VISAGE.Automation.Editor.WhereEffect": "where the Status Effect's",
+    "VISAGE.Automation.Editor.AddTest": "Add a test on the Status Effect",
+    "VISAGE.Automation.Editor.RemoveTest": "Remove the test",
+    "VISAGE.AttributePicker.EffectMatchesCondition": "{name} (matches this condition)",
+    "VISAGE.AttributePicker.FromMatchedEffect": "Values from {effect} on {actor}. The path you choose is read from whichever Status Effect matches this condition, not only this one."
 }

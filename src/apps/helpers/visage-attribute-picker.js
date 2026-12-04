@@ -19,6 +19,11 @@ const SOURCES = Object.freeze({
  * type, as the automation's attribute conditions expect. Opened with `sources` (for a field such as
  * an effect's radius path), it offers a choice of where to read from, lists only values of
  * `valueType`, and gives each path the prefix of its source (`@effect.` or `@actor.`).
+ *
+ * Opened with `matchedEffectTest` (for a status condition's test), it lists the values of the
+ * actor's Active Effects only, with the ones the condition matches first, every listable type,
+ * and bare paths: the test is always read inside the Active Effect its condition matched, so a
+ * prefix would say nothing.
  */
 export class VisageAttributePicker extends HandlebarsApplicationMixin(ApplicationV2) {
     /**
@@ -35,13 +40,17 @@ export class VisageAttributePicker extends HandlebarsApplicationMixin(Applicatio
      * @param {boolean} [options.hasStatusCondition=true] - Whether the Visage has a status
      *   condition. Without one, nothing triggers it, so an `@effect.` path is never read; the
      *   picker says so while an effect is being browsed.
+     * @param {boolean} [options.matchedEffectTest=false] - The path is a status condition's test:
+     *   list Active Effects only, and fill in the path without a prefix. `sources` is ignored,
+     *   and `preferredEffects` should be the effects that condition matches.
      */
     constructor(options = {}) {
         super(options);
         this.actor = options.actor;
         this.onSelect = options.onSelect;
         this.isLocal = options.isLocal ?? false;
-        this.sources = (options.sources ?? []).filter((source) => SOURCES[source]);
+        this.matchedEffectTest = options.matchedEffectTest ?? false;
+        this.sources = this.matchedEffectTest ? ["effect"] : (options.sources ?? []).filter((source) => SOURCES[source]);
         this.valueType = options.valueType;
         this.preferredEffects = options.preferredEffects ?? [];
         this.hasStatusCondition = options.hasStatusCondition ?? true;
@@ -88,6 +97,8 @@ export class VisageAttributePicker extends HandlebarsApplicationMixin(Applicatio
         return {
             ...context,
             hasSources: true,
+            // A choice of one would only be noise (a status condition's test reads Active Effects only)
+            showSourceToggle: this.sources.length > 1,
             sourceOptions: this.sources.map((source) => ({ value: source, label: game.i18n.localize(`VISAGE.AttributePicker.Source.${source}`), isChecked: source === this.source })),
             showEffects: this.source === "effect" && effects.length > 0,
             effectOptions: effects.map((option) => ({ ...option, isSelected: option.uuid === effect?.uuid })),
@@ -98,14 +109,15 @@ export class VisageAttributePicker extends HandlebarsApplicationMixin(Applicatio
 
     /**
      * The values listed for the selected source: the selected effect's (none if the actor has no
-     * effects) or the actor's, filtered by valueType, with the source's path prefix.
+     * effects) or the actor's, filtered by valueType, with the source's path prefix (none for a
+     * status condition's test, see the constructor).
      * @private
      */
     _sourceFields(effect) {
         const { prefix, roots } = SOURCES[this.source];
         const document = this.source === "effect" ? effect : this.actor;
         if (!document) return [];
-        return VisageDataPaths.listFields(document, { roots, prefix, type: this.valueType });
+        return VisageDataPaths.listFields(document, { roots, prefix: this.matchedEffectTest ? "" : prefix, type: this.valueType });
     }
 
     /**
@@ -119,9 +131,11 @@ export class VisageAttributePicker extends HandlebarsApplicationMixin(Applicatio
         // appliedEffects includes effects carried by the actor's items, as the automation reads them
         const effects = Array.from(this.actor.appliedEffects ?? this.actor.effects ?? []);
         const preferred = new Set(this.preferredEffects.map((effect) => effect.uuid));
+        // A test's preferred effects are the ones its own condition matches, not the Visage's in general
+        const matchesKey = this.matchedEffectTest ? "VISAGE.AttributePicker.EffectMatchesCondition" : "VISAGE.AttributePicker.EffectMatches";
         const label = (effect) => {
             const name = effect.parent?.documentName === "Item" ? `${effect.name} (${effect.parent.name})` : effect.name;
-            return preferred.has(effect.uuid) ? game.i18n.format("VISAGE.AttributePicker.EffectMatches", { name }) : name;
+            return preferred.has(effect.uuid) ? game.i18n.format(matchesKey, { name }) : name;
         };
 
         return effects
@@ -141,13 +155,14 @@ export class VisageAttributePicker extends HandlebarsApplicationMixin(Applicatio
 
     /**
      * The line saying where the listed values come from. For an effect, it also explains that a
-     * chosen path is read from whichever effect triggers the Visage, not only this one.
+     * chosen path is read from whichever effect triggers the Visage (or, for a status condition's
+     * test, whichever matches that condition), not only this one.
      * @private
      */
     _sampleText(effect) {
         let text = "";
         if (this.source === "actor") text = game.i18n.format("VISAGE.AttributePicker.FromActor", { actor: this.actor.name });
-        else if (effect) text = game.i18n.format("VISAGE.AttributePicker.FromEffect", { effect: effect.name, actor: this.actor.name });
+        else if (effect) text = game.i18n.format(this.matchedEffectTest ? "VISAGE.AttributePicker.FromMatchedEffect" : "VISAGE.AttributePicker.FromEffect", { effect: effect.name, actor: this.actor.name });
         if (text && this.valueType === "number") text += ` ${game.i18n.localize("VISAGE.AttributePicker.NumbersOnly")}`;
         return text;
     }

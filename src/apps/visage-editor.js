@@ -76,15 +76,35 @@ const SELECTION_REFRESH_DEBOUNCE_MS = 50;
 
 /**
  * Automation condition fields whose change has to re-render the editor: they change which other
- * fields the condition's sentence needs. Condition fields are named condition.<id>.<field>.
+ * fields the condition's sentence needs. Condition fields are named condition.<id>.<field>, and a
+ * status condition's test fields condition.<id>.test.<field>. A field whose name can't say this
+ * (a status condition's "applied" choice shares its name with an attribute's operator) carries
+ * the data-visage-rerender attribute instead.
  */
-const RERENDER_CONDITION_FIELD = /^condition\.[^.]+\.(eventId|dataType|mode)$/;
+const RERENDER_CONDITION_FIELD = /^condition\.[^.]+\.(?:test\.)?(eventId|dataType|mode)$/;
 
 /** Prefix of every automation condition field name. */
 const CONDITION_FIELD_PREFIX = "condition.";
 
 /** Prefix the condition sync helpers expect, inherited from the single-condition inspector. */
 const CONDITION_SYNC_PREFIX = "inspector.";
+
+/** Prefix of a status condition's test fields, as the condition sync helpers receive them. */
+const CONDITION_TEST_SYNC_PREFIX = `${CONDITION_SYNC_PREFIX}test.`;
+
+/**
+ * The text fields of a value comparison (an attribute condition, or a status condition's test),
+ * copied from the form as they are. The compared value is cast separately, by data type.
+ */
+const VALUE_COMPARISON_FIELDS = Object.freeze(["path", "dataType", "operator", "mode", "denominatorPath"]);
+
+/**
+ * A new test on a status condition's Active Effect: a number compared as a value, ready for a
+ * path to be filled in. Without a path the test is ignored, so adding one changes nothing yet.
+ */
+function defaultConditionTest() {
+    return { path: "", dataType: "number", operator: "gte", value: 1, mode: "absolute", denominatorPath: "" };
+}
 
 /** Light settings for a Visage that does not change the light (also what clearing it restores). */
 function defaultLightData() {
@@ -231,6 +251,9 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             addCondition: VisageEditor.prototype._onAddCondition,
             deleteCondition: VisageEditor.prototype._onDeleteCondition,
             openAttributePicker: VisageEditor.prototype._onOpenAttributePicker,
+            openEffectTestPicker: VisageEditor.prototype._onOpenEffectTestPicker,
+            addConditionTest: VisageEditor.prototype._onAddConditionTest,
+            removeConditionTest: VisageEditor.prototype._onRemoveConditionTest,
             measureArt: VisageEditor.prototype._onMeasureArt,
             toggleCondition: VisageEditor.prototype._onToggleCondition,
             openTimeline: VisageEditor.prototype._onOpenTimeline,
@@ -298,6 +321,26 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         if (!this.rendered) return;
         this._refreshCopyButtons();
         this._refreshRadiusSample();
+        this._refreshStatusOptions();
+    }
+
+    /**
+     * Rebuilds the status lists of the automation's status conditions in place when the canvas
+     * selection changes, so a global Visage offers the Active Effects of the token just selected
+     * (see _getStatusEffectOptions). Rebuilt in place rather than by a re-render, so a field being
+     * typed in keeps its focus. Each list keeps the value it shows, even one the new selection
+     * doesn't have.
+     * @private
+     */
+    _refreshStatusOptions() {
+        for (const select of this.element.querySelectorAll(".visage-condition-card select[name$='.statusId']")) {
+            const current = select.value;
+            // The first option is "Custom or None", which isn't one of the listed statuses
+            const noneOption = select.options[0];
+            const options = this._getStatusEffectOptions([current]).map(({ value, label }) => new Option(label, value, false, value === current));
+            select.replaceChildren(noneOption, ...options);
+            select.value = current;
+        }
     }
 
     /**
@@ -417,7 +460,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             automation: this._automationData,
             automationConditions: this._buildConditionsContext(),
             automationSummary: VisageAutomationText.describe(this._automationData),
-            statusEffects: this._getStatusEffectOptions(),
+            statusEffects: this._getStatusEffectOptions(this._savedStatusIds()),
             weatherEffects: this._getWeatherOptions(),
             scale: {
                 value: Math.round((c.scale ?? 1) * 100),
@@ -626,7 +669,8 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         // Some fields change which form fields or layer rows exist (an automation condition's
         // type, or which side of the token an effect is drawn), so the editor re-renders
         const name = event.target.name ?? "";
-        if (RERENDER_FIELDS.has(name) || RERENDER_CONDITION_FIELD.test(name)) {
+        const changesFields = RERENDER_FIELDS.has(name) || RERENDER_CONDITION_FIELD.test(name) || event.target.dataset?.visageRerender !== undefined;
+        if (changesFields) {
             this.render();
             return;
         }
@@ -775,13 +819,24 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
      * @private
      */
     _radiusSample() {
-        const actor = canvas.tokens?.controlled?.[0]?.actor ?? this.actor ?? null;
+        const actor = this._sampleActor();
         if (!actor) return null;
         for (const condition of this._statusConditions()) {
             const effects = VisageDataPaths.matchingEffects(actor, condition);
             if (effects.length > 0) return { actor, effects };
         }
         return { actor, effects: [] };
+    }
+
+    /**
+     * The actor the editor checks paths against: the selected token's, otherwise the Visage's own
+     * (none for a global Visage with nothing selected). The selected token comes first because it
+     * is the one the user is looking at, with the Active Effects it has right now.
+     * @returns {Actor|null}
+     * @private
+     */
+    _sampleActor() {
+        return canvas.tokens?.controlled?.[0]?.actor ?? this.actor ?? null;
     }
 
     /**
@@ -1503,25 +1558,49 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
     /** @private */
     _syncAttributeCondition(cond, formData) {
-        if (formData["inspector.path"] !== undefined) cond.path = formData["inspector.path"];
-        if (formData["inspector.dataType"] !== undefined) cond.dataType = formData["inspector.dataType"];
-        if (formData["inspector.operator"] !== undefined) cond.operator = formData["inspector.operator"];
-        if (formData["inspector.mode"] !== undefined) cond.mode = formData["inspector.mode"];
-        if (formData["inspector.denominatorPath"] !== undefined) cond.denominatorPath = formData["inspector.denominatorPath"];
+        this._syncValueComparison(cond, formData, CONDITION_SYNC_PREFIX);
+    }
 
-        const rawValue = formData["inspector.value"];
-        if (rawValue !== undefined && rawValue !== "") {
-            // Because this is a DataField ("Any" type), we must manually cast it
-            // based on the selected dataType so the watcher logic works perfectly.
-            if (cond.dataType === "boolean") {
-                cond.value = rawValue === "true";
-            } else if (cond.dataType === "number") {
-                const num = Number(rawValue);
-                if (!Number.isNaN(num)) cond.value = num;
-            } else {
-                cond.value = rawValue;
-            }
+    /**
+     * Copies a value comparison's fields from the form onto its target: an attribute condition
+     * itself, or a status condition's test. The fields share their names in both, under a
+     * different prefix. A field missing from the form (one the sentence doesn't show for the
+     * current data type or mode) keeps its value.
+     *
+     * @param {object} target - The condition, or the condition's test.
+     * @param {object} formData - The condition's fields, as _extractConditionFields gives them.
+     * @param {string} prefix - The prefix of the comparison's fields in formData.
+     * @private
+     */
+    _syncValueComparison(target, formData, prefix) {
+        for (const field of VALUE_COMPARISON_FIELDS) {
+            const value = formData[`${prefix}${field}`];
+            if (value !== undefined) target[field] = value;
         }
+
+        // The data type is copied first, so the value is cast to the type just chosen
+        const value = this._castComparisonValue(formData[`${prefix}value`], target.dataType);
+        if (value !== undefined) target.value = value;
+    }
+
+    /**
+     * A compared value from the form, as the type the comparison reads. The value is stored in a
+     * DataField (any type), so it has to be cast here for the automation to compare like with
+     * like: a form always gives text.
+     *
+     * @param {string|undefined} rawValue - The form's value.
+     * @param {string} dataType - "number", "string" or "boolean".
+     * @returns {number|string|boolean|undefined} The cast value, or undefined to keep the stored
+     *   one (no value in the form, an empty field, or text that isn't a number).
+     * @private
+     */
+    _castComparisonValue(rawValue, dataType) {
+        if (rawValue === undefined || rawValue === "") return undefined;
+        if (dataType === "boolean") return rawValue === "true";
+        if (dataType !== "number") return rawValue;
+
+        const num = Number(rawValue);
+        return Number.isNaN(num) ? undefined : num;
     }
 
     /** @private */
@@ -1529,6 +1608,12 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         if (formData["inspector.statusId"] !== undefined) cond.statusId = formData["inspector.statusId"];
         if (formData["inspector.customStatus"] !== undefined) cond.customStatus = formData["inspector.customStatus"];
         if (formData["inspector.operator"] !== undefined) cond.operator = formData["inspector.operator"];
+
+        // A test is kept while the condition is set to "not applied", but hidden (the card only
+        // shows it for "applied") and ignored by the automation and the summary, as there is no
+        // Active Effect to read. Switching back to "applied" brings it back as it was. Its fields
+        // aren't in the form while hidden, so this sync leaves it untouched then.
+        if (cond.test) this._syncValueComparison(cond.test, formData, CONDITION_TEST_SYNC_PREFIX);
     }
 
     /** @private */
@@ -2149,15 +2234,47 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             valueType: target.dataset.valueType,
             preferredEffects: sample?.effects ?? [],
             hasStatusCondition: this._statusConditions().length > 0,
-            onSelect: (path) => {
-                const pathInput = this.element.querySelector(`input[name="${targetInputName}"]`);
-                if (pathInput) {
-                    pathInput.value = path;
-                    pathInput.dispatchEvent(new Event("input", { bubbles: true }));
-                    pathInput.dispatchEvent(new Event("change", { bubbles: true }));
-                }
-            },
+            onSelect: (path) => this._fillPathField(targetInputName, path),
         }).render(true);
+    }
+
+    /**
+     * Opens the attribute picker for a status condition's test (its path or its "of" path, named
+     * by the button's data-target). It browses the Active Effects of the selected token's actor
+     * (otherwise the Visage's own, or a stand-in, see _attributeReferenceActor), with the ones
+     * this condition matches first, and fills in a bare path: the test is always read inside the
+     * Active Effect the condition matched.
+     */
+    _onOpenEffectTestPicker(event, target) {
+        const condition = this._conditionFor(target);
+        if (!condition) return;
+        const actor = this._sampleActor() ?? this._attributeReferenceActor();
+        if (!actor) return;
+
+        new VisageAttributePicker({
+            actor,
+            isLocal: this.isLocal,
+            matchedEffectTest: true,
+            // Matched by status alone: the effects that fail the test are the ones worth browsing too
+            preferredEffects: VisageDataPaths.matchingEffects(actor, condition),
+            onSelect: (path) => this._fillPathField(target.dataset.target, path),
+        }).render(true);
+    }
+
+    /**
+     * Puts a path chosen in the attribute picker into its field, and tells the form it changed,
+     * so the preview and the automation sentence follow as if it had been typed.
+     *
+     * @param {string} fieldName - The field's name.
+     * @param {string} path - The chosen path.
+     * @private
+     */
+    _fillPathField(fieldName, path) {
+        const pathInput = this.element.querySelector(`input[name="${fieldName}"]`);
+        if (!pathInput) return;
+        pathInput.value = path;
+        pathInput.dispatchEvent(new Event("input", { bubbles: true }));
+        pathInput.dispatchEvent(new Event("change", { bubbles: true }));
     }
 
     /**
@@ -2189,6 +2306,38 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             this._markDirty();
             this.render();
         }
+    }
+
+    /**
+     * Adds a test on the matched Active Effect to a status condition (see defaultConditionTest).
+     * Re-renders, as the test brings its own fields.
+     */
+    _onAddConditionTest(event, target) {
+        const condition = this._conditionFor(target);
+        if (condition?.type !== "status") return;
+        condition.test = defaultConditionTest();
+        this._markDirty();
+        this.render();
+    }
+
+    /** Removes a status condition's test, so the condition is met whenever the status is applied. */
+    _onRemoveConditionTest(event, target) {
+        const condition = this._conditionFor(target);
+        if (!condition) return;
+        condition.test = null;
+        this._markDirty();
+        this.render();
+    }
+
+    /**
+     * The automation condition whose card holds an element.
+     * @param {HTMLElement} element - An element inside a condition card.
+     * @returns {object|undefined}
+     * @private
+     */
+    _conditionFor(element) {
+        const id = element.closest("[data-condition-id]")?.dataset.conditionId;
+        return this._automationData.conditions.find((c) => c.id === id);
     }
 
     // -- Effects & Audio --
@@ -2900,7 +3049,31 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         slider.dispatchEvent(new Event("input", { bubbles: true }));
     }
 
-    _getStatusEffectOptions() {
+    /**
+     * The status each status condition has saved, so the status lists can keep showing it (see
+     * _getStatusEffectOptions).
+     * @returns {string[]}
+     * @private
+     */
+    _savedStatusIds() {
+        return (this._automationData?.conditions ?? []).filter((condition) => condition.type === "status" && condition.statusId).map((condition) => condition.statusId);
+    }
+
+    /**
+     * The options of a status condition's status list: the system's statuses, then the Active
+     * Effects on the sample actor (the selected token's, otherwise the Visage's own, see
+     * _sampleActor), then any value in `keep` not already listed.
+     *
+     * `keep` matters because a status list only shows a value it has an option for. A status
+     * chosen from a token's Active Effects drops out of the list when that token is deselected
+     * (or the Active Effect ends), and the list would then show "Custom or None" and save that,
+     * losing the choice. Keeping the saved value as an option prevents that.
+     *
+     * @param {string[]} [keep=[]] - Values that must stay in the list (saved or currently shown).
+     * @returns {Array<{value: string, label: string}>}
+     * @private
+     */
+    _getStatusEffectOptions(keep = []) {
         // Safely extract effects whether the system defines them as an Array or an Object
         const rawEffects = Array.isArray(CONFIG.statusEffects) ? CONFIG.statusEffects : Object.values(CONFIG.statusEffects || {});
 
@@ -2910,20 +3083,20 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             label: game.i18n.localize(s.name || s.label || s.id),
         }));
 
-        // Dynamically add ALL Active Effects currently applied to the Actor
-        // Using appliedEffects captures both direct effects and item-transferred effects
-        if (this.actor?.appliedEffects) {
-            this.actor.appliedEffects.forEach((e) => {
-                const name = e.name || e.label;
+        const isListed = (value) => effects.some((existing) => existing.value.toLowerCase() === value.toLowerCase());
 
-                // Only add it if it's not already in the list
-                if (name && !effects.some((existing) => existing.value.toLowerCase() === name.toLowerCase())) {
-                    effects.push({
-                        value: name,
-                        label: game.i18n.format("VISAGE.Editor.Triggers.ActiveOnActor", { name }),
-                    });
-                }
-            });
+        // Add every Active Effect applied to the sample actor (none for a global Visage with no
+        // token selected). appliedEffects includes the ones carried by the actor's items.
+        for (const effect of this._sampleActor()?.appliedEffects ?? []) {
+            const name = effect.name || effect.label;
+            if (name && !isListed(name)) {
+                effects.push({ value: name, label: game.i18n.format("VISAGE.Editor.Triggers.ActiveOnActor", { name }) });
+            }
+        }
+
+        // Keep saved and shown values, so the list never loses a choice (see above)
+        for (const value of keep) {
+            if (value && !isListed(value)) effects.push({ value, label: value });
         }
 
         // Sort alphabetically by the localized label for better UX
