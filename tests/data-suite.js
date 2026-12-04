@@ -11,7 +11,9 @@
  * - an effect's size settings (scale or radius, and the radius's path) are kept on save;
  * - repairs are not written when the user does not own the actor;
  * - a sample pack limited to game systems is only offered in those systems;
- * - an interrupted v5.10 migration is recovered from its backup.
+ * - an interrupted v5.10 migration is recovered from its backup;
+ * - the changes the stack writer makes to a token's stack (VisageStackOps) give the right stack,
+ *   leave the stack they were given alone, and are safe to repeat.
  *
  * Each test creates its own temporary actor and deletes it afterwards. Legacy data shapes are
  * written straight into the actor's flags, bypassing Visage's data model, which is how genuinely
@@ -30,6 +32,7 @@
     const BACKUP_FLAG_KEY = "migrationBackup_v510";
     const MIGRATION_MODULE_PATH = `modules/${MODULE_ID}/src/data/visage-migration.js`;
     const SAMPLES_MODULE_PATH = `modules/${MODULE_ID}/src/data/visage-samples.js`;
+    const STACK_OPS_MODULE_PATH = `modules/${MODULE_ID}/src/core/visage-stack-ops.js`;
 
     /** Foundry ids are 16 letters or digits; repaired local Visages are keyed by such ids. */
     const ID_LENGTH = 16;
@@ -55,6 +58,16 @@
     const isRepairedKey = (key) => key.length === ID_LENGTH;
 
     const legacyEntry = (label, extra = {}) => ({ label, mode: "identity", changes: {}, ...extra });
+
+    /** The stack changes are pure functions, so a second copy of the module is as good as the running one. */
+    const stackOps = async () => (await import(foundry.utils.getRoute(STACK_OPS_MODULE_PATH))).VisageStackOps;
+
+    const layer = (id, extra = {}) => ({ id, changes: {}, ...extra });
+
+    const layerIds = (stack) => stack.map((entry) => entry.id).join(",");
+
+    /** A stack with an identity at the bottom and two overlays. */
+    const sampleStack = () => ({ stack: [layer("base"), layer("a"), layer("b")], identity: "base" });
 
     /**
      * Replaces the actor's local Visage flag with an exact value. The old value is force-deleted
@@ -266,6 +279,63 @@
 
                 check(rawLocal(actor)[RECOVERED_ID]?.label === "Recovered Visage", "The actor's Visages should have been restored from the migration backup.");
                 check(!actor.getFlag(MODULE_ID, BACKUP_FLAG_KEY), "The migration backup should be removed after a successful recovery.");
+            },
+        },
+        {
+            name: "Stack changes: applying adds or replaces a layer, switches the identity and clears the stack",
+            async run() {
+                const Ops = await stackOps();
+                const start = sampleStack();
+                const untouched = kit.describe(start);
+
+                const added = Ops.apply(start, { layer: layer("c") });
+                check(layerIds(added.stack) === "base,a,b,c" && added.identity === "base", `Adding an overlay gave ${kit.describe(added)}.`);
+
+                const replaced = Ops.apply(start, { layer: layer("a", { label: "Newer" }) });
+                check(layerIds(replaced.stack) === "base,b,a" && replaced.stack[2].label === "Newer", `Applying an active Visage again should move its new layer to the top; got ${kit.describe(replaced)}.`);
+
+                const switched = Ops.apply(start, { layer: layer("form"), switchIdentity: true });
+                check(layerIds(switched.stack) === "form,a,b" && switched.identity === "form", `Switching identity gave ${kit.describe(switched)}.`);
+
+                const cleared = Ops.apply(start, { layer: layer("only"), clearStack: true });
+                check(layerIds(cleared.stack) === "only" && cleared.identity === "only", `Clearing the stack gave ${kit.describe(cleared)}.`);
+
+                const twice = Ops.apply(added, { layer: layer("c") });
+                check(kit.describe(twice) === kit.describe(added), `Applying the same layer twice should give the same stack as once; got ${kit.describe(twice)}.`);
+                check(kit.describe(start) === untouched, `apply changed the stack it was given: ${kit.describe(start)}.`);
+            },
+        },
+        {
+            name: "Stack changes: removing, switching off, reordering and keeping some layers",
+            async run() {
+                const Ops = await stackOps();
+                const start = sampleStack();
+                const untouched = kit.describe(start);
+
+                const removed = Ops.remove(start, "a");
+                check(removed.removed && layerIds(removed.stack) === "base,b" && removed.identity === "base", `Removing an overlay gave ${kit.describe(removed)}.`);
+                const removedIdentity = Ops.remove(start, "base");
+                check(layerIds(removedIdentity.stack) === "a,b" && removedIdentity.identity === null, `Removing the identity gave ${kit.describe(removedIdentity)}.`);
+                const removedAgain = Ops.remove(removed, "a");
+                check(!removedAgain.removed && layerIds(removedAgain.stack) === "base,b", `Removing a layer that's already gone should change nothing; got ${kit.describe(removedAgain)}.`);
+
+                const off = Ops.setDisabled(start.stack, "a", true);
+                check(off.changed && off.stack[1].disabled === true, `Switching a layer off gave ${kit.describe(off)}.`);
+                const offAgain = Ops.setDisabled(off.stack, "a", true);
+                check(!offAgain.changed && offAgain.stack[1].disabled === true, `Switching off a layer that's already off should change nothing; got ${kit.describe(offAgain)}.`);
+                const on = Ops.setDisabled(off.stack, "a", false);
+                check(on.changed && on.stack[1].disabled === false, `Switching a layer back on gave ${kit.describe(on)}.`);
+                check(!Ops.setDisabled(start.stack, "missing", true).changed, "Switching off a layer the stack doesn't have should change nothing.");
+
+                const reordered = Ops.reorder(start.stack, ["b", "base", "a"]);
+                check(layerIds(reordered) === "b,base,a", `Reordering gave ${layerIds(reordered)}.`);
+
+                const kept = Ops.keepOnly(start, ["b"]);
+                check(layerIds(kept.stack) === "b" && kept.identity === null && kept.removedIds.join(",") === "base,a", `Keeping one overlay gave ${kit.describe(kept)}.`);
+                const keptIdentity = Ops.keepOnly(start, ["base", "b"]);
+                check(layerIds(keptIdentity.stack) === "base,b" && keptIdentity.identity === "base", `Keeping the identity gave ${kit.describe(keptIdentity)}.`);
+
+                check(kit.describe(start) === untouched, `A change altered the stack it was given: ${kit.describe(start)}.`);
             },
         },
     ];

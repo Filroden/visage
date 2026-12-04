@@ -198,16 +198,10 @@
 
     /**
      * The art fitting module (picking and measuring an effect's art). It holds only a cache of
-     * measurements, so any copy gives the same answers as the running one. The browser's list of
-     * fetched files can lose files in a world that loads many, so when the module isn't on it, its
-     * address is worked out from the Sequencer bridge's, which sits in the same folder.
+     * measurements, so any copy gives the same answers as the running one.
      */
     async function artFit() {
-        const fetchedUrl = (file) => performance.getEntriesByType("resource").find((entry) => entry.name.includes(`${MODULE_ID}/src/integrations/${file}`))?.name ?? null;
-        const bridgeUrl = fetchedUrl("visage-sequencer.js");
-        const url = fetchedUrl("visage-art-fit.js") ?? (bridgeUrl ? new URL("visage-art-fit.js", bridgeUrl).href : null);
-        kit.check(Boolean(url), "Expected to find visage-art-fit.js or visage-sequencer.js among the files Visage loaded.");
-        return (await import(url)).VisageArtFit;
+        return (await kit.importModuleFile("src/integrations/visage-art-fit.js")).VisageArtFit;
     }
 
     /** A PNG data URL of a square frame `size` pixels across, with a solid circle of `radius` pixels at its centre. */
@@ -387,14 +381,15 @@
         );
 
     /**
-     * The running Visage's Token Magic FX bridge, imported from the exact URL the browser loaded it
-     * from (an import from any other URL would be a second copy, not the code Visage is running).
-     * Null if the browser hasn't loaded it.
+     * Visage's Token Magic FX bridge, for a failed revert's report (kit.importModuleFile says which
+     * copy this is). Null if it can't be imported, so the report still shows everything else.
      */
-    async function runningTokenMagicBridge() {
-        const url = performance.getEntriesByType("resource").find((entry) => entry.name.includes(`${MODULE_ID}/src/integrations/visage-tmfx.js`))?.name;
-        if (!url) return null;
-        return (await import(url)).VisageTokenMagic;
+    async function tokenMagicBridge() {
+        try {
+            return (await kit.importModuleFile("src/integrations/visage-tmfx.js")).VisageTokenMagic;
+        } catch {
+            return null;
+        }
     }
 
     /**
@@ -402,7 +397,7 @@
      * token's filters (the keys of each entry, without the filter settings).
      */
     async function revertDiagnostics(token) {
-        const bridge = await runningTokenMagicBridge();
+        const bridge = await tokenMagicBridge();
         const entries = token.document.getFlag("tokenmagic", "filters") ?? [];
         const shapeOf = (value, depth = 0) => {
             if (!value || typeof value !== "object" || depth > 2) return typeof value;

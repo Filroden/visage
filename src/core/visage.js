@@ -8,6 +8,8 @@ import { VisageMassEdit } from "../integrations/visage-mass-edit.js";
 import { VisageSocket } from "./visage-socket.js";
 import { VisageDataPaths } from "./visage-data-paths.js";
 import { VisageArtFit } from "../integrations/visage-art-fit.js";
+import { VisageVisibility } from "./visage-visibility.js";
+import { VisageStackWriter } from "./visage-stack-writer.js";
 
 /**
  * The core API class for the Visage module.
@@ -82,9 +84,11 @@ export class Visage {
             restoreMassEdit: VisageMassEdit.forceRestore.bind(VisageMassEdit),
         };
 
-        // 0. Visage's socket channel, which keeps every client's effects and sounds in step
+        // 0. Visage's socket channel, which keeps every client's effects and sounds in step and
+        // carries players' stack changes to the GM who writes them
         VisageSocket.initialize();
         VisageSequencer.registerMessages();
+        VisageStackWriter.registerMessages();
 
         // 1. Sequencer-Specific Initialisation
         Hooks.once("sequencer.ready", () => {
@@ -277,44 +281,19 @@ export class Visage {
     }
 
     /**
-     * Retrieves and validates Visage data, enforcing GM permissions for private globals.
+     * Retrieves and validates Visage data, enforcing GM permissions for private globals (the rule
+     * is VisageVisibility's).
      * @returns {{data: Object, source: string}|null} Null if the Visage doesn't exist or is hidden from the current user.
      * @private
      */
     static _getVisageData(token, maskId) {
-        const found = this._findVisageSource(token, maskId);
+        const found = VisageVisibility.find(token.actor, maskId);
         if (!found) return null;
-        if (!this._isHiddenFromUser(found)) return found;
+        if (!VisageVisibility.isHiddenFrom(found)) return found;
 
         const kind = found.source === "global" ? "private Global" : "hidden Local";
         console.warn(`Visage | User ${game.user.name} attempted to access ${kind} Visage ${maskId}`);
         return null;
-    }
-
-    /**
-     * Finds a Visage by id: the token's own (local) Visages first, then the global library.
-     * @returns {{data: Object, source: "local"|"global"}|null}
-     * @private
-     */
-    static _findVisageSource(token, maskId) {
-        const localDict = VisageData.getLocalDictionary(token.actor);
-        if (localDict[maskId]) return { data: foundry.utils.deepClone(localDict[maskId]), source: "local" };
-
-        const global = VisageData.getVisage(maskId); // Fetches global directly since we didn't pass an actor
-        return global ? { data: global, source: "global" } : null;
-    }
-
-    /**
-     * Whether the current user is barred from a Visage: for a non-GM, a private global Visage or
-     * a local one set to hidden. This is the one rule for what players may apply, remove, switch
-     * off and revert.
-     * @param {{data: Object, source: string}} found - From _findVisageSource.
-     * @private
-     */
-    static _isHiddenFromUser({ data, source }) {
-        if (game.user.isGM) return false;
-        if (source === "global") return !data.public;
-        return data.playerVisibility === "hidden";
     }
 
     /**
@@ -557,7 +536,7 @@ export class Visage {
         const token = typeof tokenOrId === "string" ? canvas.tokens.get(tokenOrId) : tokenOrId;
         if (!token) return;
 
-        const hiddenIds = this._layerIdsHiddenFromUser(token);
+        const hiddenIds = VisageVisibility.hiddenLayerIds(token.actor, token.document.getFlag(DATA_NAMESPACE, "activeStack") || []);
         if (hiddenIds.length > 0) return this._revertAroundHidden(token, hiddenIds);
 
         return this._queueTask(token.id, async () => {
@@ -580,26 +559,6 @@ export class Visage {
 
             Hooks.callAll("visageReverted", token);
         });
-    }
-
-    /**
-     * The ids of the token's active layers whose Visage is hidden from the current user (always
-     * none for a GM). A layer whose Visage no longer exists isn't counted: nothing enforces it,
-     * so a full revert still clears it.
-     * @param {Token} token
-     * @returns {string[]}
-     * @private
-     */
-    static _layerIdsHiddenFromUser(token) {
-        if (game.user.isGM) return [];
-
-        const stack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
-        return stack
-            .filter((layer) => {
-                const found = this._findVisageSource(token, layer.id);
-                return found && this._isHiddenFromUser(found);
-            })
-            .map((layer) => layer.id);
     }
 
     /**

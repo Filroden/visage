@@ -56,6 +56,24 @@
 
     const api = () => game.modules.get(MODULE_ID)?.api;
 
+    /**
+     * Imports one of Visage's source files (a path inside the module folder, such as
+     * "src/core/visage-socket.js"): from the address the browser fetched it from when that is on
+     * the browser's list of fetched files, and otherwise from the module's own path.
+     *
+     * The list holds only a limited number of entries (250 by default) and is full before Visage
+     * loads in a world with many modules, so it can't be relied on alone. The module's own path is
+     * where Visage's imports of its own files resolve to (a relative import drops any query string
+     * the entry file was loaded with), so it normally gives the copy that is running too. A test
+     * that needs the running copy's state (its socket listeners, say) should still check for it.
+     * @param {string} path
+     * @returns {Promise<Object>} The file's exports.
+     */
+    function importModuleFile(path) {
+        const fetched = performance.getEntriesByType("resource").find((entry) => entry.name.includes(`${MODULE_ID}/${path}`))?.name;
+        return import(fetched ?? foundry.utils.getRoute(`modules/${MODULE_ID}/${path}`));
+    }
+
     const describe = (value) => JSON.stringify(value);
 
     /** The system profile for this world, or the defaults when none was loaded. */
@@ -685,6 +703,7 @@
         disposeTestScene,
         removeTestScenes,
         runAsPlayer,
+        importModuleFile,
         waitForScene,
         waitForCanvasSettled,
         showScene,

@@ -19,33 +19,36 @@ import { VisageRMU } from "../integrations/visage-rmu.js";
 export class VisageComposer {
     /**
      * Composes the final appearance of a token by layering the active stack on top of its base state.
-     * @param {Token} token - The target token object (canvas placeable).
+     * Works from the token's document alone, so a GM's client can compose a token on a scene it
+     * isn't viewing (the stack writer does this for players' changes).
+     * @param {Token|TokenDocument} tokenOrDoc - The token (canvas placeable) or its document.
      * @param {Array<Object>|null} [stackOverride=null] - An optional stack of layers to use.
      * @param {Object|null} [baseOverride=null] - An optional base state snapshot to use.
      * @returns {Promise<void>}
      */
-    static async compose(token, stackOverride = null, baseOverride = null) {
-        if (!token) return;
+    static async compose(tokenOrDoc, stackOverride = null, baseOverride = null) {
+        const tokenDoc = tokenOrDoc instanceof foundry.abstract.Document ? tokenOrDoc : tokenOrDoc?.document;
+        if (!tokenDoc) return;
 
         // 1. Retrieve Context & Base State
-        const allFlags = token.document.flags[MODULE_ID] || {};
+        const allFlags = tokenDoc.flags[MODULE_ID] || {};
         const currentStack = stackOverride ?? (allFlags.activeStack || allFlags.stack || []);
 
         if (currentStack.length === 0 && !baseOverride) {
-            return this.revertToDefault(token.document);
+            return this.revertToDefault(tokenDoc);
         }
 
         let base = baseOverride ?? allFlags.originalState;
 
         if (!base) {
-            base = VisageUtilities.extractVisualState(token.document);
+            base = VisageUtilities.extractVisualState(tokenDoc);
 
             // Explicitly snapshot PF2E linkage flags so they can be perfectly restored
             if (game.system.id === "pf2e") {
                 base.flags = base.flags || {};
                 base.flags.pf2e = {
-                    linkToActorSize: token.document.getFlag("pf2e", "linkToActorSize"),
-                    autoscale: token.document.getFlag("pf2e", "autoscale"),
+                    linkToActorSize: tokenDoc.getFlag("pf2e", "linkToActorSize"),
+                    autoscale: tokenDoc.getFlag("pf2e", "autoscale"),
                 };
             }
         }
@@ -55,7 +58,7 @@ export class VisageComposer {
 
         // 3. Reconstruct Final Data
         const finalData = this._reconstructFinalData(state);
-        VisageSystems.process(finalData, base, { scaleX: finalData.texture.scaleX, scaleY: finalData.texture.scaleY, tokenDoc: token.document });
+        VisageSystems.process(finalData, base, { scaleX: finalData.texture.scaleX, scaleY: finalData.texture.scaleY, tokenDoc });
 
         // 4. Build Atomic Update Payload
         const updateData = {
@@ -69,11 +72,11 @@ export class VisageComposer {
         if (finalData.light) updateData.light = finalData.light;
 
         // Dylan's Automated Tokens compatibility
-        const datPayload = VisageDAT.getUpdatePayload(token.document, state.finalData?.flags?.["dylans-animated-tokens"]);
+        const datPayload = VisageDAT.getUpdatePayload(tokenDoc, state.finalData?.flags?.["dylans-animated-tokens"]);
         Object.assign(updateData, datPayload);
 
         // RMU Lighting compatibility
-        const rmuPayload = VisageRMU.getUpdatePayload(token.document, state.finalData?.flags?.["rmu-lighting-vision"]);
+        const rmuPayload = VisageRMU.getUpdatePayload(tokenDoc, state.finalData?.flags?.["rmu-lighting-vision"]);
         Object.assign(updateData, rmuPayload);
 
         // Actively calculate and enforce DAT anchors
@@ -98,7 +101,7 @@ export class VisageComposer {
         }
 
         // 5. Execute Native Update
-        await token.document.update(updateData, {
+        await tokenDoc.update(updateData, {
             visageUpdate: true,
             scenescape: true,
             animate: finalData.animateTransition ?? true,

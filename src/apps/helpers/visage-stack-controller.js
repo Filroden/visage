@@ -1,4 +1,5 @@
 import { Visage } from "../../core/visage.js";
+import { VisageVisibility } from "../../core/visage-visibility.js";
 import { DATA_NAMESPACE } from "../../core/visage-constants.js";
 
 /**
@@ -10,8 +11,8 @@ export class VisageStackController {
      * Clears all overlays from a token's stack.
      * Protects the active identity, and keeps every layer whose Visage is hidden from the current
      * user (for a player, a private global Visage or a local one set to hidden). The visibility
-     * rule is Visage's own, the same one apply, remove, toggleLayer and revert enforce, so "Clear
-     * All" can't drift from what the API allows. A layer whose Visage no longer exists isn't
+     * rule is VisageVisibility's, the same one apply, remove, toggleLayer and revert enforce, so
+     * "Clear All" can't drift from what the API allows. A layer whose Visage no longer exists isn't
      * hidden, so it is cleared.
      */
     static async revertGlobal(tokenId) {
@@ -20,7 +21,7 @@ export class VisageStackController {
 
         const currentFormKey = token.document.getFlag(DATA_NAMESPACE, "identity") || "default";
         const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
-        const hiddenIds = new Set(Visage._layerIdsHiddenFromUser(token));
+        const hiddenIds = new Set(VisageVisibility.hiddenLayerIds(token.actor, currentStack));
 
         const layersToRemove = currentStack.filter((layer) => {
             // 1. Never remove the active Identity
