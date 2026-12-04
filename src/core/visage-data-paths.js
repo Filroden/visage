@@ -43,6 +43,25 @@ export class VisageDataPaths {
     }
 
     /**
+     * A status condition's value test with its paths made relative to the effect it reads. The
+     * condition already says which effect the test reads (the ones it matched), so a test's path is
+     * written inside the effect (`flags.world.level`). An `@effect.` prefix typed in front is
+     * accepted and dropped, so either way of writing it reads the same value.
+     * @param {Object} test - The condition's `test`: path, dataType, operator, value, mode and
+     *   denominatorPath, as for an attribute condition.
+     * @returns {Object} A copy, with `path` and `denominatorPath` relative to the effect.
+     */
+    static effectTest(test) {
+        return { ...test, path: this._withinEffect(test.path), denominatorPath: this._withinEffect(test.denominatorPath) };
+    }
+
+    /** A path with any `@effect.` prefix removed. @private */
+    static _withinEffect(path) {
+        const text = String(path ?? "").trim();
+        return text.startsWith(PATH_PREFIXES.effect) ? text.slice(PATH_PREFIXES.effect.length) : text;
+    }
+
+    /**
      * Reads a path and returns every value found. An actor path gives at most one value; an
      * effect path gives one for each matched effect that has it. Missing values (undefined or
      * null) are left out, so an empty list means "not found".

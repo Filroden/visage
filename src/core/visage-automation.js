@@ -408,9 +408,11 @@ export class VisageAutomation {
 
     /**
      * The active effects that trigger a Visage: those matched by its first enabled status
-     * condition that is looking for an active status and finds one. `@effect.` paths read from
-     * these. Empty when no such condition matches anything (an attribute or event rule, or a
-     * status condition looking for an inactive status).
+     * condition that is looking for an active status and finds one. When that condition has a
+     * value test, only the matched effects that pass it count: an effect that doesn't meet the
+     * rule didn't trigger it. `@effect.` paths read from these. Empty when no such condition
+     * matches anything (an attribute or event rule, or a status condition looking for an inactive
+     * status).
      * @param {Actor} actor
      * @param {Object} automation - The Visage's automation settings.
      * @returns {ActiveEffect[]}
@@ -419,7 +421,7 @@ export class VisageAutomation {
     static _triggeringEffects(actor, automation) {
         for (const condition of automation?.conditions ?? []) {
             if (condition.disabled || condition.type !== "status" || condition.operator !== "active") continue;
-            const effects = VisageDataPaths.matchingEffects(actor, condition);
+            const effects = this._statusEffects(actor, condition);
             if (effects.length > 0) return effects;
         }
         return [];
@@ -609,18 +611,32 @@ export class VisageAutomation {
      * @returns {boolean} True if the condition is met.
      */
     static _evalAttribute(actor, condition) {
-        if (!condition.path) return false;
+        return this._passesValueTest(actor, condition);
+    }
 
-        // 1. Fetch the raw value (a path with no prefix is read from the actor)
-        const rawVal = VisageDataPaths.read(condition.path, { actor });
+    /**
+     * Whether a value read from a document passes a test: an attribute condition's fields, or a
+     * status condition's test. The document is the actor for an attribute condition, and one
+     * matched effect for a status condition's test; the path (and a percentage's maximum path) is
+     * read from that document.
+     * @param {foundry.abstract.Document} document - The actor, or one active effect.
+     * @param {Object} test - path, dataType, operator, value, mode and denominatorPath.
+     * @returns {boolean}
+     * @private
+     */
+    static _passesValueTest(document, test) {
+        if (!test?.path) return false;
+
+        // 1. Fetch the raw value (a path with no prefix is read from the document itself)
+        const rawVal = VisageDataPaths.read(test.path, { actor: document });
         if (rawVal === undefined) return false;
 
         // 2. Route to the appropriate data type evaluator
-        if (condition.dataType === "boolean") return this._evalBooleanAttribute(rawVal, condition);
-        if (condition.dataType === "string") return this._evalStringAttribute(rawVal, condition);
+        if (test.dataType === "boolean") return this._evalBooleanAttribute(rawVal, test);
+        if (test.dataType === "string") return this._evalStringAttribute(rawVal, test);
 
         // Default to Number logic
-        return this._evalNumberAttribute(rawVal, condition, actor);
+        return this._evalNumberAttribute(rawVal, test, document);
     }
 
     /**
@@ -649,9 +665,10 @@ export class VisageAutomation {
     }
 
     /**
-     * Evaluates a Number attribute condition (including percentages).
+     * Evaluates a Number attribute condition (including percentages). A percentage's maximum is
+     * read from the same document as the value.
      */
-    static _evalNumberAttribute(rawVal, condition, actor) {
+    static _evalNumberAttribute(rawVal, condition, document) {
         // The shared number rule: a number, or text that is just a number
         let checkVal = VisageDataPaths.toNumber(rawVal);
         const targetVal = VisageDataPaths.toNumber(condition.value);
@@ -661,7 +678,7 @@ export class VisageAutomation {
         // Handle Percentage Calculations
         if (condition.mode === "percent") {
             const maxPath = condition.denominatorPath || condition.path.replace(/\.value$/, ".max");
-            const numMaxVal = VisageDataPaths.toNumber(VisageDataPaths.read(maxPath, { actor }));
+            const numMaxVal = VisageDataPaths.toNumber(VisageDataPaths.read(maxPath, { actor: document }));
 
             if (numMaxVal !== null && numMaxVal > 0) {
                 checkVal = (checkVal / numMaxVal) * 100;
@@ -700,18 +717,52 @@ export class VisageAutomation {
         const targetStatus = condition.customStatus || condition.statusId;
         if (!targetStatus) return false;
 
-        // A core status (e.g. "prone", "blinded") on the actor, or an active effect matching by
-        // name, slug or status id (e.g. "Rage", "Disguise Self"). The matching rule is shared
-        // with @effect. paths, which read from the same effects.
-        const isActive = Boolean(actor.statuses?.has(condition.statusId)) || VisageDataPaths.matchingEffects(actor, condition).length > 0;
-
         if (condition.operator === "active") {
-            return isActive; // True if the actor HAS the effect
+            // With a value test, at least one matched effect must pass it
+            if (this._hasValueTest(condition)) return this._statusEffects(actor, condition).length > 0;
+            return this._statusIsActive(actor, condition); // True if the actor HAS the effect
         } else if (condition.operator === "inactive") {
-            return !isActive; // True if the actor DOES NOT HAVE the effect
+            return !this._statusIsActive(actor, condition); // True if the actor DOES NOT HAVE the effect
         }
 
         return false;
+    }
+
+    /**
+     * Whether a status is active on the actor: a core status (e.g. "prone", "blinded") on the
+     * actor, or an active effect matching by name, slug or status id (e.g. "Rage", "Disguise
+     * Self"). The matching rule is shared with @effect. paths, which read from the same effects.
+     * @private
+     */
+    static _statusIsActive(actor, condition) {
+        return Boolean(actor.statuses?.has(condition.statusId)) || VisageDataPaths.matchingEffects(actor, condition).length > 0;
+    }
+
+    /**
+     * Whether a status condition has a value test on the effect it matches. A test only applies
+     * while looking for an active status: an absent status has no effect to read. A test with no
+     * path is no test (as in rules saved before tests existed).
+     * @private
+     */
+    static _hasValueTest(condition) {
+        return condition.operator === "active" && Boolean(condition.test?.path?.trim());
+    }
+
+    /**
+     * The effects a status condition matches on the actor and, if it has a value test, that pass
+     * it. A status active on the actor with no effect document behind it can't pass a test, as
+     * there is nothing to read.
+     * @param {Actor} actor
+     * @param {Object} condition - A status condition.
+     * @returns {ActiveEffect[]}
+     * @private
+     */
+    static _statusEffects(actor, condition) {
+        const matched = VisageDataPaths.matchingEffects(actor, condition);
+        if (!this._hasValueTest(condition)) return matched;
+
+        const test = VisageDataPaths.effectTest(condition.test);
+        return matched.filter((effect) => this._passesValueTest(effect, test));
     }
 
     /**

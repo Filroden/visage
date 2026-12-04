@@ -768,5 +768,7 @@
     "VISAGE.AttributePicker.NumbersOnly": "Only numbers are listed.",
     "VISAGE.Editor.Effects.Reading.NoStatusCondition": "An @effect path reads from the effect that triggers this Visage, but it has no status condition yet. Add one in Automation.",
     "VISAGE.Editor.Effects.Reading.NoMatchingEffect": "{actor} has no effect that matches this Visage's status condition.",
-    "VISAGE.AttributePicker.NoStatusCondition": "This Visage has no status condition yet, so no effect triggers it and an @effect path can't be read. Add one in Automation."
+    "VISAGE.AttributePicker.NoStatusCondition": "This Visage has no status condition yet, so no effect triggers it and an @effect path can't be read. Add one in Automation.",
+    "_comment_V5_15_KEYS": "--- V5.15 KEYS ---",
+    "VISAGE.Automation.Text.Status.ActiveWithTest": "the actor has {status} where {test}"
 }

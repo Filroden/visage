@@ -120,6 +120,22 @@ export class VisageDataModel extends foundry.abstract.DataModel {
                             // --- Status Condition Properties ---
                             statusId: new StringField({ required: false, nullable: true, label: "VISAGE.Editor.Triggers.StatusId" }),
                             customStatus: new StringField({ required: false, nullable: true, label: "VISAGE.Editor.Triggers.CustomStatusName" }),
+                            // An optional test on the effect the status matched, with an attribute
+                            // condition's fields under their own names (the status condition uses
+                            // `operator` for applied or not). Null (or no path) means no test, as
+                            // in rules saved before tests existed. `value` is a DataField so it can
+                            // hold text, numbers or true/false, and later a formula.
+                            test: new SchemaField(
+                                {
+                                    path: new StringField({ required: false, nullable: true, label: "VISAGE.Editor.Triggers.DataPath" }),
+                                    dataType: new StringField({ required: false, nullable: true, choices: ["boolean", "string", "number"], label: "VISAGE.Editor.Triggers.DataType" }),
+                                    operator: new StringField({ required: false, nullable: true, label: "VISAGE.Editor.Triggers.Operator" }),
+                                    value: new DataField({ required: false, nullable: true, label: "VISAGE.Editor.Triggers.Value" }),
+                                    mode: new StringField({ required: false, nullable: true, choices: ["percent", "absolute"], label: "VISAGE.Editor.Triggers.Mode" }),
+                                    denominatorPath: new StringField({ required: false, nullable: true, label: "VISAGE.Editor.Triggers.DenominatorPath" }),
+                                },
+                                { required: false, nullable: true, initial: null },
+                            ),
 
                             // --- Event Condition Properties ---
                             eventId: new StringField({

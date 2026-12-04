@@ -7,7 +7,10 @@
  * applies and removes them.
  *
  * It covers:
- * - status conditions (the profile's status id, and an Active Effect found by name);
+ * - status conditions (the profile's status id, and an Active Effect found by name), and a status
+ *   condition's value test on the effect it matched (numbers, text, true/false and percentages; any
+ *   matched effect passing; only passing effects giving `@effect.` values; ignored for a status that
+ *   isn't applied; its "In words" sentence);
  * - attribute conditions: every number operator, numbers stored as text (and what isn't a number),
  *   percentages (with an explicit denominator path and with the `.value` to `.max` default), text
  *   and true/false values, and the profile's hit points;
@@ -44,6 +47,11 @@
 
     /** Where the test auras keep their radius, the radius typed into the test Visage, and its image. */
     const AURA_RADIUS_FLAG = "flags.world.visageTestRadius";
+
+    /** More values a test aura can hold, for status conditions' value tests. */
+    const AURA_KIND_FLAG = "flags.world.visageTestKind";
+    const AURA_LIT_FLAG = "flags.world.visageTestLit";
+    const AURA_MAX_FLAG = "flags.world.visageTestRadiusMax";
     const TYPED_RADIUS = 5;
     const AURA_IMAGE = "icons/svg/aura.svg";
     const LOW_PRIORITY_ALPHA = 0.7;
@@ -233,17 +241,32 @@
             timeout: AUTOMATION_TIMEOUT_MS,
         });
 
-    /** Adds an aura (the fixture's named Active Effect) holding a radius, removed when the scenario ends. */
-    async function addAura(token, radius) {
+    /**
+     * Adds an aura (the fixture's named Active Effect) holding a radius, and any other values given
+     * (by path), removed when the scenario ends.
+     */
+    async function addAura(token, radius, values = {}) {
         let effect;
         try {
-            [effect] = await token.actor.createEmbeddedDocuments("ActiveEffect", [{ name: FIXTURE_EFFECT_NAME, img: AURA_IMAGE, [AURA_RADIUS_FLAG]: radius }]);
+            [effect] = await token.actor.createEmbeddedDocuments("ActiveEffect", [{ name: FIXTURE_EFFECT_NAME, img: AURA_IMAGE, [AURA_RADIUS_FLAG]: radius, ...values }]);
         } catch (error) {
             kit.skip(`The system does not allow Active Effects on this actor (${error.message}).`);
         }
         if (!effect) kit.skip("The system did not create the Active Effect.");
         onCleanUp(() => effect.delete().catch(() => {}));
         return effect;
+    }
+
+    /**
+     * A status condition on the fixture's named Active Effect with a value test on that effect. The
+     * test's path is inside the effect; anything not given is a number compared as it is.
+     */
+    const testedStatus = (test, operator = "active") => ({ type: "status", operator, statusId: null, customStatus: FIXTURE_EFFECT_NAME, test: { dataType: "number", mode: "absolute", ...test } });
+
+    /** Skips a scenario that needs two effects of one name when the system keeps only one. */
+    function requireTwoAuras(token) {
+        const auras = auraFacts(token);
+        if (auras.filter((aura) => aura.applied).length < 2) kit.skip(`The system keeps only one effect with the same name: ${kit.describe(auras)}.`);
     }
 
     async function automateGlobally(visage) {
@@ -1111,6 +1134,103 @@
                 await addAura(token, 15);
                 await kit.applyVisage(token, id);
                 await expectStoredRadius(token, id, TYPED_RADIUS, "when applied by hand");
+            },
+        },
+
+        // ----- A status condition's value test -----
+        {
+            name: "Status value test: applies only while the matched effect's value passes, and follows a change to it",
+            async run(token) {
+                const id = automationId(54);
+                await automate(token, automatedVisage(id, { conditions: [testedStatus({ path: AURA_RADIUS_FLAG, operator: "gte", value: 20 })] }));
+                const aura = await addAura(token, 15);
+                await expectNotApplied(token, id, "while the aura's value (15) is below 20", () => ({ auras: auraFacts(token) }));
+                await aura.update({ [AURA_RADIUS_FLAG]: 25 });
+                await expectApplied(token, id, "when the aura's value rises to 25");
+                await aura.update({ [AURA_RADIUS_FLAG]: 10 });
+                await expectRemoved(token, id, "when the aura's value falls to 10");
+            },
+        },
+        {
+            name: "Status value test: met when any matched effect passes, and only passing effects give @effect values",
+            async run(token) {
+                const id = automationId(55);
+                const visage = radiusVisage(id);
+                visage.automation.conditions = [{ id: "condition0", disabled: false, ...testedStatus({ path: AURA_RADIUS_FLAG, operator: "lte", value: 20 }) }];
+                await automate(token, visage);
+                await addAura(token, 25);
+                await expectNotApplied(token, id, "with only an aura of 25, which fails the test", () => ({ auras: auraFacts(token) }));
+                await addAura(token, 15);
+                requireTwoAuras(token);
+                await expectApplied(token, id, "when a second aura, of 15, passes the test");
+                await expectStoredRadius(token, id, 15, "from the aura that passes the test, not the larger one that doesn't");
+            },
+        },
+        {
+            name: "Status value test: text, true/false and percentage tests read the matched effect, with or without an @effect prefix",
+            async run(token) {
+                const text = automationId(56);
+                const flag = automationId(57);
+                const percent = automationId(58);
+                const prefixed = automationId(59);
+                await automate(
+                    token,
+                    automatedVisage(text, { conditions: [testedStatus({ path: AURA_KIND_FLAG, dataType: "string", operator: "includes", value: "FIRE" })] }),
+                    automatedVisage(flag, { conditions: [testedStatus({ path: AURA_LIT_FLAG, dataType: "boolean", operator: "eq", value: true })] }),
+                    automatedVisage(percent, { conditions: [testedStatus({ path: AURA_RADIUS_FLAG, operator: "gte", value: 50, mode: "percent", denominatorPath: AURA_MAX_FLAG })] }),
+                    automatedVisage(prefixed, { conditions: [testedStatus({ path: `@effect.${AURA_RADIUS_FLAG}`, operator: "eq", value: 15 })] }),
+                );
+
+                // "Wildfire" contains "fire" (case ignored), lit is true, 15 is 75% of 20, and 15 equals 15
+                const aura = await addAura(token, 15, { [AURA_KIND_FLAG]: "Wildfire", [AURA_LIT_FLAG]: true, [AURA_MAX_FLAG]: 20 });
+                for (const [id, what] of [[text, "text"], [flag, "true/false"], [percent, "percentage"], [prefixed, "@effect-prefixed"]]) {
+                    await expectApplied(token, id, `when the aura passes the ${what} test`);
+                }
+
+                // "Frost" doesn't contain "fire", lit is false, 16 is 40% of 40, and 16 isn't 15
+                await aura.update({ [AURA_KIND_FLAG]: "Frost", [AURA_LIT_FLAG]: false, [AURA_MAX_FLAG]: 40, [AURA_RADIUS_FLAG]: 16 });
+                for (const [id, what] of [[text, "text"], [flag, "true/false"], [percent, "percentage"], [prefixed, "@effect-prefixed"]]) {
+                    await expectRemoved(token, id, `when the aura no longer passes the ${what} test`);
+                }
+            },
+        },
+        {
+            name: "Status value test: ignored for a status that isn't applied",
+            async run(token) {
+                const id = automationId(60);
+                await automate(token, automatedVisage(id, { conditions: [testedStatus({ path: AURA_RADIUS_FLAG, operator: "gte", value: 1000 }, "inactive")] }));
+                await expectApplied(token, id, "as soon as it's saved, as the aura is missing");
+                await addAura(token, 15);
+                await expectRemoved(token, id, "when the aura is added, though its value would fail the test");
+            },
+        },
+        {
+            name: "In words: a status condition with a value test",
+            noToken: true,
+            async run() {
+                const { VisageAutomationText } = await kit.importModuleFile("src/core/visage-automation-text.js");
+                const text = (condition) => VisageAutomationText.describeCondition(condition);
+                const test = { path: "@effect.flags.rmu.level", dataType: "number", operator: "gte", value: 3, mode: "absolute" };
+
+                const expected = game.i18n.format("VISAGE.Automation.Text.Status.ActiveWithTest", {
+                    status: "Aura",
+                    test: game.i18n.format("VISAGE.Automation.Text.Attribute.Number", { path: "flags.rmu.level", op: VisageAutomationText.operatorWords("gte"), value: 3 }),
+                });
+                const withTest = text({ type: "status", operator: "active", customStatus: "Aura", test });
+                kit.check(withTest === expected, `Expected "${expected}"; got "${withTest}".`);
+
+                const withoutTest = game.i18n.format("VISAGE.Automation.Text.Status.Active", { status: "Aura" });
+                for (const [label, condition] of [
+                    ["no test", { type: "status", operator: "active", customStatus: "Aura", test: null }],
+                    ["a test with no path", { type: "status", operator: "active", customStatus: "Aura", test: { ...test, path: "" } }],
+                ]) {
+                    const actual = text(condition);
+                    kit.check(actual === withoutTest, `Expected "${withoutTest}" with ${label}; got "${actual}".`);
+                }
+
+                const inactive = text({ type: "status", operator: "inactive", customStatus: "Aura", test });
+                const inactiveExpected = game.i18n.format("VISAGE.Automation.Text.Status.Inactive", { status: "Aura" });
+                kit.check(inactive === inactiveExpected, `Expected a test on "isn't applied" to be left out: "${inactiveExpected}"; got "${inactive}".`);
             },
         },
 
