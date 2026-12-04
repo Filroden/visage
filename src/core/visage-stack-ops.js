@@ -83,6 +83,34 @@ export class VisageStackOps {
     }
 
     /**
+     * Sets the values a layer's effects read from game data (each effect's `resolvedRadius`, see
+     * VisageDataPaths.resolveLayerEffects), leaving the rest of the layer as it is. Used when such
+     * a value changes while the layer stays applied, so the running effects can be resized rather
+     * than played again.
+     *
+     * Like setDisabled, this sets the values it is given rather than adjusting the current ones,
+     * so it is safe to repeat.
+     * @param {Object[]} stack
+     * @param {string} layerId
+     * @param {Object<string, number>} values - The new radius for each effect, by effect id.
+     *   Effects not named keep theirs, and a named effect the layer doesn't have is ignored.
+     * @returns {{stack: Object[], changed: boolean}} `changed` is false when the stack has no such
+     *   layer or every named effect already has its value.
+     */
+    static setEffectValues(stack, layerId, values) {
+        const next = copyOf(stack);
+        const effects = next.find((l) => l.id === layerId)?.changes?.effects ?? [];
+
+        let changed = false;
+        for (const effect of effects) {
+            if (!Object.hasOwn(values, effect.id) || effect.resolvedRadius === values[effect.id]) continue;
+            effect.resolvedRadius = values[effect.id];
+            changed = true;
+        }
+        return { stack: next, changed };
+    }
+
+    /**
      * Puts the layers in a new order. Layers missing from the order sort as if they were first in
      * it, keeping their places relative to each other (Array.prototype.sort is stable).
      * @param {Object[]} stack

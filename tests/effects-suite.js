@@ -15,8 +15,10 @@
  *   including after that client's canvas reloads; effects sized by radius are drawn at twice the
  *   radius in grid squares, follow the scene's distance per square, ignore the token's size, and
  *   aren't played without a radius; with the art fitted, the frame is enlarged by how far out the
- *   art reaches; art is measured correctly; and a database path naming several files gives a
- *   token the same file every time;
+ *   art reaches; art is measured correctly; a database path naming several files gives a token
+ *   the same file every time; and a changed radius resizes the running effect in place (the same
+ *   effect, on the player's client too, also for an effect still waiting for its delay, and a
+ *   canvas reload keeps the new size);
  * - Visage sounds: looping sounds start and stop with their layer, fade in and out, stop on revert,
  *   and one-shot sounds end by themselves;
  * - Token Magic FX: filters named `visage-<layer>-<effect>-<n>` are added and removed with their
@@ -142,10 +144,15 @@
     const glow = (color) => ({ filterType: "glow", distance: 10, outerStrength: 4, innerStrength: 0, color, quality: 0.5, padding: 10, animated: null });
 
     /** Saves a Visage on the token's world actor (an unlinked token sees it) and records it for clean-up. */
-    async function saveVisage(token, n, { mode = "overlay", effects = [], changes = {} }) {
+    async function saveVisage(token, n, settings) {
+        created.push({ id: visageId(n), actor: game.actors.get(token.document.actorId) });
+        return storeVisage(token, n, settings);
+    }
+
+    /** Saves a Visage on the token's world actor, new or again, without recording it for clean-up. */
+    async function storeVisage(token, n, { mode = "overlay", effects = [], changes = {} }) {
         const id = visageId(n);
         const actor = game.actors.get(token.document.actorId);
-        created.push({ id, actor });
         await kit.api().Data.save({ id, label: `Test Effects ${n}`, category: "Visage Tests", tags: [], mode, changes: { ...changes, effects } }, actor);
         return id;
     }
@@ -192,6 +199,52 @@
     /** The applied layer's copy of an effect, from the token's stack. */
     const layerEffect = (token, layerId, effectId) =>
         (token.document.getFlag(MODULE_ID, "activeStack") ?? []).find((layer) => layer.id === layerId)?.changes?.effects?.find((copy) => copy.id === effectId) ?? null;
+
+    /** The running module that resizes a layer's radius effects in place (Visage.resizeLayer). */
+    async function visageCore() {
+        return (await kit.importModuleFile("src/core/visage.js")).Visage;
+    }
+
+    /** The Sequencer ids of a layer's running effects on the token. */
+    const effectIdsTagged = (token, tag) =>
+        Sequencer.EffectManager.getEffects({ object: token })
+            .filter((canvasEffect) => (canvasEffect.data?.name ?? "").startsWith(`${tag}|`))
+            .map((canvasEffect) => canvasEffect.id);
+
+    /**
+     * Saves a radius effect's Visage again with a new typed radius and resizes the applied layer
+     * in place, as the automation does when a radius read from game data changes. The Visage has
+     * no automation, so saving it doesn't refresh the layer.
+     */
+    async function resizeTo(token, n, effect, radius) {
+        await storeVisage(token, n, { effects: [{ ...effect, radius }] });
+        const resized = await (await visageCore()).resizeLayer(token, visageId(n));
+        kit.check(resized === true, `Expected the layer to be resized in place; resizeLayer returned ${kit.describe(resized)}.`);
+    }
+
+    /** The diameters Sequencer was given for the player's copies of a layer's effects, in grid squares. */
+    const playerDiameters = (token, tag) =>
+        kit.runAsPlayer(
+            async ({ tokenId, prefix }) => {
+                const playerToken = await globalThis.VisageTestKit.drawnToken(tokenId);
+                return Sequencer.EffectManager.getEffects({ object: playerToken })
+                    .filter((e) => (e.data?.name ?? "").startsWith(prefix))
+                    .map((e) => e.data?.size?.width ?? null);
+            },
+            { tokenId: token.id, prefix: `${tag}|` },
+        );
+
+    /** Waits until the player's client shows exactly one copy of a layer's effect, `squares` grid squares across. */
+    async function expectPlayerDiameter(token, tag, squares, when) {
+        const deadline = performance.now() + EFFECT_TIMEOUT_MS;
+        const matches = (widths) => widths.length === 1 && Math.abs((widths[0] ?? 0) - squares) < 0.01;
+        let widths = await playerDiameters(token, tag);
+        while (!matches(widths) && performance.now() < deadline) {
+            await kit.sleep(250);
+            widths = await playerDiameters(token, tag);
+        }
+        kit.check(matches(widths), `Expected the player's client to show one copy ${squares} squares across ${when}; it shows ${kit.describe(widths)}.`);
+    }
 
     /** A Sequencer database name for the art fitting test's own entries (see test 40). */
     const TEST_DATABASE = "visagetests";
@@ -593,6 +646,70 @@
                 const again = layerEffect(token, id, effect.id)?.resolvedFile;
                 kit.check(again === first, `Expected the same file when applied again (${first}); it was ${kit.describe(again)}.`);
                 await expectEffects(token, maskTag(id), 1, "for the effect playing the picked file");
+            },
+        },
+        {
+            name: "Sequencer: a changed radius resizes the running effect in place, and a canvas reload keeps the new size",
+            async run(token, { scene }) {
+                requireModule(MODULES.sequencer);
+                const distance = canvas.scene.grid.distance;
+                const effect = radiusVisual(2 * distance);
+                const id = await saveVisage(token, 41, { effects: [effect] });
+                await kit.applyVisage(token, id);
+                await expectDiameter(token, maskTag(id), 4, "for a radius of two squares");
+                const [before] = effectIdsTagged(token, maskTag(id));
+
+                await resizeTo(token, 41, effect, 3 * distance);
+                await expectDiameter(token, maskTag(id), 6, "after the radius changes to three squares");
+                const after = effectIdsTagged(token, maskTag(id));
+                kit.check(after.length === 1 && after[0] === before, `Expected the same effect (${before}) to be resized, not played again; the layer's effects are ${kit.describe(after)}.`);
+                const stored = layerEffect(token, id, effect.id)?.resolvedRadius;
+                kit.check(stored === 3 * distance, `Expected the layer to store the new radius of ${3 * distance}; it stored ${kit.describe(stored)}.`);
+
+                await canvas.draw();
+                await kit.waitForScene(scene.id);
+                const redrawn = await kit.drawnToken(token.id);
+                await expectDiameter(redrawn, maskTag(id), 6, "after the canvas reloads");
+                await expectEffects(redrawn, maskTag(id), 1, "after the canvas reloads");
+            },
+        },
+        {
+            name: "Sequencer: a changed radius resizes the player's own copy of the effect too",
+            async run(token, { scene }) {
+                requireModule(MODULES.sequencer);
+                await connectPlayer(scene);
+                const distance = canvas.scene.grid.distance;
+                const effect = radiusVisual(2 * distance);
+                const id = await saveVisage(token, 42, { effects: [effect] });
+                await kit.applyVisage(token, id);
+                await expectPlayerDiameter(token, maskTag(id), 4, "after the GM applied it");
+
+                // After a reload, the player's client shows its own copy (a restore plays on that
+                // client only), which only Visage's message can resize
+                await kit.runAsPlayer(async ({ sceneId }) => {
+                    await canvas.draw();
+                    await globalThis.VisageTestKit.showScene(sceneId);
+                }, { sceneId: scene.id });
+                await expectPlayerDiameter(token, maskTag(id), 4, "after the player's canvas reloaded");
+
+                await resizeTo(token, 42, effect, 3 * distance);
+                await expectDiameter(token, maskTag(id), 6, "on the GM's client after the radius changes");
+                await expectPlayerDiameter(token, maskTag(id), 6, "after the radius changes");
+            },
+        },
+        {
+            name: "Sequencer: a delayed radius effect resized before it starts plays at the new size",
+            async run(token) {
+                requireModule(MODULES.sequencer);
+                const distance = canvas.scene.grid.distance;
+                const effect = radiusVisual(2 * distance, { delay: DELAY_SECONDS * 2 });
+                const id = await saveVisage(token, 43, { effects: [effect] });
+                await kit.applyVisage(token, id);
+                await resizeTo(token, 43, effect, 3 * distance);
+                kit.check(effectsTagged(token, maskTag(id)).length === 0, "Expected the delayed effect not to have started before it was resized; the test needs a longer delay.");
+
+                await expectDiameter(token, maskTag(id), 6, "once its delay has passed");
+                await expectEffects(token, maskTag(id), 1, "once its delay has passed");
             },
         },
         {

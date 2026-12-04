@@ -87,6 +87,7 @@ export class VisageStackWriter {
         apply: "_writeApply",
         remove: "_writeRemove",
         setDisabled: "_writeSetDisabled",
+        setEffectValues: "_writeSetEffectValues",
         reorder: "_writeReorder",
         revert: "_writeRevert",
     };
@@ -101,9 +102,10 @@ export class VisageStackWriter {
      * Makes a change to a token's stack: written here when this client is the writer, otherwise
      * sent to the active GM.
      * @param {TokenDocument} tokenDoc
-     * @param {"apply"|"remove"|"setDisabled"|"reorder"|"revert"} change
+     * @param {"apply"|"remove"|"setDisabled"|"setEffectValues"|"reorder"|"revert"} change
      * @param {Object} [payload] - apply: `{ layer, switchIdentity, clearStack }`; remove:
-     *   `{ layerId }`; setDisabled: `{ layerId, disabled }`; reorder: `{ order }`; revert: none.
+     *   `{ layerId }`; setDisabled: `{ layerId, disabled }`; setEffectValues: `{ layerId, values }`
+     *   (a radius for each effect, by effect id); reorder: `{ order }`; revert: none.
      * @returns {Promise<StackResult>}
      */
     static async change(tokenDoc, change, payload = {}) {
@@ -313,6 +315,24 @@ export class VisageStackWriter {
         return written(next, current, []);
     }
 
+    /**
+     * Stores new values read from game data on a layer's effects (see
+     * VisageStackOps.setEffectValues). Only numbers are accepted: a value that can't be drawn
+     * stops its effect, which takes a full refresh of the layer rather than this change.
+     * @private
+     */
+    static async _writeSetEffectValues(tokenDoc, current, { layerId, values }, user) {
+        if (typeof layerId !== "string" || !isRadiusMap(values)) return refused(REFUSALS.badPayload);
+        if (this._isHiddenLayer(tokenDoc, layerId, user)) return refused(REFUSALS.hidden);
+
+        const { stack, changed } = VisageStackOps.setEffectValues(current.stack, layerId, values);
+        if (!changed) return unchanged(current);
+
+        const next = { stack, identity: current.identity };
+        await this._writeStack(tokenDoc, next, current);
+        return written(next, current, []);
+    }
+
     /** @private */
     static async _writeReorder(tokenDoc, current, { order }) {
         if (!Array.isArray(order) || !order.every((id) => typeof id === "string")) return refused(REFUSALS.badPayload);
@@ -402,6 +422,12 @@ function unchanged(current) {
 /** @returns {StackResult} */
 function written(next, current, removedIds) {
     return { ok: true, changed: true, stack: next.stack, identity: next.identity, previousIdentity: current.identity, removedIds };
+}
+
+/** Whether a payload's values are a plain object of finite numbers (a radius for each effect id). */
+function isRadiusMap(values) {
+    if (!values || typeof values !== "object" || Array.isArray(values)) return false;
+    return Object.values(values).every((value) => Number.isFinite(value));
 }
 
 /** The ids of the layers in one stack that aren't in another. */

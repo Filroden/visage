@@ -338,6 +338,25 @@
                 check(kit.describe(start) === untouched, `A change altered the stack it was given: ${kit.describe(start)}.`);
             },
         },
+        {
+            name: "Stack changes: setting the values a layer's effects read from game data",
+            async run() {
+                const Ops = await stackOps();
+                const aura = (id, resolvedRadius) => ({ id, type: "visual", sizeMode: "radius", resolvedRadius, resolvedFill: 0.6 });
+                const start = [layer("base"), layer("a", { changes: { effects: [aura("e1", 15), aura("e2", 10)] } })];
+                const untouched = kit.describe(start);
+
+                const set = Ops.setEffectValues(start, "a", { e1: 30 });
+                const effects = set.stack[1].changes.effects;
+                check(set.changed && effects[0].resolvedRadius === 30 && effects[0].resolvedFill === 0.6 && effects[1].resolvedRadius === 10, `Setting one effect's radius gave ${kit.describe(set)}.`);
+
+                const again = Ops.setEffectValues(set.stack, "a", { e1: 30 });
+                check(!again.changed && kit.describe(again.stack) === kit.describe(set.stack), `Setting the same radius again should change nothing; got ${kit.describe(again)}.`);
+                check(!Ops.setEffectValues(start, "missing", { e1: 30 }).changed, "Setting values on a layer the stack doesn't have should change nothing.");
+                check(!Ops.setEffectValues(start, "a", { other: 30 }).changed, "Setting a value for an effect the layer doesn't have should change nothing.");
+                check(kit.describe(start) === untouched, `setEffectValues changed the stack it was given: ${kit.describe(start)}.`);
+            },
+        },
     ];
 
     const suite = { title: "Data and migration", tests: TESTS, beforeAll, beforeEach, afterEach, afterAll };

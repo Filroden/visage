@@ -1,6 +1,13 @@
 import { VisageData } from "../data/visage-data.js";
 import { MODULE_ID } from "./visage-constants.js";
 import { VisageDataPaths } from "./visage-data-paths.js";
+import { Visage } from "./visage.js";
+
+/**
+ * What an evaluation does with a Visage that is already applied (see _layerChange): nothing, a
+ * full refresh (removed and applied again), or a resize of its running effects in place.
+ */
+const LAYER_CHANGE = Object.freeze({ none: "none", refresh: "refresh", resize: "resize" });
 
 /**
  * How recently a token must have been hidden or shown for a visibility rule to apply to it. A
@@ -362,11 +369,12 @@ export class VisageAutomation {
         const activeStack = token.document.getFlag(MODULE_ID, "activeStack") || [];
 
         // 1. Build the Transition Queue
-        const { queue, refreshSet, metIdentities, triggeringEffects } = await this._buildTransitionQueue(token, record.visages, activeStack, VisageApi);
+        const { queue, refreshSet, resizeSet, metIdentities, triggeringEffects } = await this._buildTransitionQueue(token, record.visages, activeStack, VisageApi);
 
         // 2. Process Transitions
         await this._processRemovals(token, queue.remove, VisageApi);
         await this._processApplies(token, queue.apply, refreshSet, VisageApi, metIdentities, triggeringEffects);
+        await this._processResizes(token, resizeSet, VisageApi, triggeringEffects);
     }
 
     /**
@@ -377,14 +385,16 @@ export class VisageAutomation {
      * _identityToApply), not only the ones queued to apply.
      *
      * It also returns, for each Visage whose conditions are met, the active effects that triggered
-     * it (see _triggeringEffects). They are passed to apply, for `@effect.` paths to read from, and
-     * an applied Visage is refreshed when the values it reads from them change.
-     * @returns {Promise<{queue: {apply: Object[], remove: Object[]}, refreshSet: Set<string>, metIdentities: Object[], triggeringEffects: Map<string, ActiveEffect[]>}>}
+     * it (see _triggeringEffects). They are passed to apply, for `@effect.` paths to read from.
+     * When the values an applied Visage reads from them change, it is refreshed, or only resized
+     * (see _layerChange): the resized ones are returned in `resizeSet` and aren't queued.
+     * @returns {Promise<{queue: {apply: Object[], remove: Object[]}, refreshSet: Set<string>, resizeSet: Set<string>, metIdentities: Object[], triggeringEffects: Map<string, ActiveEffect[]>}>}
      * @private
      */
     static async _buildTransitionQueue(token, visages, activeStack, VisageApi) {
         const queue = { apply: [], remove: [] };
         const refreshSet = new Set();
+        const resizeSet = new Set();
         const metIdentities = [];
         const triggeringEffects = new Map();
 
@@ -395,15 +405,17 @@ export class VisageAutomation {
             if (hasMetConditions === null) continue;
             if (hasMetConditions) triggeringEffects.set(visage.id, this._triggeringEffects(token.actor, visage.automation));
 
-            const needsRefresh = isActive && (this._checkNeedsRefresh(visage, activeStack) || this._checkValuesChanged(token, visage, activeStack, triggeringEffects.get(visage.id)));
+            const change = isActive ? this._layerChange(token, visage, activeStack, triggeringEffects.get(visage.id), hasMetConditions) : LAYER_CHANGE.none;
+            const needsRefresh = change === LAYER_CHANGE.refresh;
 
             if (needsRefresh) refreshSet.add(visage.id);
+            if (change === LAYER_CHANGE.resize) resizeSet.add(visage.id);
             if (hasMetConditions && this._appliesAsIdentity(visage)) metIdentities.push(visage);
 
             this._routeToQueue(queue, visage, hasMetConditions, isActive, needsRefresh);
         }
 
-        return { queue, refreshSet, metIdentities, triggeringEffects };
+        return { queue, refreshSet, resizeSet, metIdentities, triggeringEffects };
     }
 
     /**
@@ -428,15 +440,39 @@ export class VisageAutomation {
     }
 
     /**
-     * Whether an applied Visage's effects would now read different values from game data than
-     * its layer stored (for example, the largest matching aura has ended and a smaller one
-     * remains), so the layer needs refreshing.
+     * What an applied Visage needs in this evaluation (see LAYER_CHANGE).
+     *
+     * - A Visage saved since it was applied is refreshed, as its data has changed.
+     * - One whose effects would now read different values from game data than its layer stored
+     *   (the value on the matched Active Effect changed, or the largest matching one ended and a
+     *   smaller one remains) is resized in place when it stays applied and every changed value
+     *   goes from one number to another (see VisageDataPaths.layerValueChanges). Otherwise it is
+     *   refreshed: an effect that appears or disappears has to start or stop, and a Visage whose
+     *   conditions are no longer met (or that removes itself on entry) leaves through its queue.
+     * @param {Token} token
+     * @param {Object} visage
+     * @param {Object[]} activeStack
+     * @param {ActiveEffect[]} [triggeringEffects]
+     * @param {boolean} conditionsMet
+     * @returns {string} One of LAYER_CHANGE.
      * @private
      */
-    static _checkValuesChanged(token, visage, activeStack, triggeringEffects = []) {
-        const activeInstance = activeStack.find((layer) => layer.id === visage.id);
-        if (!activeInstance) return false;
-        return VisageDataPaths.layerValuesChanged(visage.changes?.effects, activeInstance.changes?.effects, { actor: token.actor, effects: triggeringEffects });
+    static _layerChange(token, visage, activeStack, triggeringEffects = [], conditionsMet = false) {
+        if (this._checkNeedsRefresh(visage, activeStack)) return LAYER_CHANGE.refresh;
+
+        const layer = activeStack.find((l) => l.id === visage.id);
+        if (!layer) return LAYER_CHANGE.none;
+
+        const { changed, inPlace } = VisageDataPaths.layerValueChanges(visage.changes?.effects, layer.changes?.effects, { actor: token.actor, effects: triggeringEffects });
+        if (Object.keys(changed).length === 0) return LAYER_CHANGE.none;
+
+        const staysApplied = conditionsMet && this._appliesOnEntry(visage);
+        return inPlace && staysApplied ? LAYER_CHANGE.resize : LAYER_CHANGE.refresh;
+    }
+
+    /** Whether a visage's automation applies it (rather than removes it) when its conditions are met. @private */
+    static _appliesOnEntry(visage) {
+        return (visage.automation.onEnter?.action || "apply") === "apply";
     }
 
     /**
@@ -444,7 +480,7 @@ export class VisageAutomation {
      * @private
      */
     static _appliesAsIdentity(visage) {
-        return visage.mode === "identity" && (visage.automation.onEnter?.action || "apply") === "apply";
+        return visage.mode === "identity" && this._appliesOnEntry(visage);
     }
 
     /**
@@ -509,6 +545,23 @@ export class VisageAutomation {
             if (needsRefresh || !(await VisageApi.isActive(token.id, visage.id))) {
                 await VisageApi.apply(token.id, visage.id, { triggeringEffects: triggeringEffects.get(visage.id) ?? [] });
             }
+        }
+    }
+
+    /**
+     * Resizes the running effects of each Visage whose values changed in place (see _layerChange).
+     * Runs after the applies and removals, and skips a Visage they took off the token (another
+     * identity won, for example).
+     * @param {Token} token
+     * @param {Set<string>} resizeSet
+     * @param {Object} VisageApi
+     * @param {Map<string, ActiveEffect[]>} triggeringEffects - The effects that triggered each Visage.
+     * @private
+     */
+    static async _processResizes(token, resizeSet, VisageApi, triggeringEffects) {
+        for (const visageId of resizeSet) {
+            if (!(await VisageApi.isActive(token.id, visageId))) continue;
+            await Visage.resizeLayer(token, visageId, { triggeringEffects: triggeringEffects.get(visageId) ?? [] });
         }
     }
 

@@ -237,6 +237,53 @@ export class Visage {
         });
     }
 
+    /**
+     * Resizes an applied layer's effects in place when the values they read from game data have
+     * changed (the radius on the Active Effect that triggered it, for example), instead of
+     * removing the layer and applying it again. The automation calls this when every changed
+     * value goes from one number to another (see VisageAutomation._layerChange).
+     *
+     * The new values are written to the layer first (through the stack writer), so every client,
+     * and every restore after a reload, uses them. The running copies are then resized on this
+     * client and, through Visage's socket channel, on the others (see VisageSequencer.resize).
+     * Nothing else about the layer is touched: its sounds, macros and filters carry on.
+     *
+     * The values are worked out again here, from the token as it is now. If one has meanwhile
+     * become unreadable (the effect would have to stop), nothing is resized: that change also
+     * triggers an evaluation, which refreshes the layer.
+     * @param {Token|string} tokenOrId
+     * @param {string} visageId
+     * @param {Object} [options]
+     * @param {ActiveEffect[]} [options.triggeringEffects] - The Active Effects the automation
+     *   matched, for `@effect.` paths to read from.
+     * @returns {Promise<boolean>} True if the layer now holds the current values.
+     */
+    static async resizeLayer(tokenOrId, visageId, { triggeringEffects = [] } = {}) {
+        const token = typeof tokenOrId === "string" ? canvas.tokens.get(tokenOrId) : tokenOrId;
+        if (!token) return false;
+
+        const found = this._getVisageData(token, visageId);
+        if (!found) return false;
+
+        return this._queueTask(token.id, async () => {
+            const stack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+            const layer = stack.find((l) => l.id === visageId);
+            if (!layer) return false;
+
+            const context = { actor: token.actor, effects: triggeringEffects };
+            const { changed, inPlace } = VisageDataPaths.layerValueChanges(found.data.changes?.effects, layer.changes?.effects, context);
+            if (Object.keys(changed).length === 0) return true;
+            if (!inPlace) return false;
+
+            const result = await VisageStackWriter.change(token.document, "setEffectValues", { layerId: visageId, values: changed });
+            if (!result.ok) return false;
+
+            const written = result.stack.find((l) => l.id === visageId);
+            if (written && !written.disabled) VisageSequencer.resize(token, visageId, resizedEffects(written, changed));
+            return true;
+        });
+    }
+
     // ==========================================
     // APPLY HELPER METHODS
     // ==========================================
@@ -787,4 +834,17 @@ export class Visage {
 function sameLayers(a, b) {
     if (a.length !== b.length) return false;
     return a.every((layer, index) => layer.id === b[index].id && Boolean(layer.disabled) === Boolean(b[index].disabled));
+}
+
+/**
+ * What VisageSequencer.resize needs of each resized effect: its id, its new radius, and how far
+ * out its art reaches (unchanged, as the same file is playing).
+ * @param {Object} layer - The layer as written.
+ * @param {Object<string, number>} changed - The new radius of each changed effect, by id.
+ * @returns {Array<{id: string, resolvedRadius: number, resolvedFill: number|undefined}>}
+ */
+function resizedEffects(layer, changed) {
+    return (layer.changes?.effects ?? [])
+        .filter((effect) => Object.hasOwn(changed, effect.id) && !effect.disabled)
+        .map(({ id, resolvedRadius, resolvedFill }) => ({ id, resolvedRadius, resolvedFill }));
 }
