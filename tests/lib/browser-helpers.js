@@ -428,6 +428,34 @@
     }
 
     // ======================================================================
+    // A second GM
+    // ======================================================================
+
+    /**
+     * Runs a function as the second GM, in another browser session the automated runner opens (as
+     * runAsPlayer does for the player), and returns its result. Skips the test when there is no
+     * such session (a suite run as a macro).
+     * @param {(args: Object) => *} fn
+     * @param {Object} [args]
+     */
+    async function runAsSecondGM(fn, args = {}) {
+        if (typeof globalThis.visageRunAsSecondGM !== "function") skip("Tests with two GMs need the test runner (npm test), which joins another session as the second GM.");
+        return globalThis.visageRunAsSecondGM(fn.toString(), args);
+    }
+
+    /**
+     * Closes the second GM's session, if one is open, and waits until this client sees only one GM
+     * connected. Which GM writes stacks (and runs automation) depends on who is connected, so a
+     * suite that opened the session closes it before the next suite runs.
+     */
+    async function closeSecondGM() {
+        if (typeof globalThis.visageCloseSecondGM !== "function") return;
+        await globalThis.visageCloseSecondGM();
+        const connectedGMs = () => game.users.filter((user) => user.isGM && user.active).map((user) => user.name);
+        await expectEventually("the second GM to leave", () => connectedGMs().length === 1, connectedGMs, { timeout: SCENE_READY_TIMEOUT_MS });
+    }
+
+    // ======================================================================
     // Canvas settling
     // ======================================================================
 
@@ -703,6 +731,8 @@
         disposeTestScene,
         removeTestScenes,
         runAsPlayer,
+        runAsSecondGM,
+        closeSecondGM,
         importModuleFile,
         waitForScene,
         waitForCanvasSettled,

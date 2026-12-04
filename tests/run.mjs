@@ -1,8 +1,10 @@
 // Runs the Visage integration test suites in one or more Foundry worlds: token behaviour
 // (tests/visage-suite.js), appearance (tests/appearance-suite.js), automation
-// (tests/automation-suite.js), players and permissions (tests/players-suite.js), effects
-// (tests/effects-suite.js), then data and migration (tests/data-suite.js). The players suite works through a second browser session joined
-// as a player, which the runner opens the first time a suite asks for it.
+// (tests/automation-suite.js), players and permissions (tests/players-suite.js), two GMs
+// (tests/gms-suite.js), effects (tests/effects-suite.js), then data and migration
+// (tests/data-suite.js). The players suite works through a second browser session joined as a
+// player, and the two-GM suite through another joined as a second GM; the runner opens each the
+// first time a suite asks for it.
 //
 //   npm test                                   the world that is already launched
 //   npm run test:all                           each of the three test worlds in turn
@@ -19,7 +21,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { FOUNDRY_URL, PLAYER_USER, ensureWorld, joinAsPlayer, joinWorld, restoreServer, serverStatus } from "./lib/foundry.mjs";
+import { FOUNDRY_URL, PLAYER_USER, SECOND_GM_USER, ensureWorld, joinAsPlayer, joinAsSecondGM, joinWorld, restoreServer, serverStatus } from "./lib/foundry.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RESULTS_DIR = join(HERE, "..", "design", "test-results");
@@ -38,6 +40,7 @@ const SUITES = [
     { name: "appearance", file: "appearance-suite.js", global: "VisageAppearanceSuite" },
     { name: "automation", file: "automation-suite.js", global: "VisageAutomationSuite" },
     { name: "players", file: "players-suite.js", global: "VisagePlayersSuite" },
+    { name: "gms", file: "gms-suite.js", global: "VisageGmsSuite" },
     { name: "effects", file: "effects-suite.js", global: "VisageEffectsSuite" },
     { name: "data", file: "data-suite.js", global: "VisageDataSuite" },
 ].map((suite) => ({ ...suite, source: read(suite.file) }));
@@ -128,41 +131,54 @@ function watchConsole(page, messages = [], prefix = "") {
 }
 
 /**
- * A second browser session joined as the player, for tests of what a player can and can't do. It
- * is opened the first time a suite asks for it, so runs without player tests don't need the player
- * user. The shared helpers are loaded into it too, so player-side code can use VisageTestKit.
- * Its console errors are recorded with the GM's, marked with the player's name.
+ * Another browser session joined as a second user: the player, for tests of what a player can and
+ * can't do, or a second GM, for tests with two GMs connected. It is opened the first time a suite
+ * asks for it, so runs without those tests don't need the user. The shared helpers are loaded into
+ * it too, so code run there can use VisageTestKit. Its console errors are recorded with the main
+ * GM's, marked with the user's name.
+ *
+ * It can be closed and opened again. The two-GM suite closes the second GM's session when it ends,
+ * so the suites after it run with one GM connected (which GM writes stacks, and runs automation,
+ * depends on who is connected).
+ * @param {import("playwright").Browser} browser
+ * @param {string[]} consoleErrors
+ * @param {string} userName - For marking console errors.
+ * @param {(page: import("playwright").Page) => Promise<string>} join - Joins the world as the user.
  */
-function playerSession(browser, consoleErrors) {
+function userSession(browser, consoleErrors, userName, join) {
     let opening = null;
     let context = null;
 
     async function open() {
         context = await browser.newContext({ viewport: VIEWPORT });
         const page = await context.newPage();
-        watchConsole(page, consoleErrors, `[${PLAYER_USER}] `);
-        await joinAsPlayer(page);
+        watchConsole(page, consoleErrors, `[${userName}] `);
+        await join(page);
         await unlockAudio(page);
         page.setDefaultTimeout(SUITE_TIMEOUT_MS);
         await page.addScriptTag({ content: HELPERS_SOURCE });
         return page;
     }
 
-    return {
-        page: () => (opening ??= open()),
-        close: () => context?.close(),
-    };
+    async function close() {
+        const closing = context;
+        context = null;
+        opening = null;
+        await closing?.close();
+    }
+
+    return { page: () => (opening ??= open()), close };
 }
 
 /**
- * Lets suites in the GM's page run code as the player: the GM's page calls
- * visageRunAsPlayer(source, args), where source is a function's source text. The function runs in
- * the player's page with args, and its (serialisable) result is returned to the GM's page.
+ * Lets suites in the main GM's page run code in another session: the page calls
+ * globalThis[name](source, args), where source is a function's source text. The function runs in
+ * the other session's page with args, and its (serialisable) result is returned to the main page.
  */
-async function exposePlayer(page, player) {
-    await page.exposeFunction("visageRunAsPlayer", async (source, args) => {
-        const playerPage = await player.page();
-        return playerPage.evaluate(
+async function exposeSession(page, name, session) {
+    await page.exposeFunction(name, async (source, args) => {
+        const otherPage = await session.page();
+        return otherPage.evaluate(
             ({ code, input }) => {
                 const fn = new Function(`return (${code});`)();
                 return fn(input);
@@ -206,16 +222,20 @@ async function inWorld(browser, worldId, work) {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     const consoleErrors = watchConsole(page);
-    const player = playerSession(browser, consoleErrors);
+    const player = userSession(browser, consoleErrors, PLAYER_USER, joinAsPlayer);
+    const secondGM = userSession(browser, consoleErrors, SECOND_GM_USER, joinAsSecondGM);
     try {
-        await exposePlayer(page, player);
+        await exposeSession(page, "visageRunAsPlayer", player);
+        await exposeSession(page, "visageRunAsSecondGM", secondGM);
+        await page.exposeFunction("visageCloseSecondGM", () => secondGM.close());
         await prepareWorld(page, worldId);
         return { world: worldId, ...(await work(page)), consoleErrors };
     } catch (error) {
         return { world: worldId, error: error.message, consoleErrors };
     } finally {
-        // The player leaves first, so the next world can be launched without anyone in this one
+        // The other users leave first, so the next world can be launched without anyone in this one
         await player.close();
+        await secondGM.close();
         await context.close();
     }
 }

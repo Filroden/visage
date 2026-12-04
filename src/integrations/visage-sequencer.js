@@ -362,7 +362,7 @@ export class VisageSequencer {
 
         if (tokenOnCanvas && VisageUtilities.hasSequencer) {
             try {
-                await Sequencer.EffectManager.endEffects({
+                await this._endEffectsHere({
                     object: token,
                     name: `${tag}*`,
                 });
@@ -483,16 +483,62 @@ export class VisageSequencer {
         if (!canvas.tokens.get(tokenId)) return;
 
         try {
-            await Sequencer.EffectManager.endEffects({ object: token, name: `${BASE_TAG}*` });
+            await this._endEffectsHere({ object: token, name: `${BASE_TAG}*` });
             const effects = Sequencer.EffectManager.getEffects({ object: token });
             const targets = effects.filter((e) => e.data.name?.startsWith(MASK_TAG_PREFIX));
 
             for (const effect of targets) {
-                await Sequencer.EffectManager.endEffects({ object: token, name: effect.data.name });
+                await this._endEffectsHere({ object: token, name: effect.data.name });
             }
         } catch (err) {
             console.debug("Visage | Silently ignoring error during full Sequencer revert.", err);
         }
+    }
+
+    /**
+     * Whether this client ends and realigns only the copies of Visage's effects that it created.
+     *
+     * Every client ends and realigns the copies it may act on, and Sequencer passes each change on
+     * to the other clients. A GM may act on anyone's copies, so with several GMs connected each
+     * would act on every copy and Sequencer would pass every change on once per GM. So only the
+     * active GM acts on other users' copies (which also covers copies whose creator has left), and
+     * any other GM acts only on its own, as a player does. Players don't need this: Sequencer's
+     * own permissions already limit them to their copies.
+     * @returns {boolean}
+     * @private
+     */
+    static _actsOnOwnCopiesOnly() {
+        const activeGM = game.users.activeGM;
+        return game.user.isGM && Boolean(activeGM) && !activeGM.isSelf;
+    }
+
+    /**
+     * Whether this client should end or realign a copy of an effect (see _actsOnOwnCopiesOnly).
+     * @param {Object} effect - A Sequencer CanvasEffect.
+     * @returns {boolean}
+     * @private
+     */
+    static _mayActOn(effect) {
+        return !this._actsOnOwnCopiesOnly() || effect.data?.creatorUserId === game.user.id;
+    }
+
+    /**
+     * Ends the effects matching a Sequencer filter that this client should end. Every copy of a
+     * Visage effect has the same name, whoever created it, so a GM who isn't the active GM can't
+     * end only its own copies by name: it ends them by their ids.
+     * @param {Object} filter - A filter for Sequencer's EffectManager (object, name).
+     * @private
+     */
+    static async _endEffectsHere(filter) {
+        if (!this._actsOnOwnCopiesOnly()) {
+            await Sequencer.EffectManager.endEffects(filter);
+            return;
+        }
+
+        const ownIds = Sequencer.EffectManager.getEffects(filter)
+            .filter((effect) => this._mayActOn(effect))
+            .map((effect) => effect.id);
+        if (ownIds.length > 0) await Sequencer.EffectManager.endEffects({ effects: ownIds });
     }
 
     /**
@@ -722,7 +768,9 @@ export class VisageSequencer {
     /**
      * Realigns a layer's visual effects to the token's new texture frame (anchor, scale and
      * mirroring), on this client and (through Visage's socket channel) every other. Each client
-     * updates only the copies it may update; Sequencer passes those updates on to the others.
+     * updates only the copies it may update (with several GMs connected, a GM who isn't the active
+     * GM updates only its own: see _actsOnOwnCopiesOnly); Sequencer passes those updates on to the
+     * others.
      * @param {Token} token
      * @param {string} layerId
      * @param {Object} anticipatedState - The token's texture state once its change lands.
@@ -737,7 +785,7 @@ export class VisageSequencer {
         const layer = currentStack.find((l) => l.id === layerId);
         const visuals = layer?.changes?.effects || [];
 
-        const activeEffects = Sequencer.EffectManager.getEffects({ object: token, origin: layerId }).filter((effect) => effect.userCanUpdate !== false);
+        const activeEffects = Sequencer.EffectManager.getEffects({ object: token, origin: layerId }).filter((effect) => effect.userCanUpdate !== false && this._mayActOn(effect));
 
         const { anchorX, anchorY, scaleX, scaleY, mirrorX: flipX, mirrorY: flipY, width, height } = anticipatedState;
         const tWidth = width ?? token.document?.width ?? 1;
