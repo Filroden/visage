@@ -718,6 +718,10 @@
         title: "Layout",
         tests: CHECKS.map((check) => check.name),
         async run({ only = "", pass = null } = {}) {
+            // A world opens paused, and the pause banner sits across the middle of the screen,
+            // over any window there. Only this client is unpaused (nothing is broadcast), and each
+            // pass reloads the page, so the world itself is left as it was.
+            if (game.paused) game.togglePause(false);
             const report = await kit.runSuite(suite, { only });
             return { ...report, title: `Layout${passLabel(pass)}` };
         },
