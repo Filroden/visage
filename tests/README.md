@@ -82,7 +82,11 @@ Use `npm run release-check -- --skip-tests` to run steps 1 to 3 without Foundry.
 
 The passes are English at font scale 2, 5 (Foundry's default) and 8, French at 5 and 8, and English at 5 with the page set to right to left. Foundry's scale runs from 1 to 10, but at 1 and 10 Foundry's own interface doesn't fit. The right-to-left pass sets the page's direction rather than a right-to-left language, as it checks that Visage's styles flip, which doesn't depend on the words.
 
-A check fails when any text doesn't fit, listing each piece: the text, its localisation key (when it can be matched), where it is, and by how many pixels it overflows. Each window's screenshot is saved to `design/test-results/layout-<time>/<world>/<pass>/`. A language Foundry doesn't offer in the world is skipped. The client settings belong to the runner's own browser session, and are put back after the passes in any case, so your own browser isn't affected.
+A check fails when any text doesn't fit, listing each piece: the text, its localisation key (when it can be matched), where it is, and by how many pixels it overflows. Text below the visible part of a scrolling panel isn't reported (the user scrolls to it), nor is text wholly outside the box that clips it (such as a closed sliding panel; it's checked in the view that shows it). A single clipped line counts as cut off only when more than half of it is hidden, so a font's descenders aren't reported.
+
+Each pass saves its windows' screenshots to `design/test-results/layout-<time>/<world>/<pass>/`, with a `timings.txt` listing how long each check took and what it left on the page. Screenshots show the part of each window inside the browser's 1600 by 900 viewport; the text checks cover the whole window. The suite unpauses the game in its own browser, so the pause banner doesn't cover the screenshots. A language Foundry doesn't offer in the world is skipped. The client settings belong to the runner's own browser session, and are put back after the passes in any case, so your own browser isn't affected.
+
+`--only` picks checks by name as for the other suites (for example `--only Selector`), in every pass. It takes one piece of text, so run two checks as two runs.
 
 The checks look for no particular element, so a redesign changes what they check without breaking them; only the steps that open each panel know the Editor's layout. Text that is meant to be cut short (for example, a long name with an ellipsis) can be excluded with `ALLOWED_TRUNCATION` in `layout-suite.js`.
 
