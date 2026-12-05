@@ -18,7 +18,7 @@
     "VISAGE.Directory.Title.Local": "Visage's local library: {actor}",
     "VISAGE.Directory.Mode.Library": "Library",
     "VISAGE.Directory.Mode.Bin": "Recycle bin",
-    "VISAGE.Directory.SearchPlaceholder": "Search by name or tag...",
+    "VISAGE.Directory.SearchPlaceholder": "Name or tag",
     "VISAGE.Directory.CreateNew.Global": "Create new global layer",
     "VISAGE.Directory.CreateNew.Local": "Create new local layer",
     "VISAGE.Directory.Categories": "Categories",
@@ -329,7 +329,7 @@
     "VISAGE.Editor.Triggers.CustomStatusName": "Or name of active effect",
     "VISAGE.Editor.Triggers.CustomStatusPlaceholder": "e.g., 'Rage' or 'Disguise Self'",
     "VISAGE.GlobalEditor.RingActiveWarning": "A dynamic ring subject texture is active and will be shown on this token. The token's base appearance image is hidden. To change the token's appearance, edit the subject texture in the ring inspector.",
-    "VISAGE.AttributePicker.SearchPlaceholder": "Search paths (e.g. 'hp' or 'ac')",
+    "VISAGE.AttributePicker.SearchPlaceholder": "Search paths (e.g. 'hp')",
     "VISAGE.AttributePicker.Empty": "No matching attributes found.",
     "VISAGE.Notifications.Error.NoActorForAttributes": "Visage | Cannot pick attributes: no actor is associated with this Visage.",
     "VISAGE.Editor.Triggers.DataPathHint": "The property path to watch (e.g. system.attributes.hp.value). Note: the picker only shows raw data. You can manually type derived paths (getters) here if you know them.",
@@ -413,7 +413,7 @@
     "VISAGE.Samples.Items.TokenSize2x2x2": "Token size (2 x 2 x 2)",
     "VISAGE.Samples.Items.TokenSize0_5x0_5x0_5": "Token size (0.5 x 0.5 x 0.5)",
     "VISAGE.Samples.Items.TokenSize1x1x1": "Token size (1 x 1 x 1)",
-    "VISAGE.Gallery.ManageTokens": "Manage scene tokens",
+    "VISAGE.Gallery.ManageTokens": "Manage tokens",
     "VISAGE.Gallery.TokenManager": "Token manager",
     "VISAGE.Gallery.BackToList": "Back to tokens",
     "VISAGE.Gallery.FilterActive": "Active Visages only",
@@ -717,5 +717,6 @@
     "VISAGE.Automation.Editor.RemoveTest": "Remove the test",
     "VISAGE.AttributePicker.EffectMatchesCondition": "{name} (matches this condition)",
     "VISAGE.AttributePicker.FromMatchedEffect": "Values from {effect} on {actor}. The path you choose is read from whichever status effect matches this condition, not only this one.",
-    "VISAGE.Editor.Replay": "Replay and re-pick"
+    "VISAGE.Editor.Replay": "Replay and re-pick",
+    "VISAGE.AttributePicker.Title": "Attribute picker"
 }

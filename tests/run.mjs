@@ -4,20 +4,23 @@
 // (tests/gms-suite.js), effects (tests/effects-suite.js), then data and migration
 // (tests/data-suite.js). The players suite works through a second browser session joined as a
 // player, and the two-GM suite through another joined as a second GM; the runner opens each the
-// first time a suite asks for it.
+// first time a suite asks for it. The layout suite (tests/layout-suite.js) runs only when named
+// with --suite: it checks that Visage's interface text fits, in several languages, font scales and
+// right to left, and saves a screenshot of each window it checks.
 //
 //   npm test                                   the world that is already launched
 //   npm run test:all                           each of the three test worlds in turn
 //   npm test -- --worlds dnd5e-test,rmu-test   each listed world in turn (by world id)
 //   npm test -- --only "moves"                 only tests whose name contains the text
 //   npm test -- --suite automation,effects     only the listed suites (in their usual order)
+//   npm test -- --suite layout                 the layout checks (not part of a full run)
 //   npm test -- --headed                       show the browser window
 //   npm test -- --describe                     print system facts for writing a system profile
 //
 // Worlds can also be listed in VISAGE_TEST_WORLDS (comma-separated). Each run writes a JSON report
 // to design/test-results/. The process exits with code 1 if any test fails or a world cannot be
 // tested, so it can gate a release script. See tests/README.md for setup and connection settings.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -45,11 +48,43 @@ const SUITES = [
     { name: "data", file: "data-suite.js", global: "VisageDataSuite" },
 ].map((suite) => ({ ...suite, source: read(suite.file) }));
 
+/**
+ * The layout checks: not part of a full run, as they report how the interface looks rather than
+ * whether Visage works. They run after any other suites named with them, once per pass.
+ */
+const LAYOUT_SUITE = { name: "layout", file: "layout-suite.js", global: "VisageLayoutSuite", source: read("layout-suite.js") };
+
+/**
+ * The layout passes: each sets Foundry's interface language and font scale (core.language and
+ * core.uiConfig's fontScale, both client settings) and reloads before checking (a new language
+ * needs a reload). Foundry's font scale runs from 1 to 10 with 5 as the default; 2 and 8 are the
+ * small and large ends people use, while 1 and 10 are extreme enough that Foundry's own interface
+ * doesn't fit.
+ *
+ * The right-to-left pass sets the page's direction rather than switching to a right-to-left
+ * language: what it checks is that Visage's styles flip (logical properties, icon and arrow
+ * placement), which doesn't depend on the words, and a language file only counts if the packed
+ * module ships it.
+ */
+const LAYOUT_PASSES = [
+    { language: "en", font: 2 },
+    { language: "en", font: 5 },
+    { language: "en", font: 8 },
+    { language: "fr", font: 5 },
+    { language: "fr", font: 8 },
+    { language: "en", font: 5, rtl: true },
+];
+
+/** Where the layout suite's screenshots go: one folder per run, inside the results folder. */
+const LAYOUT_SHOTS_DIR = join(RESULTS_DIR, `layout-${new Date().toISOString().replaceAll(":", "-")}`);
 /** The whole suite in one world may take a while: fixtures, animations and several moves per scenario. */
 const SUITE_TIMEOUT_MS = 300_000;
 
 /** A typical desktop window, so the canvas and sidebar lay out as they would for a GM. */
 const VIEWPORT = { width: 1600, height: 900 };
+
+/** How long a layout screenshot may take before it is given up (the check itself still runs). */
+const SCREENSHOT_TIMEOUT_MS = 20000;
 
 /**
  * Headless Chromium has no GPU, and Foundry's canvas needs WebGL, so it falls back to the
@@ -84,7 +119,7 @@ function parseArguments(argv) {
 
 /** Stops the run before it starts if --suite names a suite that doesn't exist. */
 function checkSuiteNames(names) {
-    const known = SUITES.map((suite) => suite.name);
+    const known = [...SUITES, LAYOUT_SUITE].map((suite) => suite.name);
     const unknown = names.filter((name) => !known.includes(name.toLowerCase()));
     if (unknown.length) throw new Error(`Unknown suite: ${unknown.join(", ")}. The suites are: ${known.join(", ")}.`);
 }
@@ -98,6 +133,8 @@ function selectedSuites(names) {
     const wanted = new Set(names.map((name) => name.toLowerCase()));
     return SUITES.filter((suite) => wanted.has(suite.name));
 }
+
+const wantsLayout = (names) => names.some((name) => name.toLowerCase() === LAYOUT_SUITE.name);
 
 function splitList(value) {
     return (value ?? "")
@@ -192,6 +229,11 @@ async function exposeSession(page, name, session) {
 async function prepareWorld(page, worldId) {
     if (worldId) await ensureWorld(page, worldId);
     await joinWorld(page);
+    await loadKit(page);
+}
+
+/** Loads the shared helpers and the system profile into a page that has joined the world. */
+async function loadKit(page) {
     await unlockAudio(page);
     await page.evaluate(() => {
         globalThis.VISAGE_TEST_RUNNER = true;
@@ -202,16 +244,166 @@ async function prepareWorld(page, worldId) {
     await page.addScriptTag({ content: profileSource(systemId) });
 }
 
+/** Reloads the game page (the session stays joined) and loads the shared helpers again. */
+async function reloadWorld(page) {
+    await page.reload();
+    await page.waitForFunction(() => globalThis.game?.ready && globalThis.canvas?.ready, null, { timeout: SUITE_TIMEOUT_MS });
+    await loadKit(page);
+}
+
 /** Injects one suite into the page and runs it, returning its report. */
-async function runSuite(page, suite, only) {
+async function runSuite(page, suite, only, extra = {}) {
     await page.addScriptTag({ content: suite.source });
     return page.evaluate(
-        async ({ name, filter }) => {
+        async ({ name, filter, more }) => {
             const entry = globalThis[name];
-            return { title: entry.title, ...(await entry.run({ only: filter })) };
+            return { title: entry.title, ...(await entry.run({ only: filter, ...more })) };
         },
-        { name: suite.global, filter: only },
+        { name: suite.global, filter: only, more: extra },
     );
+}
+
+/**
+ * Sets a layout pass's language and font scale in the page's client settings, before a reload.
+ * Returns why the pass can't run here (the language isn't offered), or nothing.
+ * @returns {Promise<{reason?: string}>}
+ */
+function applyLayoutPass(page, pass) {
+    return page.evaluate(async ({ language, font }) => {
+        // Foundry gathers the languages from core and every package's manifest into
+        // CONFIG.supportedLanguages; the setting's own choices (on the setting or its field, and
+        // possibly a function that lists them) are checked too, in case either is empty
+        const setting = game.settings.settings.get("core.language");
+        const listed = [CONFIG.supportedLanguages, setting?.choices, setting?.type?.choices].map((choices) => (typeof choices === "function" ? choices() : choices));
+        const offered = new Set(listed.flatMap((choices) => (Array.isArray(choices) ? choices : Object.keys(choices ?? {}))));
+        if (offered.size && !offered.has(language)) return { reason: `Foundry doesn't offer the language "${language}" here (it offers ${[...offered].join(", ")}).` };
+
+        const current = game.settings.get("core", "uiConfig");
+        const next = foundry.utils.deepClone(current?.toObject?.() ?? current);
+        next.fontScale = font;
+        await game.settings.set("core", "uiConfig", next);
+        await game.settings.set("core", "language", language);
+        return {};
+    }, pass);
+}
+
+/** Sets the page's direction for a right-to-left pass, after the reload that applied its settings. */
+const applyDirection = (page, pass) =>
+    page.evaluate((rtl) => {
+        document.documentElement.dir = rtl ? "rtl" : "ltr";
+    }, Boolean(pass.rtl));
+
+/** The name of a pass's screenshot folder. */
+const passFolder = (pass) => `${pass.language}-font-${pass.font}${pass.rtl ? "-rtl" : ""}`;
+
+/** The page's language and font scale, to put back after the layout passes. */
+const readLayoutSettings = (page) =>
+    page.evaluate(() => {
+        const ui = game.settings.get("core", "uiConfig");
+        return { language: game.settings.get("core", "language"), fontScale: ui?.fontScale };
+    });
+
+/** Puts back the language and font scale the page had before the layout passes, and reloads. */
+async function restoreLayoutSettings(page, { language, fontScale }) {
+    await page.evaluate(
+        async ({ lang, scale }) => {
+            const current = game.settings.get("core", "uiConfig");
+            const next = foundry.utils.deepClone(current?.toObject?.() ?? current);
+            next.fontScale = scale;
+            await game.settings.set("core", "uiConfig", next);
+            await game.settings.set("core", "language", lang);
+        },
+        { lang: language, scale: fontScale },
+    );
+    await reloadWorld(page);
+}
+
+/** A report for a layout pass that couldn't run, with every check skipped for the same reason. */
+function skippedLayoutPass(pass, reason) {
+    return { title: `Layout (${pass.language}, font ${pass.font}${pass.rtl ? ", right to left" : ""})`, results: [{ name: "Every layout check", status: "skipped", reason }] };
+}
+
+/**
+ * Runs the layout suite once per pass (LAYOUT_PASSES), reloading the page for each, then puts the
+ * language and font scale back. Screenshots go to LAYOUT_SHOTS_DIR, in a folder per world and pass.
+ */
+async function runLayoutPasses(page, only, shots, worldId) {
+    const reports = [];
+    const original = await readLayoutSettings(page);
+    try {
+        for (const pass of LAYOUT_PASSES) {
+            const { reason } = await applyLayoutPass(page, pass);
+            if (reason) {
+                reports.push(skippedLayoutPass(pass, reason));
+                continue;
+            }
+            await reloadWorld(page);
+            await applyDirection(page, pass);
+            shots.dir = join(LAYOUT_SHOTS_DIR, worldId ?? "launched-world", passFolder(pass));
+            reports.push(await runSuite(page, LAYOUT_SUITE, only, { pass }));
+        }
+    } finally {
+        shots.dir = null;
+        await restoreLayoutSettings(page, original);
+    }
+    return reports;
+}
+
+/**
+ * Lets the layout suite save a screenshot of a window: the page calls
+ * visageLayoutScreenshot(name, rect) and the part of the page inside rect (the window's box, in CSS
+ * pixels) is saved as <name>.png in the current pass's folder. Nothing is saved outside a layout
+ * pass.
+ *
+ * The screenshot is taken through the DevTools protocol rather than Playwright's element
+ * screenshot. Each element screenshot of a Foundry window took longer than the one before it
+ * (from a few seconds to several minutes within one pass), while the page itself stayed the same;
+ * a direct capture of a clip has no such waits. Only the part of the window inside the viewport is
+ * saved, which is all a user would see, and a capture that takes too long is given up rather than
+ * holding up the checks.
+ *
+ * visageLayoutLog(line) adds a line to timings.txt in the same folder. The file is written as the
+ * pass runs, so a slow pass can be followed while it is still going.
+ */
+async function exposeLayoutScreenshots(page, shots) {
+    let devTools = null;
+    await page.exposeFunction("visageLayoutScreenshot", async (name, rect) => {
+        if (!shots.dir) return;
+        const clip = clipToViewport(rect, page.viewportSize() ?? VIEWPORT);
+        if (!clip) return;
+        devTools ??= await page.context().newCDPSession(page);
+        const shot = await withinTime(devTools.send("Page.captureScreenshot", { format: "png", clip: { ...clip, scale: 1 } }), SCREENSHOT_TIMEOUT_MS);
+        if (!shot) return;
+        mkdirSync(shots.dir, { recursive: true });
+        writeFileSync(join(shots.dir, `${name.replaceAll(/[^\w-]+/g, "-")}.png`), Buffer.from(shot.data, "base64"));
+    });
+    await page.exposeFunction("visageLayoutLog", async (line) => {
+        if (!shots.dir) return;
+        mkdirSync(shots.dir, { recursive: true });
+        appendFileSync(join(shots.dir, "timings.txt"), `${line}\n`);
+    });
+}
+
+/** The part of a box that lies inside the viewport, or null when none of it does. */
+function clipToViewport(rect, viewport) {
+    const x = Math.max(0, rect.x);
+    const y = Math.max(0, rect.y);
+    const width = Math.min(rect.x + rect.width, viewport.width) - x;
+    const height = Math.min(rect.y + rect.height, viewport.height) - y;
+    return width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+
+/** A promise's result, or null if it hasn't settled within the time given. */
+async function withinTime(promise, ms) {
+    let timer;
+    const late = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+    });
+    try {
+        return await Promise.race([promise, late]);
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 /**
@@ -224,12 +416,14 @@ async function inWorld(browser, worldId, work) {
     const consoleErrors = watchConsole(page);
     const player = userSession(browser, consoleErrors, PLAYER_USER, joinAsPlayer);
     const secondGM = userSession(browser, consoleErrors, SECOND_GM_USER, joinAsSecondGM);
+    const shots = { dir: null };
     try {
         await exposeSession(page, "visageRunAsPlayer", player);
         await exposeSession(page, "visageRunAsSecondGM", secondGM);
         await page.exposeFunction("visageCloseSecondGM", () => secondGM.close());
+        await exposeLayoutScreenshots(page, shots);
         await prepareWorld(page, worldId);
-        return { world: worldId, ...(await work(page)), consoleErrors };
+        return { world: worldId, ...(await work(page, shots, worldId)), consoleErrors };
     } catch (error) {
         return { world: worldId, error: error.message, consoleErrors };
     } finally {
@@ -240,10 +434,12 @@ async function inWorld(browser, worldId, work) {
     }
 }
 
-async function testWorld(page, { only, suites: names }) {
+async function testWorld(page, { only, suites: names }, shots, worldId) {
     const suites = [];
+    // Naming only the layout suite selects none of the others
     for (const suite of selectedSuites(names)) suites.push(await runSuite(page, suite, only));
-    return { environment: suites[0]?.environment, suites };
+    if (wantsLayout(names)) suites.push(...(await runLayoutPasses(page, only, shots, worldId)));
+    return { environment: suites.find((suite) => suite.environment)?.environment, suites };
 }
 
 async function describeWorld(page) {
@@ -316,7 +512,7 @@ async function runTests(browser, options, targets) {
     const worlds = [];
     const totals = { passed: 0, failed: 0, skipped: 0, known: 0 };
     for (const worldId of targets) {
-        const report = await inWorld(browser, worldId, (page) => testWorld(page, options));
+        const report = await inWorld(browser, worldId, (page, shots, id) => testWorld(page, options, shots, id));
         worlds.push(report);
         const counts = printWorld(report);
         for (const key of Object.keys(totals)) totals[key] += counts[key];

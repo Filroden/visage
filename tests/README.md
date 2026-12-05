@@ -9,6 +9,7 @@ These tests run Visage inside real Foundry worlds. There are seven suites, and `
 - **Two GMs** (`gms-suite.js`) acts as a second GM, through another browser session. It checks that both GMs agree which of them is the active GM, that the other GM's stack changes are written by the active GM, and that both GMs changing the same token at the same moment keep their change. Foundry decides which GM is active, so the scenarios ask rather than assume. The second GM's session is closed when the suite ends.
 - **Effects** (`effects-suite.js`) checks Visage's effects with Sequencer (visual effects and sounds), Token Magic FX and Dylan's Animated Tokens: effects, sounds and filters start and stop with their layer, follow delays, disabled effects, switching a layer off and on, switching identity and revert, and leave effects and filters added outside Visage alone; Dylan's Animated Tokens settings are recorded, replaced, switched off and restored as they should be, and Visage sets the sprite sheet's anchors. A few scenarios check the player's client too. Each group is skipped when its module isn't active.
 - **Data and migration** (`data-suite.js`) checks Visage's storage: repairing legacy local data, saving, deleting, restoring and destroying local and global Visages, single writes per change, ownership checks, and recovery from an interrupted migration.
+- **Layout** (`layout-suite.js`, only with `--suite layout`) checks that Visage's interface text fits: it opens each window in the states a user sees and reports any text cut off by its box, spilling out of its container, or too wide for a select or input. See "Layout checks" below.
 
 The tests are not part of the module and are excluded from `npm run pack`.
 
@@ -23,6 +24,7 @@ The tests are not part of the module and are excluded from `npm run pack`.
 | `gms-suite.js` | The two-GM scenarios. Runs in the browser, with another session joined as a second GM. |
 | `effects-suite.js` | The effects scenarios. Runs in the browser. |
 | `data-suite.js` | The data and migration tests. Runs in the browser. |
+| `layout-suite.js` | The layout checks. Runs in the browser, once per language and font scale (see "Layout checks"). |
 | `run.mjs` | The runner. Opens a browser with Playwright, joins each world as the GM, loads the helpers, the system's profile and the suites, and prints the results. When a suite first asks to act as a player, it opens a second session joined as the player, and when one first asks to act as a second GM, another joined as that GM (closed again when the two-GM suite ends). |
 | `lib/foundry.mjs` | Connecting to Foundry: server status, switching worlds, and joining a world as the GM, the player or the second GM. |
 | `lib/settings.mjs` | Loads your local settings from `tests/.env` (see Settings). |
@@ -45,6 +47,7 @@ Start Foundry first. The runner connects to a running server; it does not start 
 | `npm test -- --worlds world-a,world-b` | Runs every test in each listed world. Use the world ids (folder names), not their titles. |
 | `npm test -- --only "move"` | Runs only the tests (in any suite) whose name contains the text. |
 | `npm test -- --suite automation,effects` | Runs only the listed suites, in their usual order: `token`, `appearance`, `automation`, `players`, `gms`, `effects`, `data`. Useful for a bug that only shows after the tests that run before it in the same suite. Can be combined with `--only`. |
+| `npm test -- --suite layout` | Runs only the layout checks (see "Layout checks"). They aren't part of a full run or the release check. |
 | `npm test -- --headed` | Shows the browser window. Use it if the canvas fails to start headless, or to watch a run. |
 | `npm test -- --describe` | Runs no tests. Prints each world's actor types, status effect ids, and the hit point and size data paths on a new actor, for writing a system profile. |
 | `npm run release-check` | Runs lint, pack, a check of `dist`, and `test:all`, stopping at the first failure (see below). |
@@ -72,6 +75,16 @@ Every run also writes a full report to `design/test-results/<time>.json`: each w
 4. `npm run test:all`
 
 Use `npm run release-check -- --skip-tests` to run steps 1 to 3 without Foundry.
+
+### Layout checks
+
+`npm test -- --suite layout` checks that Visage's interface text fits its space, in several languages, at several interface font sizes and right to left. For each pass it sets Foundry's language (`core.language`) and font scale (`fontScale` in `core.uiConfig`), reloads, and opens every Visage window: each layer and view of the Editor, the timeline and attribute pickers, the library (global, local, token manager, recycle bin), the Selector HUD, the module settings and the sample importer.
+
+The passes are English at font scale 2, 5 (Foundry's default) and 8, French at 5 and 8, and English at 5 with the page set to right to left. Foundry's scale runs from 1 to 10, but at 1 and 10 Foundry's own interface doesn't fit. The right-to-left pass sets the page's direction rather than a right-to-left language, as it checks that Visage's styles flip, which doesn't depend on the words.
+
+A check fails when any text doesn't fit, listing each piece: the text, its localisation key (when it can be matched), where it is, and by how many pixels it overflows. Each window's screenshot is saved to `design/test-results/layout-<time>/<world>/<pass>/`. A language Foundry doesn't offer in the world is skipped. The client settings belong to the runner's own browser session, and are put back after the passes in any case, so your own browser isn't affected.
+
+The checks look for no particular element, so a redesign changes what they check without breaking them; only the steps that open each panel know the Editor's layout. Text that is meant to be cut short (for example, a long name with an ellipsis) can be excluded with `ALLOWED_TRUNCATION` in `layout-suite.js`.
 
 ### Settings
 

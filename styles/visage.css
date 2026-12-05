@@ -3763,6 +3763,7 @@ li.context-item .visage-icon-domino {
 
 .visage-filter-bar {
     flex: 0 0 auto;
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: var(--visage-space-s);
@@ -3783,7 +3784,7 @@ li.context-item .visage-icon-domino {
     overflow-x: auto;
     align-items: center;
     gap: var(--visage-space-xs);
-    flex: 1;
+    flex: 1 1 8rem;
     scrollbar-width: none;
     padding-block-end: 2px;
 }
@@ -4337,6 +4338,11 @@ li.context-item .visage-icon-domino {
     padding-block-start: var(--visage-space-m);
 }
 
+.visage-filter-bar .sidebar-footer {
+    flex-shrink: 0;
+    margin-inline-start: auto;
+}
+
 .visage-token-panel {
     width: 0;
     opacity: 0;
@@ -4837,10 +4843,10 @@ button.visage-tool-icon {
 
 /* --- Ruler --- */
 .visage-timeline-ruler {
-    height: 30px;
+    height: var(--visage-size-32);
     background: var(--visage-bg-panel);
     position: relative;
-    padding-inline-start: 40px; /* Space for the track headers */
+    padding-inline-start: var(--visage-size-40); /* Space for the track headers */
 }
 
 .visage-ruler-ticks {
@@ -4886,11 +4892,11 @@ button.visage-tool-icon {
 }
 
 .visage-ruler-ticks .visage-tick-label.top {
-    bottom: 14px;
+    bottom: var(--visage-size-14);
 }
 
 .visage-ruler-ticks .visage-tick-label.bottom {
-    top: 14px;
+    top: var(--visage-size-14);
 }
 
 .visage-ruler-ticks .visage-tick.visage-zero-anchor .visage-tick-label {
@@ -5196,7 +5202,6 @@ button.visage-tool-icon {
     flex: 0 0 auto;
     color: var(--visage-color-warning);
 }
-
 
 /* --- Fitting Art to a Radius ---
    The "Fit the art to the radius" row (its checkbox with the "Measure again" button at the end),

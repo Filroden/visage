@@ -64,7 +64,7 @@ export class VisageAttributePicker extends HandlebarsApplicationMixin(Applicatio
         id: "visage-attribute-picker",
         classes: ["visage", "visage-attribute-picker-app"],
         window: {
-            title: "VISAGE.Editor.Triggers.AttributePicker",
+            title: "VISAGE.AttributePicker.Title",
             icon: "visage-icon attribute-picker ",
             resizable: true,
         },
