@@ -18,7 +18,7 @@
  *   GM applies;
  * - that the GM's client writes the stack changes a player sends it (Visage's stack writer), to
  *   the token's current stack and whatever scene the GM is viewing, and refuses changes the
- *   player may not make;
+ *   player may not make (including an apply that would clear Visages hidden from them);
  * - that the player and the GM changing the same token at the same moment both keep their change.
  *
  * The test scene is activated for the run, so the player's canvas shows it, and the scene that
@@ -513,7 +513,17 @@
                 expectRefusedByGM(await playerSendsChange(token, "apply", {}, IDS.hiddenIdentity), "the player applying a hidden local identity");
                 expectRefusedByGM(await playerSendsChange(token, "remove", { layerId: IDS.hidden }), "the player removing a hidden Visage");
                 expectRefusedByGM(await playerSendsChange(token, "setDisabled", { layerId: IDS.hidden, disabled: true }), "the player switching off a hidden Visage");
+                expectRefusedByGM(await playerSendsChange(token, "apply", { clearStack: true }, IDS.visible), "the player clearing a stack that holds a hidden Visage");
                 await expectStackUnchanged(token, before, "after the refused changes");
+            },
+        },
+        {
+            name: "The GM writes a player's apply that clears the stack when nothing on it is hidden from them",
+            async run(token) {
+                requireActiveGM();
+                await kit.applyVisage(token, IDS.publicGlobal);
+                expectWritten(await playerSendsChange(token, "apply", { clearStack: true }, IDS.visible), "the player's apply that clears the stack");
+                await kit.expectEventually("the stack to hold only the player's layer", () => kit.describe(stackIds(token)) === kit.describe([IDS.visible]), () => stackIds(token));
             },
         },
         {

@@ -32,6 +32,7 @@ const REFUSALS = {
     notOwner: "the sender doesn't own the token",
     hidden: "the Visage is hidden from the sender",
     hiddenIdentity: "the token's identity is hidden from the sender",
+    clearsHidden: "clearing the stack would remove Visages hidden from the sender",
 };
 
 /**
@@ -258,7 +259,7 @@ export class VisageStackWriter {
     static async _writeApply(tokenDoc, current, { layer, switchIdentity = false, clearStack = false }, user) {
         if (typeof layer?.id !== "string") return refused(REFUSALS.badPayload);
 
-        const refusal = this._applyRefusal(tokenDoc, current, layer.id, switchIdentity, user);
+        const refusal = this._applyRefusal(tokenDoc, current, layer.id, { switchIdentity, clearStack }, user);
         if (refusal) return refused(refusal);
 
         // The portrait falls back to the token's look before any Visage, taken now if this is the first layer
@@ -272,15 +273,26 @@ export class VisageStackWriter {
 
     /**
      * Why a user may not apply a Visage, or null. A player may only apply a Visage they can see
-     * (one that exists and isn't hidden from them), and may not replace an identity they couldn't
-     * apply themselves.
+     * (one that exists and isn't hidden from them), may not replace an identity they couldn't
+     * apply themselves, and may not clear a stack that holds Visages hidden from them.
+     *
+     * Clearing is refused outright rather than keeping the hidden layers (as a player's revert
+     * does): an apply that clears the stack makes the new layer the identity, and keeping a hidden
+     * layer (perhaps the current identity) beside it would leave two layers claiming that role.
+     * @param {TokenDocument} tokenDoc
+     * @param {{stack: Object[], identity: string|null}} current
+     * @param {string} layerId
+     * @param {{switchIdentity: boolean, clearStack: boolean}} options
+     * @param {User} user
+     * @returns {string|null} One of REFUSALS.
      * @private
      */
-    static _applyRefusal(tokenDoc, current, layerId, switchIdentity, user) {
+    static _applyRefusal(tokenDoc, current, layerId, { switchIdentity, clearStack }, user) {
         if (user.isGM) return null;
 
         const found = VisageVisibility.find(tokenDoc.actor, layerId);
         if (!found || VisageVisibility.isHiddenFrom(found, user)) return REFUSALS.hidden;
+        if (clearStack && VisageVisibility.hiddenLayerIds(tokenDoc.actor, current.stack, user).length > 0) return REFUSALS.clearsHidden;
 
         if (!switchIdentity || !current.identity || current.identity === layerId) return null;
         const identity = VisageVisibility.find(tokenDoc.actor, current.identity);

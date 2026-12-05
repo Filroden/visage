@@ -401,7 +401,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
         // 2. Build Transformations
         let rawImg = data.changes?.texture?.src || "";
-        const context = await VisageData.buildPresentationContext(data, { isActive: false });
+        const context = await this._presentationContext(data, { isActive: false });
         const inspectorData = this._buildInspectorContext();
         const stageData = this._buildStagePreviewContext(data.changes || {}, context);
 
@@ -974,21 +974,65 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 
     /**
-     * The file a radius effect previews (see VisageArtFit.pickFile). A database path naming several
-     * files gets a new pick each time the effect is applied, so the preview can't show the file
-     * the canvas will play; it picks one of its own, once per effect and path while the editor is
-     * open, so the preview and its art fit line don't change file on every redraw. Null when
-     * Visage can't pick the file.
+     * The file a visual effect previews. A path naming several files (a database path, or a file
+     * pattern) gets a new pick each time the effect is applied, so the preview can't show the file
+     * the canvas will play; it picks one of its own, kept per effect and path while the editor is
+     * open (or until the preview is replayed, see _onReplayPreview), so the preview and the art fit line
+     * don't change file on every redraw.
+     *
+     * A database or file path is picked here (see VisageArtFit.pickFile). A file pattern is looked
+     * up on the server, which takes a moment, so it is picked before the preview is built (see
+     * _pickPatternFiles) and is null until then. Null too when the path names no file Visage can
+     * pick.
      * @private
      */
-    _previewArtFile(effect) {
+    _previewFile(effect) {
         this._previewPicks ??= new Map();
         const kept = this._previewPicks.get(effect.id);
         if (kept?.path === effect.path) return kept.file;
+        if (VisageArtFit.isFilePattern(effect.path)) return null;
 
         const file = VisageArtFit.pickFile(effect.path);
         this._previewPicks.set(effect.id, { path: effect.path, file });
         return file;
+    }
+
+    /**
+     * Picks a file for each visual effect whose path is a file pattern and has no pick yet (see
+     * _previewFile), with the wildcard lookup the token's own image uses.
+     * @param {Object[]} effects - The visual effects being previewed.
+     * @private
+     */
+    async _pickPatternFiles(effects) {
+        this._previewPicks ??= new Map();
+        for (const effect of effects) {
+            if (!VisageArtFit.isFilePattern(effect.path) || this._previewPicks.get(effect.id)?.path === effect.path) continue;
+            const file = await VisageUtilities.resolvePath(effect.path);
+            this._previewPicks.set(effect.id, { path: effect.path, file: file || null });
+        }
+    }
+
+    /**
+     * The file an image path previews: the token image, the portrait or the ring's subject. A file
+     * pattern (a wildcard) is looked up on the server and the pick is kept per path, so the
+     * preview doesn't show a different image on every redraw (see _onReplayPreview for a new
+     * pick). As on the canvas, where the pick is made when the Visage is applied and kept until it
+     * is applied again. Any other path is returned as it is.
+     * @param {string} path
+     * @returns {Promise<string|null>}
+     * @private
+     */
+    _previewImage(path) {
+        if (!VisageArtFit.isFilePattern(path)) return VisageUtilities.resolvePath(path);
+        this._imagePicks ??= new Map();
+        // The promise is kept, so redraws asking at the same moment share one lookup
+        if (!this._imagePicks.has(path)) this._imagePicks.set(path, VisageUtilities.resolvePath(path));
+        return this._imagePicks.get(path);
+    }
+
+    /** Builds the presentation context with the preview's kept image picks (see _previewImage). @private */
+    _presentationContext(data, options = {}) {
+        return VisageData.buildPresentationContext(data, { ...options, resolvePath: (path) => this._previewImage(path) });
     }
 
     /**
@@ -997,8 +1041,9 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
      * @private
      */
     _previewArtFill(effect) {
-        if (effect.fitArt === false) return 1;
-        const file = this._previewArtFile(effect);
+        // A file pattern's art isn't fitted on the canvas (see Visage._fitRadiusArt), so not here either
+        if (effect.fitArt === false || VisageArtFit.isFilePattern(effect.path)) return 1;
+        const file = this._previewFile(effect);
         const { fill } = file ? VisageArtFit.peek(file) : { fill: null };
         return fill > 0 ? fill : 1;
     }
@@ -1016,7 +1061,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         const t = (key, data) => (data ? game.i18n.format(`VISAGE.Editor.Effects.ArtFit.${key}`, data) : game.i18n.localize(`VISAGE.Editor.Effects.ArtFit.${key}`));
 
         if (VisageArtFit.isFilePattern(effect.path)) return { state: "warning", icon: "warning", text: t("FilePattern") };
-        const file = this._previewArtFile(effect);
+        const file = this._previewFile(effect);
         if (!file) return null;
 
         const { measured, fill } = VisageArtFit.peek(file);
@@ -1071,7 +1116,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
      */
     _onMeasureArt() {
         const effect = this._effects?.find((e) => e.id === this._activeEffectId);
-        const file = effect ? this._previewArtFile(effect) : null;
+        const file = effect ? this._previewFile(effect) : null;
         if (!file) return;
         VisageArtFit.forget(file);
         this._refreshArtFit();
@@ -2595,8 +2640,17 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         this.render();
     }
 
+    /**
+     * Plays the preview again from the start, with a new pick for everything that picks from
+     * several files: effects (see _previewFile), sounds (which pick as they restart, see
+     * VisageMediaController.syncAudio), and the token image, portrait and ring subject wildcards
+     * (see _previewImage). Between replays the preview keeps its picks, so nothing changes file
+     * while the Visage is being edited.
+     */
     _onReplayPreview(event, target) {
         target.querySelector("i")?.animate([{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], { duration: 500 });
+        this._previewPicks?.clear();
+        this._imagePicks?.clear();
         this._mediaController.stopAll();
         this._updatePreview();
     }
@@ -2627,7 +2681,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         this._injectPreviewHTML(html, previewData.imgTransform, previewData.ringTransform, previewData.originStyle, changes);
 
         // 4. Update UI Badges & Audio
-        const context = await VisageData.buildPresentationContext({ changes });
+        const context = await this._presentationContext({ changes });
         this._updateUIBadges(context.meta, changes);
         this._mediaController.syncAudio(this._effects || [], this.rendered);
 
@@ -2722,14 +2776,17 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         const activeVisuals = (this._effects || []).filter((e) => !e.disabled && e.type === "visual" && e.path);
         const tintedEffects = activeVisuals.filter((e) => e.tint).map((e) => ({ id: e.id, tint: e.tint }));
 
+        await this._pickPatternFiles(activeVisuals.filter((e) => VisageArtFit.isFilePattern(e.path)));
+
         const mapEffectPreview = (e) => {
             const base = this._mediaController.prepareEffectStyle(e);
 
-            // A radius effect previews the file it would be given on the canvas (see _previewArtFile)
-            const artFile = VisageDataPaths.readsRadius(e) ? this._previewArtFile(e) : null;
-            if (artFile) {
-                base.resolvedPath = artFile;
-                base.isVideo = VisageUtilities.isVideo(artFile);
+            // Each effect previews the file kept for it (see _previewFile), so a path naming
+            // several files doesn't change file on every redraw
+            const file = this._previewFile(e);
+            if (file) {
+                base.resolvedPath = file;
+                base.isVideo = VisageUtilities.isVideo(file);
             }
 
             // Pass the absolute scales down into the calculator
@@ -2750,7 +2807,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         const radiusRing = ringDiameter === null ? null : { size: (ringDiameter / this._previewTokenSize) * 100 };
 
         // Path Resolution & Context. If it is an unresolved wildcard, pass an empty string so the CSS fallback triggers naturally to prevent 404s.
-        const context = await VisageData.buildPresentationContext({ changes });
+        const context = await this._presentationContext({ changes });
         const safeImg = context.isWildcard && context.resolvedPath.includes("*") ? "" : context.resolvedPath;
 
         // Lighting Math

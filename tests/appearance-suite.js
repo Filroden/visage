@@ -4,7 +4,8 @@
  * Runs inside a Foundry world as a Game Master, after tests/lib/browser-helpers.js and the system
  * profile. It applies, stacks, removes and reverts each appearance property Visage controls (light,
  * scale, mirroring, anchors, dynamic rings, disposition, opacity, rotation lock, depth, portraits,
- * wildcard textures and identity switching) and checks what the token shows at each step.
+ * wildcard textures and ring subjects, and identity switching) and checks what the token shows at
+ * each step.
  *
  * Every scenario records the token's appearance before it starts and checks, after a final revert,
  * that the token is back to exactly that. A property that is not restored therefore fails the
@@ -75,6 +76,7 @@
         lockRotation: "VisageTestLockRt",
         depth: "VisageTestDepth3",
         wildcard: "VisageTestWildcd",
+        ringWildcard: "VisageTestRingWc",
         portrait: "VisageTestPortrt",
         tiny: "VisageTestTinyOv",
     };
@@ -100,6 +102,13 @@
         { id: IDS.lockRotation, scope: "local", label: "Test Rotation Lock", mode: "overlay", changes: { lockRotation: true } },
         { id: IDS.depth, scope: "local", label: "Test Depth", mode: "overlay", changes: { depth: DEPTH } },
         { id: IDS.wildcard, scope: "local", label: "Test Wildcard", mode: "overlay", changes: { texture: { src: WILDCARD_TEXTURE } } },
+        {
+            id: IDS.ringWildcard,
+            scope: "local",
+            label: "Test Ring Wildcard",
+            mode: "overlay",
+            changes: { ring: { enabled: true, colors: { ring: RING.ring, background: RING.background }, effects: RING.effects, subject: { texture: WILDCARD_TEXTURE, scale: RING.subjectScale } } },
+        },
         { id: IDS.portrait, scope: "local", label: "Test Portrait", mode: "overlay", changes: { portrait: PORTRAIT } },
         // Global, so it can be applied to the size tests' own actors as well as the fixture actor
         { id: IDS.tiny, scope: "global", label: "Visage Test Tiny", mode: "overlay", changes: SIZE(TINY_SIZE) },
@@ -439,6 +448,16 @@
                 await kit.applyVisage(token, IDS.wildcard);
                 await expectValue(token, `the texture to be one file matching ${WILDCARD_TEXTURE}`, (d) => d.texture.src, (src) => WILDCARD_MATCH.test(src) && !src.includes("*"));
                 await kit.removeVisage(token, IDS.wildcard);
+                await kit.expectAppearance(token, original);
+            },
+        },
+        {
+            name: "A wildcard ring subject resolves to one matching file and is restored",
+            async run(token) {
+                const original = kit.appearanceOf(doc(token));
+                await kit.applyVisage(token, IDS.ringWildcard);
+                await expectValue(token, `the ring subject to be one file matching ${WILDCARD_TEXTURE}`, (d) => d.ring.subject?.texture, (src) => WILDCARD_MATCH.test(src ?? "") && !src.includes("*"));
+                await kit.removeVisage(token, IDS.ringWildcard);
                 await kit.expectAppearance(token, original);
             },
         },

@@ -459,6 +459,14 @@ export class VisageData {
             }
         }
 
+        // 4. Resolve a wildcard ring subject, as for the texture: the ring can't load a pattern,
+        // and picking here keeps the file until the Visage is applied again
+        const subject = layer.changes.ring?.subject;
+        if (layer.changes.ring?.enabled && subject?.texture) {
+            const resolvedSubject = await VisageUtilities.resolvePath(subject.texture);
+            if (resolvedSubject) layer.changes.ring.subject = { ...subject, texture: resolvedSubject };
+        }
+
         return layer;
     }
 
@@ -572,10 +580,14 @@ export class VisageData {
      * Centralises media path resolution and wildcard detection before formatting the UI object.
      * @param {Object} data - The raw Visage data.
      * @param {Object} [options={}] - Custom presentation flags (e.g., isActive).
+     * @param {function(string): Promise<string|null>} [options.resolvePath] - Resolves an image
+     *   path (picking a file for a wildcard). Defaults to VisageUtilities.resolvePath.
      * @returns {Promise<Object>} The fully resolved data formatted for the UI.
      */
     static async buildPresentationContext(data, options = {}) {
         const c = data.changes || {};
+        // A caller can resolve wildcards its own way (the editor keeps its picks between redraws)
+        const { resolvePath = (path) => VisageUtilities.resolvePath(path), ...presentation } = options;
 
         // 1. Extract the raw path
         const rawPath = this.getRepresentativeImage(c);
@@ -584,12 +596,12 @@ export class VisageData {
         const isWildcard = (rawPath || "").includes("*") || (rawPath || "").includes("?");
 
         // 3. Resolve media paths asynchronously
-        const resolvedPath = await VisageUtilities.resolvePath(rawPath);
-        const resolvedPortrait = c.portrait ? await VisageUtilities.resolvePath(c.portrait) : undefined;
+        const resolvedPath = await resolvePath(rawPath);
+        const resolvedPortrait = c.portrait ? await resolvePath(c.portrait) : undefined;
 
         // 4. Delegate to the synchronous formatter
         return this.toPresentation(data, {
-            ...options,
+            ...presentation,
             isWildcard,
             resolvedPath,
             resolvedPortrait,
