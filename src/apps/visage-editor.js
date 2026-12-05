@@ -974,15 +974,21 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 
     /**
-     * The file a radius effect previews: the one the sample token would be given (see
-     * VisageArtFit.pickFile), so a database path naming several files shows the same one the
-     * canvas would. Without a selected token, the editor's own token stands in (none for a global
-     * Visage, which still picks consistently). Null when Visage can't pick the file.
+     * The file a radius effect previews (see VisageArtFit.pickFile). A database path naming several
+     * files gets a new pick each time the effect is applied, so the preview can't show the file
+     * the canvas will play; it picks one of its own, once per effect and path while the editor is
+     * open, so the preview and its art fit line don't change file on every redraw. Null when
+     * Visage can't pick the file.
      * @private
      */
     _previewArtFile(effect) {
-        const tokenId = canvas.tokens?.controlled?.[0]?.id ?? this.tokenId;
-        return VisageArtFit.pickFile(effect.path, VisageArtFit.seed(tokenId, this.visageId, effect.id));
+        this._previewPicks ??= new Map();
+        const kept = this._previewPicks.get(effect.id);
+        if (kept?.path === effect.path) return kept.file;
+
+        const file = VisageArtFit.pickFile(effect.path);
+        this._previewPicks.set(effect.id, { path: effect.path, file });
+        return file;
     }
 
     /**

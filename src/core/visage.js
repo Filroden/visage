@@ -12,6 +12,9 @@ import { VisageVisibility } from "./visage-visibility.js";
 import { VisageStackWriter } from "./visage-stack-writer.js";
 import { VisageStackOps } from "./visage-stack-ops.js";
 
+/** The effect types whose file Visage picks once per application (see Visage._resolveEffectFile). */
+const PICKED_EFFECT_TYPES = new Set(["visual", "audio"]);
+
 /**
  * The core API class for the Visage module.
  * Manages the application, removal, and restoration of visual modifications (Visages) on tokens.
@@ -290,9 +293,9 @@ export class Visage {
 
     /**
      * Works out what a layer's effects need from the game and their files before they play: the
-     * values they read from game data (see VisageDataPaths.resolveLayerEffects), and for effects
-     * sized by radius, the file they play and how far out its art reaches (see
-     * _resolveEffectArt). Says in the console when an effect's path gave no usable number, so a
+     * values they read from game data (see VisageDataPaths.resolveLayerEffects), the file each
+     * visual effect and sound plays, and for effects sized by radius, how far out its art reaches
+     * (see _resolveEffectFile). Says in the console when an effect's path gave no usable number, so a
      * GM can see why an effect has its typed size or isn't playing.
      * @returns {Promise<Object[]>} The layer's effects, with what was worked out for them.
      * @private
@@ -308,26 +311,48 @@ export class Visage {
             const read = effect.radiusPath ? `${effect.radiusPath} gave ${found.length ? JSON.stringify(found) : "nothing"}` : "it has no radius";
             console.warn(`Visage | "${layer.label}" on ${token.name}: effect "${effect.label}": ${read}, ${outcome}.`);
         }
-        return Promise.all(effects.map((effect) => this._resolveEffectArt(token, layer, effect)));
+        return Promise.all(effects.map((effect) => this._resolveEffectFile(token, layer, effect)));
     }
 
     /**
-     * For an effect sized by radius: the file it plays (`resolvedFile`, picked for this token, see
-     * VisageArtFit.pickFile) and how far out that file's art reaches (`resolvedFill`, see
-     * VisageArtFit.measure), stored on the layer so every client and every restore draws the same
-     * file at the same size. With "Fit the art to the radius" off, or when the art can't be
-     * measured, the fill is 1 (the frame's edge sits on the radius).
+     * The file a visual effect or sound plays (`resolvedFile`), picked when the layer is applied
+     * (at random from its path's files, see VisageArtFit.pickFile) and stored on the layer. Every
+     * client, every restore after a reload and every refresh of the layer (switching it off and on,
+     * a resize) then plays that file, while applying the Visage again makes a new pick. A path
+     * Visage can't pick from is left for Sequencer (a file pattern, which it picks from on every
+     * play) or for playback's own lookup (a database path that doesn't exist) as before.
      *
-     * An effect that won't play (no radius), or whose file Visage can't pick (a file pattern, or a
-     * database path that doesn't exist), is left for Sequencer to resolve as before.
-     * @returns {Promise<Object>} The effect, with its file and fill when they apply.
+     * For an effect sized by radius, also how far out that file's art reaches (see _fitRadiusArt).
+     * An effect sized by radius with no radius isn't played, so nothing is picked for it.
+     * @returns {Promise<Object>} The effect, with its file (and fill) when they apply.
      * @private
      */
-    static async _resolveEffectArt(token, layer, effect) {
-        if (!VisageDataPaths.readsRadius(effect) || effect.disabled || effect.resolvedRadius === null) return effect;
+    static async _resolveEffectFile(token, layer, effect) {
+        if (effect.disabled || !PICKED_EFFECT_TYPES.has(effect.type)) return effect;
 
+        const isRadius = VisageDataPaths.readsRadius(effect);
+        if (isRadius && effect.resolvedRadius === null) return effect;
+
+        const resolvedFile = VisageArtFit.pickFile(effect.path);
+        if (!isRadius) return resolvedFile ? { ...effect, resolvedFile } : effect;
+        return this._fitRadiusArt(token, layer, effect, resolvedFile);
+    }
+
+    /**
+     * For an effect sized by radius: its picked file, and how far out that file's art reaches
+     * (`resolvedFill`, see VisageArtFit.measure), stored on the layer so every client and every
+     * restore draws it at the same size. With "Fit the art to the radius" off, or when the art can't
+     * be measured, the fill is 1 (the frame's edge sits on the radius). Without a picked file (a file
+     * pattern), the frame sits on the radius, as Visage can't know which file Sequencer will play.
+     * @param {Token} token
+     * @param {Object} layer
+     * @param {Object} effect
+     * @param {string|null} resolvedFile - The file picked for it (see _resolveEffectFile).
+     * @returns {Promise<Object>}
+     * @private
+     */
+    static async _fitRadiusArt(token, layer, effect, resolvedFile) {
         const fitArt = effect.fitArt ?? true;
-        const resolvedFile = VisageArtFit.pickFile(effect.path, VisageArtFit.seed(token.document.id, layer.id, effect.id));
         if (!resolvedFile) {
             if (fitArt && VisageArtFit.isFilePattern(effect.path)) {
                 console.warn(`Visage | "${layer.label}" on ${token.name}: effect "${effect.label}": the art of a file pattern can't be measured, so its frame sits on the radius.`);

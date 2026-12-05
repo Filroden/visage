@@ -159,10 +159,10 @@ export class VisageSequencer {
         this._activeVisualTimeouts.set(visualKey, activeTimeouts);
 
         for (const effect of visuals) {
-            // An effect sized by radius plays the file picked for it when its layer was applied
-            // (see Visage._resolveEffectArt), so every client draws the same one
+            // An effect plays the file picked for it when its layer was applied (see
+            // Visage._resolveEffectFile), so every client and every restore draws the same one
             const isRadius = VisageDataPaths.readsRadius(effect);
-            const path = this._resolveEffectPath((isRadius && effect.resolvedFile) || effect.path);
+            const path = this._resolveEffectPath(effect.resolvedFile || effect.path);
             if (!path || typeof path !== "string") continue;
 
             // An effect sized by radius with no radius to draw isn't played (see _radiusDiameter)
@@ -719,7 +719,9 @@ export class VisageSequencer {
         this._activeSounds.set(soundKey, activeInstances);
 
         audios.forEach((effect) => {
-            const path = this._resolveEffectPath(effect.path);
+            // The file picked when the layer was applied (see Visage._resolveEffectFile), so every
+            // client hears the same one
+            const path = this._resolveEffectPath(effect.resolvedFile || effect.path);
             if (!path || typeof path !== "string") return;
 
             const isLoop = effect.loop ?? true;

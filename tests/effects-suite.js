@@ -15,12 +15,14 @@
  *   including after that client's canvas reloads; effects sized by radius are drawn at twice the
  *   radius in grid squares, follow the scene's distance per square, ignore the token's size, and
  *   aren't played without a radius; with the art fitted, the frame is enlarged by how far out the
- *   art reaches; art is measured correctly; a database path naming several files gives a token
- *   the same file every time; and a changed radius resizes the running effect in place (the same
- *   effect, on the player's client too, also for an effect still waiting for its delay, and a
- *   canvas reload keeps the new size);
+ *   art reaches; art is measured correctly; a file from a database path is picked when the layer
+ *   is applied and kept by switching the layer off and on, a canvas reload and a player's reload,
+ *   while applying again picks again (for effects sized by scale and by radius); and a changed
+ *   radius resizes the running effect in place (the same effect, on the player's client too, also
+ *   for an effect still waiting for its delay, and a canvas reload keeps the new size);
  * - Visage sounds: looping sounds start and stop with their layer, fade in and out, stop on revert,
- *   and one-shot sounds end by themselves;
+ *   and one-shot sounds end by themselves; a sound picked from a database path plays the same file
+ *   for the player and after a canvas reload;
  * - Token Magic FX: filters named `visage-<layer>-<effect>-<n>` are added and removed with their
  *   layer (every sub-filter of a preset), follow delays, disabled effects, switching a layer off
  *   and on, and switching identity, and revert removes only Visage's own filters;
@@ -246,8 +248,48 @@
         kit.check(matches(widths), `Expected the player's client to show one copy ${squares} squares across ${when}; it shows ${kit.describe(widths)}.`);
     }
 
-    /** A Sequencer database name for the art fitting test's own entries (see test 40). */
+    /** A Sequencer database name for the tests' own entries (see registerTestFiles). */
     const TEST_DATABASE = "visagetests";
+
+    /**
+     * How many times a test applies a Visage again, waiting for a random pick from two files to
+     * change. The chance of the same file every time is 1 in 2^16 per effect.
+     */
+    const REPICK_ATTEMPTS = 16;
+
+    /**
+     * Registers the tests' own Sequencer database entries, so the picking tests don't depend on any
+     * art module: `aura` names two images, `sounds` two sounds. Returns the images, as Visage lists
+     * them for picking.
+     */
+    async function registerTestFiles() {
+        Sequencer.Database.registerEntries(TEST_DATABASE, { aura: { first: EFFECT_IMAGE, second: SECOND_EFFECT_IMAGE }, sounds: { first: LOOP_SOUND, second: ONE_SHOT_SOUND } }, true, true);
+        const candidates = (await artFit()).candidates(`${TEST_DATABASE}.aura`);
+        kit.check(candidates.length === 2, `Expected the test path to name both images; it named ${kit.describe(candidates)}.`);
+        return candidates;
+    }
+
+    /** The files a layer's running Sequencer effects play on the token. */
+    const playingFiles = (token, tag) =>
+        Sequencer.EffectManager.getEffects({ object: token })
+            .filter((canvasEffect) => (canvasEffect.data?.name ?? "").startsWith(`${tag}|`))
+            .map((canvasEffect) => canvasEffect.data?.file ?? null);
+
+    /** Waits until the layer has exactly one running effect, playing `file`. */
+    const expectPlaying = (token, tag, file, when) =>
+        kit.expectEventually(`one effect playing ${file} ${when}`, () => kit.describe(playingFiles(token, tag)) === kit.describe([file]), () => playingFiles(token, tag), { timeout: EFFECT_TIMEOUT_MS });
+
+    /** The files the player's copies of a layer's effects play. */
+    const playerFiles = (token, tag) =>
+        kit.runAsPlayer(
+            async ({ tokenId, prefix }) => {
+                const playerToken = await globalThis.VisageTestKit.drawnToken(tokenId);
+                return Sequencer.EffectManager.getEffects({ object: playerToken })
+                    .filter((e) => (e.data?.name ?? "").startsWith(prefix))
+                    .map((e) => e.data?.file ?? null);
+            },
+            { tokenId: token.id, prefix: `${tag}|` },
+        );
 
     /**
      * The art fitting module (picking and measuring an effect's art). It holds only a cache of
@@ -621,31 +663,75 @@
                 kit.check(Math.abs(half - 0.5 * Math.sqrt(0.95)) <= 0.02, `Expected a circle of radius 50 in a 200 pixel frame to measure about 0.49; it measured ${kit.describe(half)}.`);
                 const empty = await fit.measure(circleImage(200, 0));
                 kit.check(empty === null, `Expected an empty image to be unmeasurable; it measured ${kit.describe(empty)}.`);
-                kit.check(fit.pickFile("folder/aura-*.webm", "seed") === null, "Expected a file pattern not to be picked from.");
-                kit.check(fit.pickFile(EFFECT_IMAGE, "seed") === EFFECT_IMAGE, "Expected a file path to pick itself.");
+                kit.check(fit.pickFile("folder/aura-*.webm") === null, "Expected a file pattern not to be picked from.");
+                kit.check(fit.pickFile(EFFECT_IMAGE) === EFFECT_IMAGE, "Expected a file path to pick itself.");
             },
         },
         {
-            name: "Sequencer: a database path naming several files gives the token the same file each time it's applied",
-            async run(token) {
+            name: "Sequencer: a file picked from a database path is kept when the layer is switched off and on and after a canvas reload",
+            async run(token, { scene }) {
                 requireModule(MODULES.sequencer);
-                // Entries of the test's own, so the test doesn't depend on any art module
-                Sequencer.Database.registerEntries(TEST_DATABASE, { aura: { first: EFFECT_IMAGE, second: SECOND_EFFECT_IMAGE } }, true, true);
-                const fit = await artFit();
-                const candidates = fit.candidates(`${TEST_DATABASE}.aura`);
-                kit.check(candidates.length === 2, `Expected the test path to name both files; it named ${kit.describe(candidates)}.`);
-
-                const effect = radiusVisual(canvas.scene.grid.distance, { path: `${TEST_DATABASE}.aura` });
+                const candidates = await registerTestFiles();
+                const effect = visual({ path: `${TEST_DATABASE}.aura` });
                 const id = await saveVisage(token, 40, { effects: [effect] });
                 await kit.applyVisage(token, id);
-                const first = layerEffect(token, id, effect.id)?.resolvedFile;
-                kit.check(candidates.includes(first), `Expected the layer to store one of ${kit.describe(candidates)}; it stored ${kit.describe(first)}.`);
+                const picked = layerEffect(token, id, effect.id)?.resolvedFile;
+                kit.check(candidates.includes(picked), `Expected the layer to store one of ${kit.describe(candidates)}; it stored ${kit.describe(picked)}.`);
+                await expectPlaying(token, maskTag(id), picked, "after applying");
 
-                await kit.removeVisage(token, id);
+                await kit.api().toggleLayer(token.id, id);
+                await expectEffects(token, maskTag(id), 0, "with the layer switched off");
+                await kit.api().toggleLayer(token.id, id);
+                await expectPlaying(token, maskTag(id), picked, "with the layer switched on again");
+
+                await canvas.draw();
+                await kit.waitForScene(scene.id);
+                await expectPlaying(await kit.drawnToken(token.id), maskTag(id), picked, "after the canvas reloads");
+            },
+        },
+        {
+            name: "Sequencer: applying again picks a new file from a database path, for an effect sized by scale and one sized by radius",
+            async run(token) {
+                requireModule(MODULES.sequencer);
+                const candidates = await registerTestFiles();
+                const scaled = visual({ path: `${TEST_DATABASE}.aura` });
+                const sized = radiusVisual(canvas.scene.grid.distance, { path: `${TEST_DATABASE}.aura` });
+                const id = await saveVisage(token, 44, { effects: [scaled, sized] });
                 await kit.applyVisage(token, id);
-                const again = layerEffect(token, id, effect.id)?.resolvedFile;
-                kit.check(again === first, `Expected the same file when applied again (${first}); it was ${kit.describe(again)}.`);
-                await expectEffects(token, maskTag(id), 1, "for the effect playing the picked file");
+                const first = { scaled: layerEffect(token, id, scaled.id)?.resolvedFile, sized: layerEffect(token, id, sized.id)?.resolvedFile };
+                kit.check(candidates.includes(first.scaled) && candidates.includes(first.sized), `Expected both effects to store one of ${kit.describe(candidates)}; they stored ${kit.describe(first)}.`);
+
+                // Each apply picks at random from two files, so a different file turns up well within this many tries
+                const seen = { scaled: new Set([first.scaled]), sized: new Set([first.sized]) };
+                for (let attempt = 0; attempt < REPICK_ATTEMPTS && (seen.scaled.size < 2 || seen.sized.size < 2); attempt++) {
+                    await kit.removeVisage(token, id);
+                    await kit.applyVisage(token, id);
+                    seen.scaled.add(layerEffect(token, id, scaled.id)?.resolvedFile);
+                    seen.sized.add(layerEffect(token, id, sized.id)?.resolvedFile);
+                }
+                kit.check(seen.scaled.size === 2 && seen.sized.size === 2, `Expected applying again to pick each file in turn; after ${REPICK_ATTEMPTS} tries the effects picked ${kit.describe({ scaled: [...seen.scaled], sized: [...seen.sized] })}.`);
+            },
+        },
+        {
+            name: "Sequencer: a player whose canvas reloads plays the file the GM's client picked",
+            async run(token, { scene }) {
+                requireModule(MODULES.sequencer);
+                await registerTestFiles();
+                await connectPlayer(scene);
+                const effect = visual({ path: `${TEST_DATABASE}.aura` });
+                const id = await saveVisage(token, 45, { effects: [effect] });
+                await kit.applyVisage(token, id);
+                const picked = layerEffect(token, id, effect.id)?.resolvedFile;
+                await expectPlayerEffects(token, maskTag(id), 1, "after the GM applied it");
+
+                // The player's own copy, restored from the stored layer, must play the GM's pick
+                await kit.runAsPlayer(async ({ sceneId }) => {
+                    await canvas.draw();
+                    await globalThis.VisageTestKit.showScene(sceneId);
+                }, { sceneId: scene.id });
+                await expectPlayerEffects(token, maskTag(id), 1, "after the player's canvas reloaded");
+                const files = await playerFiles(token, maskTag(id));
+                kit.check(files.length === 1 && files[0] === picked, `Expected the player's client to play ${picked}; it plays ${kit.describe(files)}.`);
             },
         },
         {
@@ -937,6 +1023,31 @@
                 await expectSoundPlaying(ONE_SHOT_SOUND, "after applying");
                 await expectSoundStopped(ONE_SHOT_SOUND, "by itself, while the layer stays applied");
                 kit.check(kit.api().isActive(token.id, id), "Expected the layer to stay applied after its one-shot sound ended.");
+            },
+        },
+        {
+            name: "Sound: a sound picked from a database path plays the same file for the player and after a canvas reload",
+            async run(token, { scene }) {
+                requireAudio();
+                requireModule(MODULES.sequencer);
+                await registerTestFiles();
+                await connectPlayer(scene);
+                const effect = sound({ path: `${TEST_DATABASE}.sounds` });
+                const id = await saveVisage(token, 46, { effects: [effect] });
+                await kit.applyVisage(token, id);
+                const picked = layerEffect(token, id, effect.id)?.resolvedFile;
+                kit.check([LOOP_SOUND, ONE_SHOT_SOUND].includes(picked), `Expected the layer to store one of the two test sounds; it stored ${kit.describe(picked)}.`);
+                const other = picked === LOOP_SOUND ? ONE_SHOT_SOUND : LOOP_SOUND;
+
+                await expectSoundPlaying(picked, "after applying");
+                kit.check(playingSounds(other).length === 0, `Expected only the picked sound (${picked}) to play; ${other} is playing too.`);
+                const heard = await playerHears(picked, true);
+                kit.check(heard.playing, `Expected the player's client to play the picked sound, ${picked}.`);
+
+                await canvas.draw();
+                await kit.waitForScene(scene.id);
+                await expectSoundPlaying(picked, "after the canvas reloads");
+                kit.check(playingSounds(other).length === 0, `Expected only the picked sound (${picked}) to play after the canvas reloads; ${other} is playing too.`);
             },
         },
         {
