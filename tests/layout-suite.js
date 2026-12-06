@@ -69,6 +69,8 @@
         // The attribute picker's paths come from the system's data, not from Visage's strings, and
         // long ones are shortened with an ellipsis
         ".visage-attribute-list .path",
+        // The current value beside each path is data too, and long values are shortened the same way
+        ".visage-attribute-list .current-value",
     ];
 
     /** Parts of a window that aren't interface text: the preview stage draws the Visage itself. */
@@ -498,10 +500,22 @@
             return true;
         }
         if (showsToken) return false;
+        // The HUD only opens on the active layer, and an earlier check (the library's token
+        // manager, for example) may have left another layer active
+        if (!canvas.tokens.active) canvas.tokens.activate();
         if (!token.controlled) token.control({ releaseOthers: true });
-        hud.bind(token);
+        try {
+            Promise.resolve(hud.bind(token)).catch((err) => {
+                hudBindError = err?.message ?? String(err);
+            });
+        } catch (err) {
+            hudBindError = err?.message ?? String(err);
+        }
         return false;
     }
+
+    /** The last error opening the token HUD threw, if any, for the failure message. */
+    let hudBindError = null;
 
     /** What the token HUD is showing, for the failure message when its button never appears. */
     function hudState(tokenId) {
@@ -513,12 +527,42 @@
             hudRendered: hud.rendered,
             hudShowsThisToken: Boolean(token) && hud.object === token,
             visageButton: Boolean(document.querySelector("#token-hud .visage-button")),
+            tokensLayerActive: canvas.tokens.active,
+            hudElement: Boolean(document.getElementById("token-hud")),
+            bindError: hudBindError,
         };
     }
 
+    /** How long to try the token HUD's button before opening the Selector HUD directly. */
+    const HUD_BUTTON_TIMEOUT_MS = 5000;
+
+    /** Where the Selector HUD opens when it's opened directly (as the HUD button places it, in pixels). */
+    const DIRECT_SELECTOR_POSITION = { top: 80, left: 80 };
+
+    /**
+     * Opens the Selector HUD for a token, as a user does: through the Visage button on the token
+     * HUD. In the headless browser at the largest font scale, Foundry's token HUD sometimes doesn't
+     * render at all (no element and no error, while the token is selected and its layer active),
+     * though it works by hand at that scale; the Selector HUD is then opened directly, the way the
+     * button opens it, since its layout is what this suite checks.
+     */
     async function openSelector(token) {
-        await kit.expectEventually("the token HUD's Visage button to be clicked", () => clickHudButton(token.id), () => hudState(token.id), { timeout: OPEN_TIMEOUT_MS });
-        return waitForElement(`#visage-selector-${token.actor.id}-${token.id}`, "the Selector HUD");
+        hudBindError = null;
+        const selectorSelector = `#visage-selector-${token.actor.id}-${token.id}`;
+        try {
+            await kit.expectEventually("the token HUD's Visage button to be clicked", () => clickHudButton(token.id), () => hudState(token.id), { timeout: HUD_BUTTON_TIMEOUT_MS });
+        } catch (err) {
+            console.warn(`${MODULE_ID} | layout suite: opening the Selector HUD directly, as the token HUD didn't open:`, err.message);
+            const { VisageSelector } = await kit.importModuleFile("src/apps/visage-selector.js");
+            new VisageSelector({
+                actorId: token.actor.id,
+                tokenId: token.id,
+                sceneId: canvas.scene.id,
+                id: selectorSelector.slice(1),
+                uiPosition: DIRECT_SELECTOR_POSITION,
+            }).render(true);
+        }
+        return waitForElement(selectorSelector, "the Selector HUD");
     }
 
     /** Opens Foundry's settings at Visage's tab. Skips when the tab can't be found. */

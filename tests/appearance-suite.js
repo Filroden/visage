@@ -512,11 +512,6 @@
         {
             name: "A light switched off removes the token's own light, and the highest layer decides",
             async run(token) {
-                // With Lighting and Vision for RMU active, a token's light is set from the
-                // module's flags: removing Visage's RMU bypass flag makes the module set the
-                // native light again, so a native light without RMU flags isn't restored. The RMU
-                // test below covers a light switched off in that world.
-                if (game.modules.get(RMU_MODULE_ID)?.active) kit.skip("Lighting and Vision for RMU manages the token's native light here.");
                 await giveOwnRingAndLight(token);
                 const original = kit.appearanceOf(doc(token));
                 await kit.applyVisage(token, IDS.lightOff);

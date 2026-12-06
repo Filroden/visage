@@ -4786,6 +4786,8 @@ button.visage-tool-icon {
     align-items: center;
     gap: var(--visage-space-s);
     overflow: hidden;
+    flex: 1 1 auto;
+    min-width: 0;
 }
 
 .visage-attribute-list .path {
@@ -4798,6 +4800,7 @@ button.visage-tool-icon {
 }
 
 .visage-attribute-list .type-badge {
+    flex-shrink: 0;
     font-size: 0.6rem;
     text-transform: uppercase;
     padding: 1px 4px;
@@ -4825,8 +4828,13 @@ button.visage-tool-icon {
     font-weight: bold;
     color: var(--visage-accent-main);
     font-size: var(--visage-font-size-xs);
-    flex: 0 0 auto;
     margin-inline-start: var(--visage-space-s);
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* ==========================================================================
