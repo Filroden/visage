@@ -5,6 +5,7 @@ import { VisageUtilities } from "../utils/visage-utilities.js";
 import { cleanVisageData } from "../data/visage-migration.js";
 import { VisageStackController } from "./helpers/visage-stack-controller.js";
 import { MODULE_ID } from "../core/visage-constants.js";
+import { VisageStack } from "../core/visage-stack.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -861,7 +862,7 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
             // Manual check in case isActive returns stale data
             const token = canvas.tokens.get(this.tokenId);
             const currentIdentity = token?.document.getFlag(MODULE_ID, "identity");
-            const inStack = token?.document.getFlag(MODULE_ID, "activeStack")?.some((i) => i.id === id);
+            const inStack = VisageStack.read(token).some((i) => i.id === id);
 
             if (currentIdentity === id || inStack) {
                 const confirm = await foundry.applications.api.DialogV2.confirm({
@@ -1041,7 +1042,7 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
     _prepareSceneTokens() {
         let sceneTokens = canvas.tokens.placeables.map((t) => {
             const flags = t.document.flags[MODULE_ID] || {};
-            const activeStack = flags.activeStack || flags.stack || [];
+            const activeStack = VisageStack.read(t);
             const currentIdentityKey = flags.identity || "default";
 
             // Grab the clean original name
@@ -1128,7 +1129,7 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
 
         const localDict = VisageData.getLocalDictionary(token.actor);
 
-        const activeStack = (token.document.flags[MODULE_ID]?.activeStack || [])
+        const activeStack = VisageStack.read(token)
             .filter((layer) => layer.id !== currentFormKey)
             .map((layer) => ({
                 id: layer.id,

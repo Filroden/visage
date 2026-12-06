@@ -2,6 +2,7 @@ import { VisageUtilities } from "../utils/visage-utilities.js";
 import { VisageDataModel } from "./visage-data-model.js";
 import { MODULE_ID, DATA_NAMESPACE } from "../core/visage-constants.js";
 import { VisageAutomationText } from "../core/visage-automation-text.js";
+import { VisageStack } from "../core/visage-stack.js";
 
 /**
  * The primary data controller class for Visage.
@@ -480,7 +481,7 @@ export class VisageData {
         if (!tokenDoc) return null;
 
         // Retrieve cached original state, otherwise snapshot now
-        const stack = tokenDoc.getFlag(MODULE_ID, "activeStack") || [];
+        const stack = VisageStack.read(tokenDoc);
         const cachedState = tokenDoc.getFlag(MODULE_ID, "originalState");
         let sourceData;
 
@@ -1087,7 +1088,7 @@ export class VisageData {
         }
 
         // 5. Update the "Original State" flag
-        const stack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+        const stack = VisageStack.read(token);
 
         if (stack.length > 0) {
             const mergedData = foundry.utils.mergeObject(token.document.toObject(), foundry.utils.expandObject(tokenUpdatePayload), { inplace: false });

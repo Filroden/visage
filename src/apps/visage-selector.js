@@ -4,6 +4,7 @@ import { VisageData } from "../data/visage-data.js";
 import { VisageUtilities } from "../utils/visage-utilities.js";
 import { VisageStackController } from "./helpers/visage-stack-controller.js";
 import { MODULE_ID, DATA_NAMESPACE } from "../core/visage-constants.js";
+import { VisageStack } from "../core/visage-stack.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -180,8 +181,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         // =======================================================
         // PART D: ACTIVE STACK (Sidebar)
         // =======================================================
-        const flags = token.document.flags[MODULE_ID] || {};
-        const activeStack = flags.activeStack || flags.stack || [];
+        const activeStack = VisageStack.read(token);
 
         // Filter out the current identity from the sidebar stack (it's shown in the main grid)
         const visibleStack = activeStack.filter((layer) => layer.id !== currentFormKey);

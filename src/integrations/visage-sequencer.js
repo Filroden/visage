@@ -2,6 +2,7 @@ import { VisageUtilities } from "../utils/visage-utilities.js";
 import { VisageComposer } from "../core/visage-composer.js";
 import { VisageSocket } from "../core/visage-socket.js";
 import { VisageDataPaths } from "../core/visage-data-paths.js";
+import { VisageStack } from "../core/visage-stack.js";
 
 /**
  * The messages this file sends on Visage's socket channel, so the other clients keep a token's
@@ -105,7 +106,7 @@ export class VisageSequencer {
 
         // 4. Anticipated State Resolution
         if (!anticipatedState) {
-            const stack = token.document?.getFlag("visage", "activeStack") || [];
+            const stack = VisageStack.read(token);
             const originalState = token.document?.getFlag("visage", "originalState") || {};
             anticipatedState = VisageComposer.resolveTextureState(stack, originalState);
         }
@@ -387,7 +388,7 @@ export class VisageSequencer {
         this._clearVisualTimeouts(token.id);
         this._revertAudio(token.id);
 
-        const stack = token.document.getFlag("visage", "activeStack") || [];
+        const stack = VisageStack.read(token);
         const identityId = token.document.getFlag("visage", "identity");
 
         const baseLayer = stack.find((l) => l.id === identityId);
@@ -872,7 +873,7 @@ export class VisageSequencer {
         if (!VisageUtilities.hasSequencer) return;
         if (broadcast) VisageSocket.emit(MESSAGES.realigned, { tokenId: token.id, layerId, anticipatedState });
 
-        const currentStack = token.document.getFlag("visage", "activeStack") || [];
+        const currentStack = VisageStack.read(token);
         const layer = currentStack.find((l) => l.id === layerId);
         const visuals = layer?.changes?.effects || [];
 

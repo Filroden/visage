@@ -11,6 +11,7 @@ import { VisageArtFit } from "../integrations/visage-art-fit.js";
 import { VisageVisibility } from "./visage-visibility.js";
 import { VisageStackWriter } from "./visage-stack-writer.js";
 import { VisageStackOps } from "./visage-stack-ops.js";
+import { VisageStack } from "./visage-stack.js";
 
 /** The effect types whose file Visage picks once per application (see Visage._resolveEffectFile). */
 const PICKED_EFFECT_TYPES = new Set(["visual", "audio"]);
@@ -204,7 +205,7 @@ export class Visage {
             // 1. The stack this client expects. The writer makes the change to the token's stack as
             // it is when the change is written, which can hold a change from another client that
             // hasn't reached this one yet; the effects are realigned to the written stack after.
-            const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+            const currentStack = VisageStack.read(token);
             const currentIdentity = token.document.getFlag(DATA_NAMESPACE, "identity") ?? null;
             const { stack } = VisageStackOps.apply({ stack: currentStack, identity: currentIdentity }, change);
 
@@ -269,7 +270,7 @@ export class Visage {
         if (!found) return false;
 
         return this._queueTask(token.id, async () => {
-            const stack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+            const stack = VisageStack.read(token);
             const layer = stack.find((l) => l.id === visageId);
             if (!layer) return false;
 
@@ -527,7 +528,7 @@ export class Visage {
         }
 
         return this._queueTask(token.id, async () => {
-            const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+            const currentStack = VisageStack.read(token);
 
             // The writer removes the layer from the token's current stack (and restores the
             // portrait); this client then stops its effects and filters
@@ -603,7 +604,7 @@ export class Visage {
         if (!token) return;
 
         return this._queueTask(token.id, async () => {
-            const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+            const currentStack = VisageStack.read(token);
 
             // The writer reverts the token's data and portrait; this client then stops the effects
             const result = await VisageStackWriter.change(token.document, "revert");
@@ -633,7 +634,7 @@ export class Visage {
     static isActive(tokenOrId, maskId) {
         const token = typeof tokenOrId === "string" ? canvas.tokens.get(tokenOrId) : tokenOrId;
         if (!token) return false;
-        const stack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+        const stack = VisageStack.read(token);
         return stack.some((l) => l.id === maskId);
     }
 
@@ -685,7 +686,7 @@ export class Visage {
             const token = tokenDocument.object;
             if (!token?.mesh) return;
 
-            const activeStack = tokenDocument.flags[MODULE_ID]?.activeStack || [];
+            const activeStack = VisageStack.read(tokenDocument);
             if (activeStack.length === 0) return;
 
             const originalState = tokenDocument.flags[MODULE_ID]?.originalState;
@@ -727,7 +728,7 @@ export class Visage {
         }
 
         return this._queueTask(token.id, async () => {
-            const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+            const currentStack = VisageStack.read(token);
             const current = currentStack.find((l) => l.id === layerId);
             if (!current) return;
 

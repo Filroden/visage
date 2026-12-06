@@ -9,6 +9,7 @@ import { VisageComposer } from "./visage-composer.js";
 import { VisageStackOps } from "./visage-stack-ops.js";
 import { VisageVisibility } from "./visage-visibility.js";
 import { VisageUtilities } from "../utils/visage-utilities.js";
+import { VisageStack } from "./visage-stack.js";
 
 const MESSAGES = {
     request: "stack.request",
@@ -245,7 +246,7 @@ export class VisageStackWriter {
      */
     static _write(tokenDoc, change, payload, user) {
         const current = {
-            stack: tokenDoc.getFlag(DATA_NAMESPACE, "activeStack") || [],
+            stack: VisageStack.read(tokenDoc),
             identity: tokenDoc.getFlag(DATA_NAMESPACE, "identity") ?? null,
         };
         return this[this._WRITERS[change]](tokenDoc, current, payload, user);

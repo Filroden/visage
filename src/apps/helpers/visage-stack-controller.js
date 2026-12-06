@@ -1,6 +1,7 @@
 import { Visage } from "../../core/visage.js";
 import { VisageVisibility } from "../../core/visage-visibility.js";
 import { DATA_NAMESPACE } from "../../core/visage-constants.js";
+import { VisageStack } from "../../core/visage-stack.js";
 
 /**
  * A shared controller for managing a Token's active Visage stack from any UI component.
@@ -20,7 +21,7 @@ export class VisageStackController {
         if (!token) return;
 
         const currentFormKey = token.document.getFlag(DATA_NAMESPACE, "identity") || "default";
-        const currentStack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+        const currentStack = VisageStack.read(token);
         const hiddenIds = new Set(VisageVisibility.hiddenLayerIds(token.actor, currentStack));
 
         const layersToRemove = currentStack.filter((layer) => {

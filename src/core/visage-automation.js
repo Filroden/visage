@@ -2,6 +2,7 @@ import { VisageData } from "../data/visage-data.js";
 import { MODULE_ID } from "./visage-constants.js";
 import { VisageDataPaths } from "./visage-data-paths.js";
 import { Visage } from "./visage.js";
+import { VisageStack } from "./visage-stack.js";
 
 /**
  * What an evaluation does with a Visage that is already applied (see _layerChange): nothing, a
@@ -366,7 +367,7 @@ export class VisageAutomation {
         if (!record) return;
 
         const VisageApi = game.modules.get(MODULE_ID).api;
-        const activeStack = token.document.getFlag(MODULE_ID, "activeStack") || [];
+        const activeStack = VisageStack.read(token);
 
         // 1. Build the Transition Queue
         const { queue, refreshSet, resizeSet, metIdentities, triggeringEffects } = await this._buildTransitionQueue(token, record.visages, activeStack, VisageApi);
