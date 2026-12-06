@@ -2749,6 +2749,11 @@ li.context-item .visage-icon-domino {
     color: var(--visage-text-main);
 }
 
+/* Inherit / On / Off for the Dynamic Ring and Light Source, under their settings header */
+.visage .visage-switch-state {
+    margin: 0 var(--visage-size-10);
+}
+
 .visage .visage-settings-note {
     display: flex;
     align-items: center;

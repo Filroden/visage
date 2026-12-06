@@ -25,11 +25,12 @@ import { VisageRangeDisplay } from "./src/utils/visage-range-display.js";
 let globalDirectoryInstance = null;
 
 /**
- * The semantic version number where the Data Structure changed (Unified Model).
- * Worlds on a version older than this will trigger the migration utility.
+ * The version of the latest change to how Visages are stored (5.15: the Dynamic Ring and Light
+ * Source states). Worlds last run on an older version run the migration utility, which repeats
+ * every step (each is safe to repeat), so this must move whenever a migration step is added.
  * @constant {string}
  */
-const NEEDS_MIGRATION_VERSION = "5.10.0";
+const NEEDS_MIGRATION_VERSION = "5.15.0";
 
 /**
  * Opens the Visage Configuration window (Gallery) for a specific actor or token.

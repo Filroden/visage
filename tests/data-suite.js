@@ -398,6 +398,24 @@
             },
         },
         {
+            name: "Global Visages saved before 5.15 are read with ring and light states",
+            async run() {
+                // Written straight into the world setting, as an older version stored it
+                const key = Data().SETTING_KEY;
+                const all = foundry.utils.deepClone(game.settings.get(MODULE_ID, key) ?? {});
+                all[GLOBAL_TEST_ID] = { id: GLOBAL_TEST_ID, label: "Old Global", mode: "overlay", deleted: false, created: Date.now(), changes: oldSwitches(true) };
+                await game.settings.set(MODULE_ID, key, all);
+
+                const expected = { ring: "on", light: "on", oldRing: false, oldLight: false };
+                const byId = switchStates(Data().getGlobal(GLOBAL_TEST_ID)?.changes);
+                check(kit.describe(byId) === kit.describe(expected), `getGlobal should read ${kit.describe(expected)}; got ${kit.describe(byId)}.`);
+                const listed = switchStates(Data().globals.find((visage) => visage.id === GLOBAL_TEST_ID)?.changes);
+                check(kit.describe(listed) === kit.describe(expected), `The library list should read ${kit.describe(expected)}; got ${kit.describe(listed)}.`);
+                const stored = game.settings.get(MODULE_ID, key)[GLOBAL_TEST_ID]?.changes?.light;
+                check(stored?.active === true, "Reading a global Visage shouldn't change what's stored.");
+            },
+        },
+        {
             name: "The v5.15 migration saves the ring and light states and removes the old switches",
             async run(actor) {
                 await setRawLocal(actor, oldSwitchVisages());

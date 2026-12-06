@@ -99,6 +99,10 @@ export class VisageDataModel extends foundry.abstract.DataModel {
             }),
             deleted: new BooleanField({ initial: false }),
             updated: new NumberField({ required: false, nullable: true, integer: true }),
+            // When a global Visage was first saved and when it was moved to the bin (the library
+            // sorts by them); local Visages leave them empty
+            created: new NumberField({ required: false, nullable: true, integer: true }),
+            deletedAt: new NumberField({ required: false, nullable: true, integer: true }),
 
             automation: new SchemaField(
                 {

@@ -236,16 +236,17 @@ function applyImages(read, changes) {
  * would otherwise win, so the subject is always set. The subject scale and the colours that
  * were chosen are copied; a white colour (left out by Tokenizer 2) keeps the Visage's own.
  *
- * Without the ring: a Visage whose ring is switched on would keep showing the ring and its old
- * subject over the new image, so the Visage stops switching the ring on (it inherits the
- * token's). Its settings are kept, as with the editor's own ring switch.
+ * Without the ring: the ring is switched off, as Tokenizer 2 does when it saves to a placed token.
+ * Leaving it switched on would show its old subject over the new image, and inheriting it would
+ * show the token's own ring, whose subject texture (if it has one) also covers the new image.
+ * Its settings are kept, as when the ring is switched off in the editor.
  *
  * @param {object} read
  * @param {object} ringData
  */
 function applyRing(read, ringData) {
     if (!read.ring) {
-        ringData.state = VisageDataModel.SWITCH.INHERIT;
+        ringData.state = VisageDataModel.SWITCH.OFF;
         return;
     }
 

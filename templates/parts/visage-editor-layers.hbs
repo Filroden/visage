@@ -71,20 +71,21 @@
                 </button>
             </div>
 
-            <div class="visage-layer visage-layer-child {{#if (eq selectedLayer 'ring')}}selected{{/if}} {{#unless ring.active}}visage-disabled{{/unless}}" data-layer="ring">
+            {{!-- The ring and light rows show what the Visage does to them (inherited, off, or the
+                  settings it switches on); the choice itself is in their settings panel --}}
+            <div class="visage-layer visage-layer-child {{#if (eq selectedLayer 'ring')}}selected{{/if}} {{#if ring.isInherited}}visage-disabled{{/if}}" data-layer="ring">
                 <button type="button" class="visage-layer-select" data-action="editRing" aria-pressed="{{#if (eq selectedLayer 'ring')}}true{{else}}false{{/if}}">
                     <i class="visage-icon ring visage-layer-icon"></i>
                     <span class="visage-layer-text">
                         <span class="visage-layer-name">{{localize "VISAGE.Editor.Tabs.Ring"}}</span>
-                        <span class="visage-layer-meta">{{#unless ring.active}}{{localize "VISAGE.Editor.Layers.Off"}}{{/unless}}</span>
+                        <span class="visage-layer-meta">
+                            {{#if ring.isInherited}}{{localize "VISAGE.Editor.Layers.Inherited"}}{{else if ring.isOff}}{{localize "VISAGE.Editor.Layers.Off"}}{{/if}}
+                        </span>
                     </span>
-                </button>
-                <button type="button" class="visage-layer-eye" data-action="toggleRing" aria-pressed="{{#if ring.active}}true{{else}}false{{/if}}" data-tooltip="{{localize 'VISAGE.Editor.Layers.ToggleVisibility'}}" aria-label="{{localize 'VISAGE.Editor.Layers.ToggleVisibility'}}">
-                    <i class="visage-icon {{#if ring.active}}visible{{else}}visage-hidden{{/if}}"></i>
                 </button>
             </div>
 
-            <div class="visage-layer visage-layer-child {{#if (eq selectedLayer 'light')}}selected{{/if}} {{#unless light.active}}visage-disabled{{/unless}}" data-layer="light">
+            <div class="visage-layer visage-layer-child {{#if (eq selectedLayer 'light')}}selected{{/if}} {{#if light.isInherited}}visage-disabled{{/if}}" data-layer="light">
                 <button type="button" class="visage-layer-select" data-action="editLight" aria-pressed="{{#if (eq selectedLayer 'light')}}true{{else}}false{{/if}}">
                     <i class="visage-icon light visage-layer-icon"></i>
                     <span class="visage-layer-text">
@@ -92,15 +93,14 @@
                         <span class="visage-layer-meta">
                             {{#if light.active}}
                                 {{light.dim}} / {{light.bright}}
-                            {{else}}
+                            {{else if light.isOff}}
                                 {{localize "VISAGE.Editor.Layers.Off"}}
+                            {{else}}
+                                {{localize "VISAGE.Editor.Layers.Inherited"}}
                             {{/if}}
                         </span>
                     </span>
                     {{#if light.active}}<span class="visage-color-dot" style="background-color: {{light.color}};"></span>{{/if}}
-                </button>
-                <button type="button" class="visage-layer-eye" data-action="toggleLight" aria-pressed="{{#if light.active}}true{{else}}false{{/if}}" data-tooltip="{{localize 'VISAGE.Editor.Layers.ToggleVisibility'}}" aria-label="{{localize 'VISAGE.Editor.Layers.ToggleVisibility'}}">
-                    <i class="visage-icon {{#if light.active}}visible{{else}}visage-hidden{{/if}}"></i>
                 </button>
             </div>
         </div>

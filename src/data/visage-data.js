@@ -47,7 +47,7 @@ export class VisageData {
         const raw = this._getRawGlobal();
         return Object.values(raw)
             .filter((v) => !v.deleted)
-            .map((v) => foundry.utils.deepClone(v))
+            .map((v) => this._readGlobal(v))
             .sort((a, b) => b.created - a.created);
     }
 
@@ -59,7 +59,7 @@ export class VisageData {
         const raw = this._getRawGlobal();
         return Object.values(raw)
             .filter((v) => v.deleted)
-            .map((v) => foundry.utils.deepClone(v))
+            .map((v) => this._readGlobal(v))
             .sort((a, b) => b.deletedAt - a.deletedAt);
     }
 
@@ -82,7 +82,7 @@ export class VisageData {
         // 2. Check Global World Storage
         const globalDict = this._getRawGlobal();
         if (globalDict[id]) {
-            return foundry.utils.deepClone(globalDict[id]);
+            return this._readGlobal(globalDict[id]);
         }
 
         return null;
@@ -95,7 +95,7 @@ export class VisageData {
      */
     static getGlobal(id) {
         const data = this._getRawGlobal()[id];
-        return data ? foundry.utils.deepClone(data) : null;
+        return data ? this._readGlobal(data) : null;
     }
 
     /**
@@ -284,6 +284,28 @@ export class VisageData {
     }
 
     // --- Private Storage Helpers ---
+
+    /**
+     * A stored global Visage as the data model gives it: in the current shape (the model's
+     * migrateData converts older data), with defaults for anything missing, as local Visages
+     * are read. The model is built from a copy, so the stored setting isn't changed.
+     *
+     * A Visage that fails validation is still returned (a copy, with the ring and light
+     * converted) rather than left out, so it stays visible in the library to be fixed or deleted.
+     * @param {Object} entry - A stored global Visage.
+     * @returns {Object}
+     * @private
+     */
+    static _readGlobal(entry) {
+        const copy = foundry.utils.deepClone(entry);
+        try {
+            return new VisageDataModel(copy).toObject();
+        } catch (err) {
+            console.warn(`Visage | Global Visage ${entry?.id ?? "(no id)"} failed validation and is shown as stored:`, err);
+            VisageDataModel.migrateSwitches(copy.changes);
+            return copy;
+        }
+    }
 
     /** @private */
     static _getRawGlobal() {
@@ -650,11 +672,10 @@ export class VisageData {
         // 5. Tooltips (Effects & Portraits)
         const activeEffects = (c.effects || []).filter((e) => !e.disabled);
 
-        // --- RMU Lighting Check ---
-        const rmu = c.flags?.["rmu-lighting-vision"];
-        const hasRmuLight = rmu && (rmu.baseIllumination !== "-1" || rmu.isMagical || rmu.isUtter || rmu.isConstant);
+        const lights = this._lightSummary(c);
+        const switchedOff = this._switchedOff(c);
 
-        const showEffectsBadge = activeEffects.length > 0 || (c.light && (c.light.dim > 0 || c.light.bright > 0)) || (c.delay !== undefined && c.delay !== 0) || hasRmuLight;
+        const showEffectsBadge = activeEffects.length > 0 || lights.native || lights.rmu || switchedOff.length > 0 || (c.delay !== undefined && c.delay !== 0);
 
         let portraitTooltip = "";
         if (c.portrait) {
@@ -876,15 +897,52 @@ export class VisageData {
         return { class: target.class, val: game.i18n.localize(target.val) };
     }
 
+    /**
+     * Which lights a Visage shows in its summaries: its native light, when switched on and giving
+     * light, and its RMU light, unless the light is switched off (which removes an RMU light too).
+     * @private
+     */
+    static _lightSummary(c) {
+        const state = c.light?.state;
+        const rmu = c.flags?.["rmu-lighting-vision"];
+        const hasRmuSettings = rmu && (rmu.baseIllumination !== "-1" || rmu.isMagical || rmu.isUtter || rmu.isConstant);
+        return {
+            native: state === VisageDataModel.SWITCH.ON && (c.light.dim > 0 || c.light.bright > 0),
+            rmu: !!hasRmuSettings && state !== VisageDataModel.SWITCH.OFF,
+        };
+    }
+
+    /**
+     * The token's ring and light a Visage switches off, as tooltip rows: switching off changes
+     * the token, so it is listed before the Visage is applied. An inherited ring or light isn't.
+     * @private
+     */
+    static _switchedOff(c) {
+        const { OFF } = VisageDataModel.SWITCH;
+        const rows = [];
+        if (c.ring?.state === OFF) rows.push({ icon: "visage-icon ring", label: "VISAGE.Editor.Tabs.Ring" });
+        if (c.light?.state === OFF) rows.push({ icon: "visage-icon light", label: "VISAGE.Editor.Light.Title" });
+        return rows;
+    }
+
     /** @private */
     static _getTooltipContent(c, activeEffects) {
         let content = "";
 
         const rmu = c.flags?.["rmu-lighting-vision"];
-        const hasRmuLight = rmu && (rmu.baseIllumination !== "-1" || rmu.isMagical || rmu.isUtter || rmu.isConstant);
+        const lights = this._lightSummary(c);
 
-        // A. Light (Top)
-        if (hasRmuLight) {
+        // A. Ring and light switched off, then the light (top)
+        for (const row of this._switchedOff(c)) {
+            content += `
+            <div class='visage-tooltip-row header'>
+                <i class='${row.icon}'></i> 
+                <span class='label'>${game.i18n.localize(row.label)}</span>
+                <span class='meta'>${game.i18n.localize("VISAGE.Editor.Layers.Off")}</span>
+            </div>`;
+        }
+
+        if (lights.rmu) {
             const tierMap = {
                 "-1": "rmu.light.tiers.none",
                 0: "rmu.light.tiers.bright",
@@ -916,7 +974,7 @@ export class VisageData {
                 <span class='label'>${game.i18n.localize("VISAGE.Editor.Light.RMUTitle")}</span>
                 <span class='meta'>${tierName}${animLabel}</span>
             </div>`;
-        } else if (c.light && (c.light.dim > 0 || c.light.bright > 0)) {
+        } else if (lights.native) {
             // Standard Light tooltip
             let animLabel = "";
             if (c.light.animation?.type) {

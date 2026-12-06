@@ -50,6 +50,17 @@ const LAYERS = Object.freeze({ TOKEN: "token", RING: "ring", LIGHT: "light", EFF
 /** Effect types whose playback can loop. */
 const LOOPABLE_EFFECT_TYPES = new Set(["visual", "audio"]);
 
+/**
+ * The choices for what a Visage does to the token's Dynamic Ring or Light Source, in the order
+ * the settings panel shows them, with the note shown under the choice (none for On, whose
+ * settings are what the panel shows).
+ */
+const SWITCH_CHOICES = Object.freeze([
+    { value: VisageDataModel.SWITCH.INHERIT, label: "VISAGE.Editor.Switch.Inherit", hint: "VISAGE.Editor.Switch.InheritHint", note: "VISAGE.Editor.Switch.InheritNote" },
+    { value: VisageDataModel.SWITCH.ON, label: "VISAGE.Editor.Switch.On", hint: "VISAGE.Editor.Switch.OnHint", note: null },
+    { value: VisageDataModel.SWITCH.OFF, label: "VISAGE.Editor.Switch.Off", hint: "VISAGE.Editor.Switch.OffHint", note: "VISAGE.Editor.Switch.OffNote" },
+]);
+
 /** Icon class for each effect type in the Layers list and the settings header. */
 const EFFECT_ICONS = Object.freeze({
     visual: "visage-icon visual",
@@ -243,9 +254,8 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             toggleLoop: VisageEditor.prototype._onToggleLoop,
             replayPreview: VisageEditor.prototype._onReplayPreview,
             openSequencerDatabase: VisageEditor.prototype._onOpenSequencerDatabase,
-            toggleLight: VisageEditor.prototype._onToggleLight,
+            setSwitchState: VisageEditor.prototype._onSetSwitchState,
             editLight: VisageEditor.prototype._onEditLight,
-            toggleRing: VisageEditor.prototype._onToggleRing,
             editRing: VisageEditor.prototype._onEditRing,
             toggleAutomation: VisageEditor.prototype._onToggleAutomation,
             toggleLogic: VisageEditor.prototype._onToggleLogic,
@@ -446,14 +456,14 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             portrait: prep(c.portrait, ""),
             light: {
                 ...this._lightData,
-                active: this._lightOn,
+                ...this._switchRowContext(this._lightData),
                 localizedAnimation: this._getLocalizedLightAnim(),
             },
             lightAnimationOptions: this._getLightAnimationOptions(),
             ring: {
                 ...this._ringData,
                 ...VisageData.prepareRingContext(this._ringData),
-                active: this._ringOn,
+                ...this._switchRowContext(this._ringData),
             },
             ringSubjectTexture: {
                 active: this._ringOn && !!this._ringData.subject?.texture,
@@ -1138,10 +1148,10 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
      */
     _buildSettingsHeaderContext(effect) {
         if (this._editingRing) {
-            return { icon: "visage-icon ring", title: game.i18n.localize("VISAGE.Editor.Tabs.Ring"), isOff: !this._ringOn };
+            return { icon: "visage-icon ring", title: game.i18n.localize("VISAGE.Editor.Tabs.Ring"), switch: this._switchChoicesContext(LAYERS.RING, this._ringData) };
         }
         if (this._editingLight) {
-            return { icon: "visage-icon light", title: game.i18n.localize("VISAGE.Editor.Light.Title"), isOff: !this._lightOn };
+            return { icon: "visage-icon light", title: game.i18n.localize("VISAGE.Editor.Light.Title"), switch: this._switchChoicesContext(LAYERS.LIGHT, this._lightData) };
         }
         if (!effect) return {};
 
@@ -2063,6 +2073,36 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 
     // -- Sub-Editors --
+    /**
+     * The state of the Dynamic Ring or Light Source as its row in the layers list shows it:
+     * `active` when switched on, `isOff` when switched off, `isInherited` otherwise.
+     * @param {Object} data - The editor's ring or light data.
+     * @returns {{active: boolean, isOff: boolean, isInherited: boolean}}
+     */
+    _switchRowContext(data) {
+        const { ON, OFF } = VisageDataModel.SWITCH;
+        const active = data?.state === ON;
+        const isOff = data?.state === OFF;
+        return { active, isOff, isInherited: !active && !isOff };
+    }
+
+    /**
+     * The choices in the settings panel for the Dynamic Ring or Light Source, with the current
+     * one marked (`isCurrent`, not `selected`, which Handlebars would take for a helper), and the
+     * note for it.
+     * @param {string} layer - LAYERS.RING or LAYERS.LIGHT.
+     * @param {Object} data - The editor's ring or light data.
+     * @returns {{layer: string, choices: Object[], note: string|null}}
+     */
+    _switchChoicesContext(layer, data) {
+        const current = SWITCH_CHOICES.find((choice) => choice.value === data?.state) ?? SWITCH_CHOICES[0];
+        return {
+            layer,
+            choices: SWITCH_CHOICES.map((choice) => ({ ...choice, isCurrent: choice === current })),
+            note: current.note,
+        };
+    }
+
     /** Whether the Visage switches the Dynamic Ring on. */
     get _ringOn() {
         return this._ringData?.state === VisageDataModel.SWITCH.ON;
@@ -2073,24 +2113,20 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         return this._lightData?.state === VisageDataModel.SWITCH.ON;
     }
 
-    /**
-     * Switches the Dynamic Ring on or off. The ring always exists as a layer, so switching it off
-     * keeps its settings and leaves it selectable.
-     */
-    _onToggleRing() {
-        if (!this._ringData) return;
-        this._ringData.state = this._ringOn ? VisageDataModel.SWITCH.INHERIT : VisageDataModel.SWITCH.ON;
-        this._markDirty();
-        this.render();
-    }
-
     _onEditRing() {
         this._selectLayer(LAYERS.RING);
     }
 
-    _onToggleLight() {
-        if (!this._lightData) return;
-        this._lightData.state = this._lightOn ? VisageDataModel.SWITCH.INHERIT : VisageDataModel.SWITCH.ON;
+    /**
+     * Sets what the Visage does to the token's Dynamic Ring or Light Source (the button's
+     * data-layer): inherit it, switch it on with the panel's settings, or switch it off. The
+     * settings are kept whichever is chosen, so choosing On again brings them back.
+     */
+    _onSetSwitchState(_event, target) {
+        const data = { [LAYERS.RING]: this._ringData, [LAYERS.LIGHT]: this._lightData }[target.dataset.layer];
+        const state = target.dataset.state;
+        if (!data || !Object.values(VisageDataModel.SWITCH).includes(state) || data.state === state) return;
+        data.state = state;
         this._markDirty();
         this._updatePreview();
         this.render();

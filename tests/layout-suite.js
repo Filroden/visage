@@ -567,6 +567,22 @@
             },
         },
         {
+            name: "Editor: dynamic ring switched off",
+            async run(token) {
+                const editor = await editorOnLayer(token, '[data-action="editRing"]', "the ring layer");
+                await click(editor, '[data-action="setSwitchState"][data-layer="ring"][data-state="off"]', "the ring's Off choice");
+                await checkWindow("editor-ring-off", "#visage-editor");
+            },
+        },
+        {
+            name: "Editor: light source inherited",
+            async run(token) {
+                const editor = await editorOnLayer(token, '[data-action="editLight"]', "the light layer");
+                await click(editor, '[data-action="setSwitchState"][data-layer="light"][data-state="inherit"]', "the light's Inherit choice");
+                await checkWindow("editor-light-inherited", "#visage-editor");
+            },
+        },
+        {
             name: "Editor: visual effect",
             async run(token) {
                 await editorOnLayer(token, effectRow(EFFECT_IDS.visual), "the visual effect");

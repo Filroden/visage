@@ -549,7 +549,7 @@
     "VISAGE.Editor.Layers.AddAudio": "Audio effect",
     "VISAGE.Editor.Layers.AddTmfx": "TokenMagic filter",
     "VISAGE.Editor.Layers.AddMacro": "Macro",
-    "VISAGE.Editor.Layers.AddNote": "Dynamic ring and light source are always part of the token. Use their eye to switch them on.",
+    "VISAGE.Editor.Layers.AddNote": "Dynamic ring and light source are always part of the token. Select one to choose whether this Visage inherits, sets or removes it.",
     "VISAGE.Editor.Layers.Token": "Token",
     "VISAGE.Editor.Layers.TokenAppearance": "Token appearance",
     "VISAGE.Editor.Layers.Off": "Off",
@@ -718,5 +718,15 @@
     "VISAGE.AttributePicker.EffectMatchesCondition": "{name} (matches this condition)",
     "VISAGE.AttributePicker.FromMatchedEffect": "Values from {effect} on {actor}. The path you choose is read from whichever status effect matches this condition, not only this one.",
     "VISAGE.Editor.Replay": "Replay and re-pick",
-    "VISAGE.AttributePicker.Title": "Attribute picker"
+    "VISAGE.AttributePicker.Title": "Attribute picker",
+    "VISAGE.Editor.Switch.Label": "What this Visage does to it",
+    "VISAGE.Editor.Switch.Inherit": "Inherit",
+    "VISAGE.Editor.Switch.On": "On",
+    "VISAGE.Editor.Switch.Off": "Off",
+    "VISAGE.Editor.Switch.InheritHint": "Leave it as the token (or a Visage beneath this one) has it",
+    "VISAGE.Editor.Switch.OnHint": "Replace it with these settings",
+    "VISAGE.Editor.Switch.OffHint": "Remove it, with all its settings",
+    "VISAGE.Editor.Switch.InheritNote": "This Visage leaves it as it is. These settings are kept for when you choose On.",
+    "VISAGE.Editor.Switch.OffNote": "This Visage removes it, with all its settings. These settings are kept for when you choose On.",
+    "VISAGE.Editor.Layers.Inherited": "Inherited"
 }
