@@ -4,6 +4,7 @@
  */
 
 import { DATA_NAMESPACE } from "./visage-constants.js";
+import { VisageDataModel } from "../data/visage-data-model.js";
 
 /**
  * The one way to read a token's stack: the Visage layers applied to it, stored in the token's
@@ -41,11 +42,18 @@ export class VisageStack {
 
     /**
      * Brings a layer written by an older version of Visage up to the current shape. A layer
-     * already in the current shape is returned as it is.
+     * already in the current shape is returned as it is; an older one is copied first, so the
+     * token's stored flags aren't changed (the stack is written in the current shape the next
+     * time it changes).
+     *
+     * Before 5.15: the ring and light switches (`ring.enabled`, `light.active`), now `state`.
      * @param {Object} layer - A stored layer.
      * @returns {Object} The layer in the current shape.
      */
     static normaliseLayer(layer) {
-        return layer;
+        if (!VisageDataModel.hasLegacySwitches(layer?.changes)) return layer;
+        const current = foundry.utils.deepClone(layer);
+        VisageDataModel.migrateSwitches(current.changes);
+        return current;
     }
 }

@@ -13,7 +13,10 @@
  * - a sample pack limited to game systems is only offered in those systems;
  * - an interrupted v5.10 migration is recovered from its backup;
  * - the changes the stack writer makes to a token's stack (VisageStackOps) give the right stack,
- *   leave the stack they were given alone, and are safe to repeat.
+ *   leave the stack they were given alone, and are safe to repeat;
+ * - the Dynamic Ring and Light Source switches saved before 5.15 (`ring.enabled`, `light.active`)
+ *   become states when a Visage is loaded, the v5.15 migration saves them, and layers already on
+ *   tokens (VisageStack) are read in the new shape without changing what's stored.
  *
  * Each test creates its own temporary actor and deletes it afterwards. Legacy data shapes are
  * written straight into the actor's flags, bypassing Visage's data model, which is how genuinely
@@ -33,6 +36,8 @@
     const MIGRATION_MODULE_PATH = `modules/${MODULE_ID}/src/data/visage-migration.js`;
     const SAMPLES_MODULE_PATH = `modules/${MODULE_ID}/src/data/visage-samples.js`;
     const STACK_OPS_MODULE_PATH = `modules/${MODULE_ID}/src/core/visage-stack-ops.js`;
+    const STACK_MODULE_PATH = "src/core/visage-stack.js";
+    const DATA_MODEL_MODULE_PATH = "src/data/visage-data-model.js";
 
     /** Foundry ids are 16 letters or digits; repaired local Visages are keyed by such ids. */
     const ID_LENGTH = 16;
@@ -47,6 +52,8 @@
     const GLOBAL_TEST_ID = "VisageTestGlobCr";
     const RECOVERED_ID = "VisageTestRecovr";
     const EXISTING_ID = "VisageTestHasId1";
+    const SWITCHES_ON_ID = "VisageTestSwOn01";
+    const SWITCHES_OFF_ID = "VisageTestSwOff1";
     const MISPLACED_ID = "VisageTestWrongK";
 
     const Data = () => kit.api().Data;
@@ -65,6 +72,26 @@
     const layer = (id, extra = {}) => ({ id, changes: {}, ...extra });
 
     const layerIds = (stack) => stack.map((entry) => entry.id).join(",");
+
+    /** Visage changes in the shape saved before 5.15: the ring and light switched on, or not. */
+    const oldSwitches = (on) => ({
+        ring: { enabled: on, colors: { ring: "#ff0000", background: null }, subject: { texture: "", scale: 1 }, effects: 0 },
+        light: { active: on, dim: 10, bright: 5 },
+    });
+
+    /** Local Visages in the old shape, one with the ring and light on and one with them off. */
+    const oldSwitchVisages = () => ({
+        [SWITCHES_ON_ID]: { id: SWITCHES_ON_ID, label: "Switches On", mode: "overlay", changes: oldSwitches(true) },
+        [SWITCHES_OFF_ID]: { id: SWITCHES_OFF_ID, label: "Switches Off", mode: "overlay", changes: oldSwitches(false) },
+    });
+
+    /** The switch states of each of the two Visages, by id, in a fixed order (loading sorts by label). */
+    const switchStatesById = (entries) => {
+        const byId = Object.fromEntries(entries.map(([id, visage]) => [id, switchStates(visage.changes)]));
+        return { [SWITCHES_ON_ID]: byId[SWITCHES_ON_ID], [SWITCHES_OFF_ID]: byId[SWITCHES_OFF_ID] };
+    };
+
+    const switchStates = (changes) => ({ ring: changes?.ring?.state, light: changes?.light?.state, oldRing: "enabled" in (changes?.ring ?? {}), oldLight: "active" in (changes?.light ?? {}) });
 
     /** A stack with an identity at the bottom and two overlays. */
     const sampleStack = () => ({ stack: [layer("base"), layer("a"), layer("b")], identity: "base" });
@@ -355,6 +382,73 @@
                 check(!Ops.setEffectValues(start, "missing", { e1: 30 }).changed, "Setting values on a layer the stack doesn't have should change nothing.");
                 check(!Ops.setEffectValues(start, "a", { other: 30 }).changed, "Setting a value for an effect the layer doesn't have should change nothing.");
                 check(kit.describe(start) === untouched, `setEffectValues changed the stack it was given: ${kit.describe(start)}.`);
+            },
+        },
+        {
+            name: "Ring and light switches saved before 5.15 become states when a Visage is loaded",
+            async run(actor) {
+                await setRawLocal(actor, oldSwitchVisages());
+                const loaded = switchStatesById(Data().getLocal(actor).map((visage) => [visage.id, visage]));
+                const expected = {
+                    [SWITCHES_ON_ID]: { ring: "on", light: "on", oldRing: false, oldLight: false },
+                    [SWITCHES_OFF_ID]: { ring: "inherit", light: "inherit", oldRing: false, oldLight: false },
+                };
+                check(kit.describe(loaded) === kit.describe(expected), `Loaded switches should be ${kit.describe(expected)}; got ${kit.describe(loaded)}.`);
+                check(rawLocal(actor)[SWITCHES_ON_ID]?.changes?.ring?.enabled === true, "Loading a Visage shouldn't write to the actor.");
+            },
+        },
+        {
+            name: "The v5.15 migration saves the ring and light states and removes the old switches",
+            async run(actor) {
+                await setRawLocal(actor, oldSwitchVisages());
+                const { migrateWorldData } = await import(foundry.utils.getRoute(MIGRATION_MODULE_PATH));
+                await migrateWorldData();
+
+                const stored = switchStatesById(Object.entries(rawLocal(actor)));
+                const expected = {
+                    [SWITCHES_ON_ID]: { ring: "on", light: "on", oldRing: false, oldLight: false },
+                    [SWITCHES_OFF_ID]: { ring: "inherit", light: "inherit", oldRing: false, oldLight: false },
+                };
+                check(kit.describe(stored) === kit.describe(expected), `Stored switches should be ${kit.describe(expected)}; got ${kit.describe(stored)}.`);
+                check(rawLocal(actor)[SWITCHES_ON_ID]?.changes?.light?.dim === 10, "The migration should keep the light's settings.");
+
+                await migrateWorldData();
+                const again = switchStatesById(Object.entries(rawLocal(actor)));
+                check(kit.describe(again) === kit.describe(expected), `Running the migration again should change nothing; got ${kit.describe(again)}.`);
+            },
+        },
+        {
+            name: "Layers stored on a token before 5.15 are read with states, without changing what's stored",
+            async run() {
+                const { VisageStack } = await kit.importModuleFile(STACK_MODULE_PATH);
+                const stored = { id: "old", changes: oldSwitches(true) };
+                const untouched = kit.describe(stored);
+
+                const read = VisageStack.normaliseLayer(stored);
+                check(kit.describe(switchStates(read.changes)) === kit.describe({ ring: "on", light: "on", oldRing: false, oldLight: false }), `An old layer should read as on; got ${kit.describe(read.changes)}.`);
+                check(read.changes.ring.colors.ring === "#ff0000" && read.changes.light.dim === 10, "Reading an old layer should keep its settings.");
+                check(kit.describe(stored) === untouched, `Reading changed the stored layer: ${kit.describe(stored)}.`);
+
+                const current = { id: "new", changes: { ring: { state: "off" } } };
+                check(VisageStack.normaliseLayer(current) === current, "A layer already in the current shape should be returned as it is.");
+            },
+        },
+        {
+            name: "The ring and light a Visage writes to a token for each state",
+            async run() {
+                const { VisageDataModel } = await kit.importModuleFile(DATA_MODEL_MODULE_PATH);
+                const on = { state: "on", colors: { ring: "#ff0000", background: null }, subject: { texture: "", scale: 1 }, effects: 2 };
+                const ring = VisageDataModel.tokenRing(on);
+                check(ring?.enabled === true && ring.effects === 2 && !("state" in ring), `A ring switched on should be written with enabled and its settings; got ${kit.describe(ring)}.`);
+                const off = VisageDataModel.tokenRing({ state: "off", colors: { ring: "#ff0000" } });
+                check(off?.enabled === false && !off.subject?.texture && off.colors?.ring == null, `A ring switched off should be Foundry's default ring, disabled; got ${kit.describe(off)}.`);
+                check(VisageDataModel.tokenRing({ state: "inherit" }) === null && VisageDataModel.tokenRing(undefined) === null, "An inherited ring should leave the token's ring alone.");
+
+                const light = VisageDataModel.tokenLight({ state: "on", dim: 10, bright: 5 });
+                check(light?.dim === 10 && !("state" in light), `A light switched on should be written with its settings; got ${kit.describe(light)}.`);
+                const dark = VisageDataModel.tokenLight({ state: "off", dim: 10 });
+                check(dark?.dim === 0 && dark.bright === 0, `A light switched off should give no light; got ${kit.describe(dark)}.`);
+                check(VisageDataModel.tokenLight({ dim: 10 }) === null, "A light without a state should leave the token's light alone.");
             },
         },
     ];

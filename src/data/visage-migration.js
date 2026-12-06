@@ -28,6 +28,38 @@ export async function migrateWorldData() {
 
     // Step 4: Run v5.10.0 Migration (Array to Dictionary)
     await _migrateV5_10(DATA_NAMESPACE);
+
+    // Step 5: Run v5.15 Migration (Dynamic Ring and Light Source switches to states)
+    await _migrateV5_15(DATA_NAMESPACE);
+}
+
+/**
+ * Executes the v5.15 Schema Migration.
+ * Replaces the Dynamic Ring and Light Source switches (`ring.enabled`, `light.active`) with
+ * `state` (inherit, on or off) in the global library and in every actor's local Visages.
+ * Visage records are also converted whenever they are loaded (VisageDataModel.migrateData), so
+ * this only saves them in the new shape. Layers already applied to tokens are left as they are:
+ * VisageStack converts them as they are read, and rewriting them here would update (and redraw)
+ * every token wearing a Visage without changing anything visible.
+ * @param {string} namespace - The data namespace.
+ * @private
+ */
+async function _migrateV5_15(namespace) {
+    const globals = game.settings.get(MODULE_ID, VisageData.SETTING_KEY) || {};
+    let globalUpdates = 0;
+    for (const entry of Object.values(globals)) {
+        if (VisageDataModel.migrateSwitches(entry?.changes)) globalUpdates++;
+    }
+    if (globalUpdates > 0) await game.settings.set(MODULE_ID, VisageData.SETTING_KEY, globals);
+
+    let actorUpdates = 0;
+    for (const actor of _getMigrationTargetActors()) {
+        if (await _migrateV5_15Actor(actor, namespace)) actorUpdates++;
+    }
+
+    if (globalUpdates > 0 || actorUpdates > 0) {
+        console.log(`Visage | v5.15 Migration Complete: Converted ring and light switches in ${globalUpdates} Global(s) and ${actorUpdates} Actor(s).`);
+    }
 }
 
 /**
@@ -49,6 +81,47 @@ async function _migrateV5_10(namespace) {
     } else {
         console.log(`Visage | v5.10.0 Migration Complete: No legacy arrays found.`);
     }
+}
+
+/**
+ * Converts the ring and light switches in one actor's local Visages.
+ *
+ * An actor update merges objects, so writing a converted Visage back would leave the old key
+ * beside `state`; each old key is deleted explicitly instead. A legacy array (from before 5.10)
+ * is replaced whole by an update, so it is written back as it is.
+ * @param {Actor} actor - The actor.
+ * @param {string} namespace - The data namespace.
+ * @returns {Promise<boolean>} True if the actor was updated.
+ * @private
+ */
+async function _migrateV5_15Actor(actor, namespace) {
+    const rawLocals = actor.getFlag(namespace, "alternateVisages");
+    if (!rawLocals) return false;
+
+    if (Array.isArray(rawLocals)) {
+        const converted = rawLocals.map((entry) => VisageDataModel.migrateSwitches(entry?.changes)).some(Boolean);
+        if (converted) await actor.setFlag(namespace, "alternateVisages", rawLocals);
+        return converted;
+    }
+
+    const updates = {};
+    for (const [id, entry] of Object.entries(rawLocals)) {
+        const changesPath = `flags.${namespace}.alternateVisages.${id}.changes`;
+        for (const [part, legacyKey] of Object.entries(VisageDataModel.LEGACY_SWITCH_KEYS)) {
+            const target = entry?.changes?.[part];
+            if (!target || typeof target !== "object" || !(legacyKey in target)) continue;
+            updates[`${changesPath}.${part}.${legacyKey}`] = new foundry.data.operators.ForcedDeletion();
+        }
+        if (VisageDataModel.migrateSwitches(entry?.changes)) {
+            for (const part of Object.keys(VisageDataModel.LEGACY_SWITCH_KEYS)) {
+                if (entry.changes[part]?.state) updates[`${changesPath}.${part}.state`] = entry.changes[part].state;
+            }
+        }
+    }
+
+    if (Object.keys(updates).length === 0) return false;
+    await actor.update(updates);
+    return true;
 }
 
 /**

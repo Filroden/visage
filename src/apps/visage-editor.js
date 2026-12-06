@@ -109,6 +109,7 @@ function defaultConditionTest() {
 /** Light settings for a Visage that does not change the light (also what clearing it restores). */
 function defaultLightData() {
     return {
+        state: VisageDataModel.SWITCH.INHERIT,
         dim: 0,
         bright: 0,
         color: "#ffffff",
@@ -123,7 +124,7 @@ function defaultLightData() {
 /** Dynamic Ring settings for a Visage that does not change the ring. */
 function defaultRingData() {
     return {
-        enabled: false,
+        state: VisageDataModel.SWITCH.INHERIT,
         colors: { ring: null, background: null },
         subject: { texture: "", scale: 1 },
         effects: 0,
@@ -445,16 +446,17 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             portrait: prep(c.portrait, ""),
             light: {
                 ...this._lightData,
+                active: this._lightOn,
                 localizedAnimation: this._getLocalizedLightAnim(),
             },
             lightAnimationOptions: this._getLightAnimationOptions(),
             ring: {
                 ...this._ringData,
                 ...VisageData.prepareRingContext(this._ringData),
-                active: this._ringData.enabled,
+                active: this._ringOn,
             },
             ringSubjectTexture: {
-                active: this._ringData.enabled && !!this._ringData.subject?.texture,
+                active: this._ringOn && !!this._ringData.subject?.texture,
             },
             inspector: inspectorData,
             automation: this._automationData,
@@ -712,8 +714,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
         // Light Data Sync
         if (this._lightData === null) {
-            const defaultLight = defaultLightData();
-            this._lightData = c.light ? { active: !!this.visageId, ...defaultLight, ...c.light } : { active: false, ...defaultLight };
+            this._lightData = { ...defaultLightData(), ...c.light };
         }
 
         // Dynamic Ring Sync
@@ -724,7 +725,6 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
                       inplace: false,
                   })
                 : defaults;
-            if (c.ring) this._ringData.enabled = !!c.ring.enabled;
         }
 
         // RMU Lighting Sync
@@ -1138,10 +1138,10 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
      */
     _buildSettingsHeaderContext(effect) {
         if (this._editingRing) {
-            return { icon: "visage-icon ring", title: game.i18n.localize("VISAGE.Editor.Tabs.Ring"), isOff: !this._ringData.enabled };
+            return { icon: "visage-icon ring", title: game.i18n.localize("VISAGE.Editor.Tabs.Ring"), isOff: !this._ringOn };
         }
         if (this._editingLight) {
-            return { icon: "visage-icon light", title: game.i18n.localize("VISAGE.Editor.Light.Title"), isOff: !this._lightData.active };
+            return { icon: "visage-icon light", title: game.i18n.localize("VISAGE.Editor.Light.Title"), isOff: !this._lightOn };
         }
         if (!effect) return {};
 
@@ -1157,7 +1157,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     _buildInspectorContext() {
         const inspectorData = {
             // Enables the timeline button: there is something with timing to show
-            hasEffects: this._effects.length > 0 || this._lightData.active || this._ringData.enabled,
+            hasEffects: this._effects.length > 0 || this._lightOn || this._ringOn,
             type: null,
         };
 
@@ -1260,7 +1260,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             flipX: context.isFlippedX,
             flipY: context.isFlippedY,
             alpha: c.alpha ?? 1,
-            hasLight: this._lightData.active,
+            hasLight: this._lightOn,
             lightColor: this._lightData.color,
             lightAlpha: this._lightData.alpha ?? 0.5,
             lightDim: this._lightData.dim,
@@ -1308,7 +1308,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         // RMU Lighting Preservation
         if (VisageRMU.isActive && this._rmuData) {
             // ONLY inject RMU flags if the Visage is actively asserting a Light override
-            if (this._lightData.active) {
+            if (this._lightOn) {
                 const isRmuEmpty = this._rmuData.baseIllumination === "-1" && !this._rmuData.isMagical && !this._rmuData.isUtter && !this._rmuData.isConstant;
 
                 if (isRmuEmpty) {
@@ -1807,7 +1807,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         this._mediaController?.stopAll();
         this._effects = [];
         this._ringData = defaultRingData();
-        this._lightData = { active: false, ...defaultLightData() };
+        this._lightData = defaultLightData();
         this._rmuData = defaultRmuData();
         this._editingRing = false;
         this._editingLight = false;
@@ -1836,7 +1836,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         if (layer === LAYERS.RING) {
             this._ringData = defaultRingData();
         } else if (layer === LAYERS.LIGHT) {
-            this._lightData = { active: false, ...defaultLightData() };
+            this._lightData = defaultLightData();
             this._rmuData = defaultRmuData();
         } else {
             VisageTokenCopy.clearAppearance(data.changes, target.dataset.section || null);
@@ -2063,13 +2063,23 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 
     // -- Sub-Editors --
+    /** Whether the Visage switches the Dynamic Ring on. */
+    get _ringOn() {
+        return this._ringData?.state === VisageDataModel.SWITCH.ON;
+    }
+
+    /** Whether the Visage switches the Light Source on. */
+    get _lightOn() {
+        return this._lightData?.state === VisageDataModel.SWITCH.ON;
+    }
+
     /**
      * Switches the Dynamic Ring on or off. The ring always exists as a layer, so switching it off
      * keeps its settings and leaves it selectable.
      */
     _onToggleRing() {
         if (!this._ringData) return;
-        this._ringData.enabled = !this._ringData.enabled;
+        this._ringData.state = this._ringOn ? VisageDataModel.SWITCH.INHERIT : VisageDataModel.SWITCH.ON;
         this._markDirty();
         this.render();
     }
@@ -2080,7 +2090,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
     _onToggleLight() {
         if (!this._lightData) return;
-        this._lightData.active = !this._lightData.active;
+        this._lightData.state = this._lightOn ? VisageDataModel.SWITCH.INHERIT : VisageDataModel.SWITCH.ON;
         this._markDirty();
         this._updatePreview();
         this.render();
@@ -2717,7 +2727,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         if (!changes.light) return;
 
         this._lightData = { ...this._lightData, ...changes.light };
-        if (!this._lightData.active) return;
+        if (!this._lightOn) return;
 
         const row = this.element.querySelector('.visage-layer[data-layer="light"]');
         const meta = row?.querySelector(".visage-layer-meta");
@@ -2749,7 +2759,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
     async _buildPreviewTemplateData(changes) {
         // Transformations Math
-        const ringEnabled = changes.ring?.enabled;
+        const ringEnabled = changes.ring?.state === VisageDataModel.SWITCH.ON;
         const globalScale = changes.scale || 1;
         const subjectScale = ringEnabled && changes.ring.subject?.texture ? Number.parseFloat(changes.ring.subject.scale) || 1 : 1;
         const flipX = !!changes.mirrorX;
@@ -2830,7 +2840,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             hasWave: context.meta.hasWave,
             ringColor: context.meta.ringColor,
             ringBkg: context.meta.ringBkg,
-            hasLight: lData.active,
+            hasLight: lData.state === VisageDataModel.SWITCH.ON,
             lightColor: lData.luminosity < 0 ? "#000000" : lData.color || "#ffffff",
             lightAlpha: Math.min(1, (lData.alpha ?? 0.5) * (Math.abs(lData.luminosity ?? 0.5) * 2)),
             lightDim: lData.dim,

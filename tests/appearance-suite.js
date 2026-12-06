@@ -5,7 +5,9 @@
  * profile. It applies, stacks, removes and reverts each appearance property Visage controls (light,
  * scale, mirroring, anchors, dynamic rings, disposition, opacity, rotation lock, depth, portraits,
  * wildcard textures and ring subjects, and identity switching) and checks what the token shows at
- * each step.
+ * each step. The Dynamic Ring and Light Source are checked in each of their three states (inherited,
+ * switched on and switched off), on a token with its own ring and light, including layers saved in
+ * the shape used before 5.15.
  *
  * Every scenario records the token's appearance before it starts and checks, after a final revert,
  * that the token is back to exactly that. A property that is not restored therefore fails the
@@ -33,6 +35,14 @@
     const LIGHT = { dim: 20, bright: 10, color: "#ff8800" };
     const INACTIVE_LIGHT_DIM = 40;
     const RING = { ring: "#ff0000", background: "#000000", effects: 2, subjectScale: 1.2 };
+
+    /** The token's own ring and light, for the scenarios that need a token with them. */
+    const BASE_SUBJECT_TEXTURE = "icons/svg/skull.svg";
+    const BASE_RING = { enabled: true, colors: { ring: "#00ff00", background: "#0000ff" }, effects: 1, subject: { texture: BASE_SUBJECT_TEXTURE, scale: 1.5 } };
+    const BASE_LIGHT = { dim: 30, bright: 15, color: "#00ffff" };
+    const BASE_RMU_ILLUMINATION = "2";
+    const RMU_NO_ILLUMINATION = "-1";
+    const RMU_MODULE_ID = "rmu-lighting-vision";
 
     /** Core Foundry icons, present in every installation. */
     const BASE_TEXTURE = "icons/svg/mystery-man.svg";
@@ -79,6 +89,9 @@
         ringWildcard: "VisageTestRingWc",
         portrait: "VisageTestPortrt",
         tiny: "VisageTestTinyOv",
+        ringOn: "VisageTestRingSt",
+        ringOff: "VisageTestRingOf",
+        lightOff: "VisageTestLightF",
     };
 
     const FIXTURE_VISAGES = [
@@ -110,6 +123,17 @@
             changes: { ring: { enabled: true, colors: { ring: RING.ring, background: RING.background }, effects: RING.effects, subject: { texture: WILDCARD_TEXTURE, scale: RING.subjectScale } } },
         },
         { id: IDS.portrait, scope: "local", label: "Test Portrait", mode: "overlay", changes: { portrait: PORTRAIT } },
+        // The ring and light in the current shape (`state`); Test Ring and Test Light above use the
+        // shape saved before 5.15, which the data model converts when the Visage is loaded
+        {
+            id: IDS.ringOn,
+            scope: "local",
+            label: "Test Ring On",
+            mode: "overlay",
+            changes: { ring: { state: "on", colors: { ring: RING.ring, background: RING.background }, effects: RING.effects, subject: { texture: "", scale: RING.subjectScale } } },
+        },
+        { id: IDS.ringOff, scope: "local", label: "Test Ring Off", mode: "overlay", changes: { ring: { state: "off" } } },
+        { id: IDS.lightOff, scope: "local", label: "Test Light Off", mode: "overlay", changes: { light: { state: "off" } } },
         // Global, so it can be applied to the size tests' own actors as well as the fixture actor
         { id: IDS.tiny, scope: "global", label: "Visage Test Tiny", mode: "overlay", changes: SIZE(TINY_SIZE) },
     ];
@@ -143,6 +167,33 @@
     }
 
     const worldActorOf = (token) => game.actors.get(doc(token).actorId);
+
+    /** Gives the token a ring (with a subject texture) and a light of its own, before any Visage. */
+    async function giveOwnRingAndLight(token) {
+        await doc(token).update({ ring: BASE_RING, light: BASE_LIGHT });
+        await expectEqual(token, "the token's own ring", (d) => d.ring.enabled, true);
+        await expectEqual(token, "the token's own light", (d) => d.light.dim, BASE_LIGHT.dim);
+    }
+
+    const ringSubject = (d) => d.ring.subject?.texture || null;
+
+    /** Replaces one layer of the token's stored stack with the shape Visage saved before 5.15. */
+    async function storeLayerInOldShape(token, layerId) {
+        const stack = foundry.utils.deepClone(doc(token).getFlag(MODULE_ID, "activeStack") ?? []);
+        const layer = stack.find((entry) => entry.id === layerId);
+        if (!layer?.changes?.ring) throw new Error(`The stack has no ring layer ${layerId}: ${kit.describe(stack)}`);
+        const enabled = layer.changes.ring.state === "on";
+        delete layer.changes.ring.state;
+        layer.changes.ring.enabled = enabled;
+        await doc(token).update({ [`flags.${MODULE_ID}.activeStack`]: stack }, { visageUpdate: true });
+        await kit.expectEventually(
+            "the stored layer to be in the old shape",
+            () => doc(token).getFlag(MODULE_ID, "activeStack")?.find((entry) => entry.id === layerId)?.changes?.ring?.enabled === true,
+            () => doc(token).getFlag(MODULE_ID, "activeStack"),
+        );
+    }
+
+    const storedRing = (token, layerId) => doc(token).getFlag(MODULE_ID, "activeStack")?.find((entry) => entry.id === layerId)?.changes?.ring;
 
     const sizeOf = (tokenDoc) => ({ width: tokenDoc.width, height: tokenDoc.height });
 
@@ -398,6 +449,116 @@
                 await expectClose(token, "the ring subject scale", (d) => d.ring.subject?.scale, RING.subjectScale);
                 await kit.removeVisage(token, IDS.ring);
                 await kit.expectAppearance(token, original);
+            },
+        },
+        {
+            name: "A Visage that inherits the ring and light keeps the token's own, subject texture included",
+            async run(token) {
+                await giveOwnRingAndLight(token);
+                const original = kit.appearanceOf(doc(token));
+                await kit.applyVisage(token, IDS.disguise);
+                await kit.expectTexture(token, DISGUISE_TEXTURE);
+                await expectEqual(token, "the ring", (d) => d.ring.enabled, true);
+                await expectEqual(token, "the ring's subject texture", ringSubject, BASE_SUBJECT_TEXTURE);
+                await expectClose(token, "the ring's subject scale", (d) => d.ring.subject?.scale, BASE_RING.subject.scale);
+                await expectEqual(token, "the light's dim radius", (d) => d.light.dim, BASE_LIGHT.dim);
+                await revertAndExpect(token, original);
+                await expectEqual(token, "the ring's subject texture", ringSubject, BASE_SUBJECT_TEXTURE);
+            },
+        },
+        {
+            name: "A ring switched on replaces every setting of the token's own ring",
+            async run(token) {
+                await giveOwnRingAndLight(token);
+                const original = kit.appearanceOf(doc(token));
+                await kit.applyVisage(token, IDS.ringOn);
+                await expectEqual(token, "the ring colour", (d) => kit.colourOf(d.ring.colors?.ring), RING.ring);
+                await expectEqual(token, "the ring effects", (d) => d.ring.effects, RING.effects);
+                await expectEqual(token, "the ring's subject texture", ringSubject, null);
+                await expectClose(token, "the ring's subject scale", (d) => d.ring.subject?.scale, RING.subjectScale);
+                await revertAndExpect(token, original);
+                await expectEqual(token, "the ring's subject texture", ringSubject, BASE_SUBJECT_TEXTURE);
+            },
+        },
+        {
+            name: "A ring switched off removes the token's own ring and every setting, and is restored",
+            async run(token) {
+                await giveOwnRingAndLight(token);
+                const original = kit.appearanceOf(doc(token));
+                await kit.applyVisage(token, IDS.ringOff);
+                await expectEqual(token, "the ring", (d) => d.ring.enabled, false);
+                await expectEqual(token, "the ring's subject texture", ringSubject, null);
+                await expectEqual(token, "the light's dim radius", (d) => d.light.dim, BASE_LIGHT.dim);
+                await kit.removeVisage(token, IDS.ringOff);
+                await kit.expectAppearance(token, original);
+                await expectEqual(token, "the ring's subject texture", ringSubject, BASE_SUBJECT_TEXTURE);
+            },
+        },
+        {
+            name: "The highest layer decides the ring: off above on, and on above off",
+            async run(token) {
+                await giveOwnRingAndLight(token);
+                const original = kit.appearanceOf(doc(token));
+                await kit.applyVisage(token, IDS.ringOn);
+                await kit.applyVisage(token, IDS.ringOff);
+                await expectEqual(token, "the ring (off above on)", (d) => d.ring.enabled, false);
+                await kit.removeVisage(token, IDS.ringOn);
+                await kit.applyVisage(token, IDS.ringOn);
+                await expectEqual(token, "the ring (on above off)", (d) => d.ring.enabled, true);
+                await expectEqual(token, "the ring colour", (d) => kit.colourOf(d.ring.colors?.ring), RING.ring);
+                await revertAndExpect(token, original);
+            },
+        },
+        {
+            name: "A light switched off removes the token's own light, and the highest layer decides",
+            async run(token) {
+                await giveOwnRingAndLight(token);
+                const original = kit.appearanceOf(doc(token));
+                await kit.applyVisage(token, IDS.lightOff);
+                await expectEqual(token, "the light's dim radius", (d) => d.light.dim, 0);
+                await expectEqual(token, "the light's bright radius", (d) => d.light.bright, 0);
+                await expectEqual(token, "the ring", (d) => d.ring.enabled, true);
+                await kit.applyVisage(token, IDS.light);
+                await expectEqual(token, "the light's dim radius (on above off)", (d) => d.light.dim, LIGHT.dim);
+                await kit.removeVisage(token, IDS.lightOff);
+                await kit.applyVisage(token, IDS.lightOff);
+                await expectEqual(token, "the light's dim radius (off above on)", (d) => d.light.dim, 0);
+                await kit.removeVisage(token, IDS.lightOff);
+                await expectEqual(token, "the light's dim radius", (d) => d.light.dim, LIGHT.dim);
+                await revertAndExpect(token, original);
+            },
+        },
+        {
+            name: "A ring layer stored on a token in the shape used before 5.15 still composes, and is stored in the new shape",
+            async run(token) {
+                const original = kit.appearanceOf(doc(token));
+                await kit.applyVisage(token, IDS.ringOn);
+                await storeLayerInOldShape(token, IDS.ringOn);
+                // Any change to the stack composes the token again from every layer
+                await kit.applyVisage(token, IDS.scale);
+                await expectClose(token, "the horizontal scale", (d) => Math.abs(d.texture.scaleX), SCALE);
+                await expectEqual(token, "the ring", (d) => d.ring.enabled, true);
+                await expectEqual(token, "the ring colour", (d) => kit.colourOf(d.ring.colors?.ring), RING.ring);
+                await kit.expectEventually(
+                    "the layer to be stored with state on and without the old switch",
+                    () => storedRing(token, IDS.ringOn)?.state === "on" && !("enabled" in (storedRing(token, IDS.ringOn) ?? {})),
+                    () => storedRing(token, IDS.ringOn),
+                );
+                await revertAndExpect(token, original);
+            },
+        },
+        {
+            name: "A light switched off removes an RMU light as well",
+            async run(token) {
+                if (!game.modules.get(RMU_MODULE_ID)?.active) kit.skip("Lighting and Vision for RMU isn't active.");
+                await doc(token).update({ [`flags.${RMU_MODULE_ID}.baseIllumination`]: BASE_RMU_ILLUMINATION });
+                const rmuIllumination = (d) => d.getFlag(RMU_MODULE_ID, "baseIllumination") ?? null;
+                await expectEqual(token, "the token's own RMU light", rmuIllumination, BASE_RMU_ILLUMINATION);
+                const original = kit.appearanceOf(doc(token));
+                await kit.applyVisage(token, IDS.lightOff);
+                await expectEqual(token, "the RMU light", rmuIllumination, RMU_NO_ILLUMINATION);
+                await revertAndExpect(token, original);
+                await expectEqual(token, "the token's own RMU light", rmuIllumination, BASE_RMU_ILLUMINATION);
             },
         },
         {

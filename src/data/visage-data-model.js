@@ -9,6 +9,18 @@ const { StringField, NumberField, BooleanField, ObjectField, ArrayField, SchemaF
  */
 export class VisageDataModel extends foundry.abstract.DataModel {
     /**
+     * What a Visage does to the token's Dynamic Ring and Light Source (`changes.ring.state`,
+     * `changes.light.state`). INHERIT leaves whatever the layers beneath (or the token) set;
+     * ON replaces it with the Visage's own settings, all of them; OFF removes it, with all its
+     * settings. There is no partial inheritance: a setting left empty under ON is Foundry's
+     * default, not the token's.
+     */
+    static SWITCH = Object.freeze({ INHERIT: "inherit", ON: "on", OFF: "off" });
+
+    /** The switches `state` replaced in 5.15, by the part of `changes` they belonged to. */
+    static LEGACY_SWITCH_KEYS = Object.freeze({ ring: "enabled", light: "active" });
+
+    /**
      * The explicit whitelist of flattened properties that Visage actively intercepts
      * to maintain dynamic visual authority over third-party updates.
      */
@@ -194,7 +206,6 @@ export class VisageDataModel extends foundry.abstract.DataModel {
 
                 ring: new SchemaField(
                     {
-                        enabled: new BooleanField({ initial: false, label: "VISAGE.GlobalEditor.RingEnable" }),
                         colors: new SchemaField({
                             ring: new ColorField({ required: false, nullable: true, initial: null, label: "VISAGE.RingConfig.RingColor" }),
                             background: new ColorField({ required: false, nullable: true, initial: null, label: "VISAGE.RingConfig.BackgroundColor" }),
@@ -204,10 +215,17 @@ export class VisageDataModel extends foundry.abstract.DataModel {
                             scale: new NumberField({ initial: 1, label: "VISAGE.RingConfig.SubjectScale" }),
                         }),
                         effects: new NumberField({ initial: 0, integer: true, label: "VISAGE.RingConfig.Effects.Label" }),
+                        // Listed last: the v5.15 migration adds it to stored Visages after their
+                        // other ring settings, and the older migration steps compare stored and
+                        // cleaned Visages as JSON, so the two must list the keys in the same order
+                        state: new StringField({ initial: this.SWITCH.INHERIT, choices: Object.values(this.SWITCH), label: "VISAGE.GlobalEditor.RingEnable" }),
                     },
                     { required: false, nullable: true, label: "VISAGE.Editor.Tabs.Ring" },
                 ),
 
+                // The light's settings as Foundry stores a token's light, plus `state` (see SWITCH).
+                // An ObjectField, so `state` isn't checked here: migrateData sets it, and
+                // tokenLight treats anything other than ON or OFF as INHERIT.
                 light: new ObjectField({ initial: {}, label: "VISAGE.Editor.Light.SettingsTitle" }),
                 portrait: new StringField({ required: false, nullable: true, label: "VISAGE.GlobalEditor.ActorPortrait" }),
 
@@ -335,5 +353,107 @@ export class VisageDataModel extends foundry.abstract.DataModel {
                 ),
             }),
         };
+    }
+
+    // ==========================================
+    // 3. MIGRATION AND TOKEN DATA
+    // ==========================================
+
+    /**
+     * Brings Visage data saved by an older version up to the current shape whenever a model is
+     * built from it (loading, saving, applying, importing, or data passed to the API).
+     * @param {Object} source - The data the model is built from.
+     * @returns {Object}
+     */
+    static migrateData(source) {
+        // The ring and light are copied before they're converted: callers often pass a shallow
+        // copy of a document's live flags, whose objects must stay as stored (the world
+        // migration reads them to find what still needs saving)
+        const changes = source?.changes;
+        if (this.hasLegacySwitches(changes)) {
+            source.changes = { ...changes };
+            for (const part of Object.keys(this.LEGACY_SWITCH_KEYS)) {
+                if (changes[part] && typeof changes[part] === "object") source.changes[part] = { ...changes[part] };
+            }
+            this.migrateSwitches(source.changes);
+        }
+        return super.migrateData(source);
+    }
+
+    /**
+     * Whether a Visage's changes still use the switches saved before 5.15: `ring.enabled` and
+     * `light.active` instead of `state`.
+     * @param {Object|undefined} changes - A Visage's (or a layer's) `changes`.
+     * @returns {boolean}
+     */
+    static hasLegacySwitches(changes) {
+        return Object.entries(this.LEGACY_SWITCH_KEYS).some(([part, legacyKey]) => this._isLegacy(changes?.[part], legacyKey));
+    }
+
+    /**
+     * Converts the ring and light switches saved before 5.15 to `state`, in place: switched on
+     * becomes ON, and anything else INHERIT, because before 5.15 a Visage could only replace the
+     * ring or light, or leave it alone. The old key is removed.
+     *
+     * Used for Visage records (through migrateData and the world migration) and for layers
+     * already applied to tokens (VisageStack), which are copies of records made when applied.
+     * @param {Object|undefined} changes - A Visage's (or a layer's) `changes`, changed in place.
+     * @returns {boolean} True if anything was converted.
+     */
+    static migrateSwitches(changes) {
+        let migrated = false;
+        for (const [part, legacyKey] of Object.entries(this.LEGACY_SWITCH_KEYS)) {
+            if (this._migrateSwitch(changes?.[part], legacyKey)) migrated = true;
+        }
+        return migrated;
+    }
+
+    /** @private */
+    static _isLegacy(target, legacyKey) {
+        return !!target && typeof target === "object" && legacyKey in target;
+    }
+
+    /** @private */
+    static _migrateSwitch(target, legacyKey) {
+        if (!this._isLegacy(target, legacyKey)) return false;
+        target.state ??= target[legacyKey] === true ? this.SWITCH.ON : this.SWITCH.INHERIT;
+        delete target[legacyKey];
+        return true;
+    }
+
+    /**
+     * The token ring data a Visage's ring sets: its own settings switched on (ON), Foundry's
+     * default ring switched off (OFF), or null when the Visage leaves the ring as it is.
+     * Foundry switches a ring with `enabled`, which Visage data doesn't store.
+     * @param {Object|undefined} ring - A Visage's `changes.ring`.
+     * @returns {Object|null}
+     */
+    static tokenRing(ring) {
+        if (ring?.state === this.SWITCH.ON) {
+            const settings = foundry.utils.deepClone(ring);
+            delete settings.state;
+            return { ...settings, enabled: true };
+        }
+        if (ring?.state === this.SWITCH.OFF) {
+            const defaults = foundry.documents.BaseToken.schema.getField("ring").getInitialValue({});
+            return { ...defaults, enabled: false };
+        }
+        return null;
+    }
+
+    /**
+     * The token light data a Visage's light sets: its own settings (ON), Foundry's default light,
+     * which gives no light (OFF), or null when the Visage leaves the light as it is.
+     * @param {Object|undefined} light - A Visage's `changes.light`.
+     * @returns {Object|null}
+     */
+    static tokenLight(light) {
+        if (light?.state === this.SWITCH.ON) {
+            const settings = foundry.utils.deepClone(light);
+            delete settings.state;
+            return settings;
+        }
+        if (light?.state === this.SWITCH.OFF) return new foundry.data.LightData().toObject();
+        return null;
     }
 }

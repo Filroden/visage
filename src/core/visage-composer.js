@@ -11,6 +11,7 @@ import { MODULE_ID } from "./visage-constants.js";
 import { VisageDAT } from "../integrations/visage-dat.js";
 import { VisageRMU } from "../integrations/visage-rmu.js";
 import { VisageStack } from "./visage-stack.js";
+import { VisageDataModel } from "../data/visage-data-model.js";
 
 /**
  * The VisageComposer class handles the mathematical composition of token data.
@@ -164,8 +165,12 @@ export class VisageComposer {
             animateTransition: c.animateTransition ?? state.finalData.animateTransition,
         });
 
-        if (c.ring?.enabled) state.finalData.ring = c.ring;
-        if (c.light?.active) state.finalData.light = c.light;
+        // A layer replaces the ring and light (ON) or removes them (OFF), with all their settings;
+        // one that inherits (null) leaves what the layers beneath composed
+        const ring = VisageDataModel.tokenRing(c.ring);
+        if (ring) state.finalData.ring = ring;
+        const light = VisageDataModel.tokenLight(c.light);
+        if (light) state.finalData.light = light;
 
         this._applyThirdPartyFlags(state, c, mode);
     }
@@ -180,16 +185,18 @@ export class VisageComposer {
             state.finalData.flags["dylans-animated-tokens"] = datFlag;
         }
 
-        if (!rmuFlag) {
-            if (mode === "identity") {
-                delete state.finalData.flags["rmu-lighting-vision"];
-            } else if (c.light?.active) {
-                // Overlay is asserting a native light without RMU properties.
-                // Suppress the base token's RMU flags AND inject the bypass flag.
-                state.finalData.flags["rmu-lighting-vision"] = { isVisageOverride: true, baseIllumination: "-1", isMagical: false, isUtter: false, isConstant: false };
-            }
-        } else {
+        const lightState = c.light?.state;
+        const { ON, OFF } = VisageDataModel.SWITCH;
+
+        // A light switched off has no RMU light either, whatever RMU settings the layer kept
+        if (rmuFlag && lightState !== OFF) {
             state.finalData.flags["rmu-lighting-vision"] = rmuFlag;
+        } else if (mode === "identity") {
+            delete state.finalData.flags["rmu-lighting-vision"];
+        } else if (lightState === ON || lightState === OFF) {
+            // An overlay setting a native light without RMU properties, or switching the light
+            // off: suppress the base token's RMU flags and inject the bypass flag
+            state.finalData.flags["rmu-lighting-vision"] = { isVisageOverride: true, baseIllumination: "-1", isMagical: false, isUtter: false, isConstant: false };
         }
     }
 

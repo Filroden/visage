@@ -445,25 +445,18 @@ export class VisageData {
             if (resolvedPortrait) layer.changes.portrait = resolvedPortrait;
         }
 
-        // 3. Handle Ring Data Structure Normalsation
-        // (Since the model uses ObjectField for rings, we still need to format it for the UI/Canvas)
+        // 3. Keep the ring's settings only when the layer switches the ring on: inheriting or
+        // switching it off uses none of them
+        const { SWITCH } = VisageDataModel;
         if (layer.changes.ring) {
-            if (layer.changes.ring.enabled === true) {
-                layer.changes.ring = {
-                    enabled: true,
-                    colors: layer.changes.ring.colors,
-                    effects: layer.changes.ring.effects,
-                    subject: layer.changes.ring.subject,
-                };
-            } else {
-                layer.changes.ring = { enabled: false };
-            }
+            const { state = SWITCH.INHERIT, colors, effects, subject } = layer.changes.ring;
+            layer.changes.ring = state === SWITCH.ON ? { state, colors, effects, subject } : { state };
         }
 
         // 4. Resolve a wildcard ring subject, as for the texture: the ring can't load a pattern,
         // and picking here keeps the file until the Visage is applied again
         const subject = layer.changes.ring?.subject;
-        if (layer.changes.ring?.enabled && subject?.texture) {
+        if (layer.changes.ring?.state === SWITCH.ON && subject?.texture) {
             const resolvedSubject = await VisageUtilities.resolvePath(subject.texture);
             if (resolvedSubject) layer.changes.ring.subject = { ...subject, texture: resolvedSubject };
         }
@@ -518,13 +511,19 @@ export class VisageData {
         const scaleX = sourceData.texture?.scaleX ?? sourceData.scaleX ?? 1;
         const scaleY = sourceData.texture?.scaleY ?? sourceData.scaleY ?? 1;
 
-        const ringData = sourceData.ring?.toObject ? sourceData.ring.toObject() : sourceData.ring || {};
+        // The token's own ring and light, described as a Visage would: on when the token has one,
+        // and otherwise inherited, so a backup saved from this snapshot leaves alone a ring or
+        // light the token has gained since
+        const { SWITCH } = VisageDataModel;
+        const rawRing = sourceData.ring?.toObject ? sourceData.ring.toObject() : sourceData.ring || {};
+        const { enabled: ringEnabled, ...ringSettings } = rawRing;
+        const ringData = { ...ringSettings, state: ringEnabled ? SWITCH.ON : SWITCH.INHERIT };
 
-        // Calculate the active flag based on actual light emission
+        // The light counts as on when it actually gives light
         const rawLight = sourceData.light?.toObject ? sourceData.light.toObject() : sourceData.light || tokenDoc.light?.toObject?.() || tokenDoc.light || {};
         const lightData = {
             ...rawLight,
-            active: rawLight.dim > 0 || rawLight.bright > 0,
+            state: rawLight.dim > 0 || rawLight.bright > 0 ? SWITCH.ON : SWITCH.INHERIT,
         };
 
         const portrait = sourceData.portrait || tokenDoc.actor?.img || null;
@@ -779,7 +778,7 @@ export class VisageData {
         ];
 
         return {
-            enabled: data.enabled ?? false,
+            enabled: data.state === VisageDataModel.SWITCH.ON,
             colors: {
                 ring: data.colors?.ring ?? null,
                 background: data.colors?.background ?? null,
@@ -810,7 +809,7 @@ export class VisageData {
         if (!changes) return "";
 
         // PRIORITY 1: Dynamic Ring Subject
-        if (changes.ring?.enabled && changes.ring.subject?.texture) {
+        if (changes.ring?.state === VisageDataModel.SWITCH.ON && changes.ring.subject?.texture) {
             return changes.ring.subject.texture;
         }
 
@@ -1153,10 +1152,16 @@ export class VisageData {
         const payload = {};
 
         // A. Handle simple root properties
-        const rootKeys = ["name", "width", "height", "depth", "alpha", "lockRotation", "disposition", "ring", "light", "effects", "flags"];
+        const rootKeys = ["name", "width", "height", "depth", "alpha", "lockRotation", "disposition", "effects", "flags"];
         for (const key of rootKeys) {
             if (c[key] !== null && c[key] !== undefined) payload[key] = c[key];
         }
+
+        // The ring and light in the token's own form; a Visage that inherits them leaves them alone
+        const ring = VisageDataModel.tokenRing(c.ring);
+        if (ring) payload.ring = ring;
+        const light = VisageDataModel.tokenLight(c.light);
+        if (light) payload.light = light;
 
         // B. Handle basic texture properties
         const texKeys = ["src", "anchorX", "anchorY", "fit"];
