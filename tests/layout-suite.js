@@ -536,15 +536,15 @@
     /** How long to try the token HUD's button before opening the Selector HUD directly. */
     const HUD_BUTTON_TIMEOUT_MS = 5000;
 
-    /** Where the Selector HUD opens when it's opened directly (as the HUD button places it, in pixels). */
+    /** Where the Selector HUD opens when it's opened through the API instead (in pixels). */
     const DIRECT_SELECTOR_POSITION = { top: 80, left: 80 };
 
     /**
      * Opens the Selector HUD for a token, as a user does: through the Visage button on the token
      * HUD. In the headless browser at the largest font scale, Foundry's token HUD sometimes doesn't
      * render at all (no element and no error, while the token is selected and its layer active),
-     * though it works by hand at that scale; the Selector HUD is then opened directly, the way the
-     * button opens it, since its layout is what this suite checks.
+     * though it works by hand at that scale; the Selector HUD is then opened through Visage's API,
+     * which the button also uses, since its layout is what this suite checks.
      */
     async function openSelector(token) {
         hudBindError = null;
@@ -552,15 +552,8 @@
         try {
             await kit.expectEventually("the token HUD's Visage button to be clicked", () => clickHudButton(token.id), () => hudState(token.id), { timeout: HUD_BUTTON_TIMEOUT_MS });
         } catch (err) {
-            console.warn(`${MODULE_ID} | layout suite: opening the Selector HUD directly, as the token HUD didn't open:`, err.message);
-            const { VisageSelector } = await kit.importModuleFile("src/apps/visage-selector.js");
-            new VisageSelector({
-                actorId: token.actor.id,
-                tokenId: token.id,
-                sceneId: canvas.scene.id,
-                id: selectorSelector.slice(1),
-                uiPosition: DIRECT_SELECTOR_POSITION,
-            }).render(true);
+            console.warn(`${MODULE_ID} | layout suite: opening the Selector HUD through the API, as the token HUD didn't open:`, err.message);
+            kit.api().openSelector(token, { position: DIRECT_SELECTOR_POSITION });
         }
         return waitForElement(selectorSelector, "the Selector HUD");
     }

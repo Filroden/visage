@@ -137,6 +137,8 @@ Hooks.once("init", () => {
         game.modules.get("visage").api.Data = VisageData;
         game.modules.get("visage").api.Editor = VisageEditor;
         game.modules.get("visage").api.Gallery = VisageGallery;
+        game.modules.get("visage").api.openSelector = VisageSelector.open.bind(VisageSelector);
+        game.modules.get("visage").api.canOpen = VisageSelector.canOpen.bind(VisageSelector);
 
         // Register Handlebars helpers for logic and data formatting in templates
         Handlebars.registerHelper("visageNeq", (a, b) => a !== b);
@@ -458,7 +460,6 @@ Hooks.on("closeTokenConfig", (app) => {
 
 // Integrate with the Token HUD
 Hooks.on("renderTokenHUD", (app, html, data) => {
-    if (!game.user.isGM && game.settings.get(MODULE_ID, "gmOnlyMode")) return;
     handleTokenHUD(app, html, data);
 });
 

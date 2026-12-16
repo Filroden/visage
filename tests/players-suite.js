@@ -249,6 +249,30 @@
             { moduleId: MODULE_ID, settingKey: key, expected: value },
         );
 
+    /**
+     * Asks the player's client whether it may open the Selector HUD for a token, then opens it
+     * through the API. Returns both answers, and closes whatever opened.
+     */
+    const playerOpensSelector = (token) =>
+        kit.runAsPlayer(
+            async ({ tokenId }) => {
+                const api = globalThis.VisageTestKit.api();
+                const drawn = await globalThis.VisageTestKit.drawnToken(tokenId).catch(() => null);
+                if (!drawn) return { drawn: false };
+                const canOpen = api.canOpen(tokenId);
+                const opened = api.openSelector(tokenId, { position: { left: 60, top: 70 } });
+                await opened?.close({ animate: false });
+                return { drawn: true, canOpen, opened: Boolean(opened) };
+            },
+            { tokenId: token.id },
+        );
+
+    /** Checks the player's canOpen and openSelector agree, and give what's expected. */
+    function expectSelectorAccess(result, expected, when) {
+        if (!result.drawn) kit.skip(`The player's canvas doesn't have the token ${when}.`);
+        kit.check(result.canOpen === expected && result.opened === expected, `Expected the player ${expected ? "to be able" : "not to be able"} to open the Selector HUD ${when}; canOpen was ${result.canOpen} and openSelector ${result.opened ? "opened it" : "returned null"}.`);
+    }
+
     // ======================================================================
     // Checks (from the GM's side)
     // ======================================================================
@@ -400,6 +424,24 @@
                     expectRefused(await playerCalls(token, "revert"), "the player's revert");
                     await expectStackUnchanged(token, before, "in GM-only mode");
                 });
+            },
+        },
+        {
+            name: "A player opens the Selector HUD through the API only where they may use Visage, and canOpen agrees",
+            async run(token, context) {
+                expectSelectorAccess(await playerOpensSelector(token), true, "on a token they own");
+                await withSetting("gmOnlyMode", true, async () => {
+                    expectSelectorAccess(await playerOpensSelector(token), false, "in GM-only mode");
+                });
+
+                const actor = await kit.createActor({ name: UNOWNED_ACTOR_NAME });
+                const unowned = await kit.createToken(context.scene, actor);
+                restorers.push(async () => {
+                    await kit.deleteToken(context.scene, unowned);
+                    await actor.delete();
+                });
+                if (unowned.document.testUserPermission(game.users.get(context.player.id), "OWNER")) kit.skip("The world's default ownership makes the player an owner of every new actor.");
+                expectSelectorAccess(await playerOpensSelector(unowned), false, "on a token they don't own");
             },
         },
         {

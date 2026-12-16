@@ -1192,7 +1192,7 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
         const sceneId = token.document.parent?.id;
         const appId = `visage-gallery-${actorId}-${tokenId}`;
 
-        const existingApp = Object.values(ui.windows).find((app) => app.id === appId);
+        const existingApp = foundry.applications.instances.get(appId);
 
         if (existingApp) {
             existingApp.bringToFront();
