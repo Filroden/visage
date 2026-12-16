@@ -1,34 +1,27 @@
 {
-    "_comment_EDITOR": "--- VISAGE EDITOR (WORKSTATION) ---",
-
     "_comment_PROPERTIES": "--- TOKEN PROPERTIES ---",
     "VISAGE.Random": "Randomise",
-
     "_comment_RING": "--- DYNAMIC RING ---",
-    "VISAGE.RingConfig.RingColor": "Ring Colour",
-    "VISAGE.RingConfig.BackgroundColor": "Background Colour",
-
+    "VISAGE.RingConfig.RingColor": "Ring colour",
+    "VISAGE.RingConfig.BackgroundColor": "Background colour",
     "_comment_V3_2_KEYS": "--- V3.2 KEYS ---",
-    "VISAGE.Chat.Welcome.Title": "Visage {version} Initialised",
+    "VISAGE.Chat.Welcome.Title": "Visage {version} initialised",
     "VISAGE.Editor.Light.Color": "Colour",
-    "VISAGE.Editor.Light.ColorIntensity": "Colour Intensity",
-
+    "VISAGE.Editor.Light.ColorIntensity": "Colour intensity",
     "_comment_V5_3_KEYS": "--- V5.3 KEYS ---",
-    "VISAGE.Editor.Effects.Tint": "Tint Colour",
-
+    "VISAGE.Editor.Effects.Tint": "Tint colour",
     "_comment_V5_5_KEYS": "--- V5.5 KEYS ---",
-    "VISAGE.Settings.SanitizeSelected.Name": "Sanitise Selected Token Lights",
-    "VISAGE.Settings.SanitizeSelected.Label": "Sanitise Selected",
-    "VISAGE.Settings.SanitizeWorld.Name": "Sanitise ALL Token Lights",
-    "VISAGE.Settings.SanitizeWorld.Label": "Sanitise World",
+    "VISAGE.Settings.SanitizeSelected.Name": "Sanitise selected token lights",
+    "VISAGE.Settings.SanitizeSelected.Label": "Sanitise selected",
+    "VISAGE.Settings.SanitizeWorld.Name": "Sanitise ALL token lights",
+    "VISAGE.Settings.SanitizeWorld.Label": "Sanitise world",
     "VISAGE.Notifications.SanitizeSelectWarning": "Please select at least one token to sanitise.",
     "VISAGE.Notifications.SanitizeWorldStart": "Starting world-wide light sanitisation...",
-    "VISAGE.Dialog.SanitizeSelected.Title": "Sanitise Selected Token Lights",
-    "VISAGE.Dialog.SanitizeWorld.Title": "Sanitise ALL Token Lights",
-
-    "_comment": "Updated to v5.5.1",
+    "VISAGE.Dialog.SanitizeSelected.Title": "Sanitise selected token lights",
+    "VISAGE.Dialog.SanitizeWorld.Title": "Sanitise ALL token lights",
+    "_comment_V5_12_KEYS": "--- V5.12 KEYS ---",
     "VISAGE.Editor.Sections.Colors": "Colours",
-
     "_comment_V5_14_KEYS": "--- V5.14 KEYS ---",
-    "VISAGE.Editor.Effects.RadiusHint": "Measured from the token's centre, in the scene's units. The path is used when it gives a number; otherwise the radius above. When several effects match, the largest radius is used. The preview assumes 5 units per square, and its dashed ring shows the radius."
+    "VISAGE.Editor.Effects.RadiusHint": "Measured from the token's centre, in the scene's units. The path is used when it gives a number; otherwise the radius above. When several effects match, the largest radius is used. The preview assumes 5 units per square, and its dashed ring shows the radius.",
+    "_comment": "Updated to v5.15.0"
 }

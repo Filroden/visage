@@ -74,6 +74,56 @@
     });
 
     // ======================================================================
+    // The Selector HUD, opened through the API
+    // ======================================================================
+
+    /** How long to wait before checking that the Selector is still open. */
+    const SELECTOR_QUIET_MS = 500;
+
+    /** Viewport edges (in pixels) the Selector is opened at. */
+    const ANCHORED_RIGHT_BOTTOM = { right: 120, bottom: 90 };
+    const ANCHORED_LEFT_TOP = { left: 60, top: 70 };
+
+    /** A button standing in for another module's Visage button, matched by its toggle selector. */
+    const TOGGLE_ATTRIBUTE = "data-visage-test-toggle";
+    const TOGGLE_SELECTOR = `[${TOGGLE_ATTRIBUTE}]`;
+
+    const selectorId = (token) => `visage-selector-${token.actor.id}-${token.id}`;
+
+    const selectorApp = (token) => foundry.applications.instances.get(selectorId(token)) ?? null;
+
+    async function expectSelectorOpen(token) {
+        await kit.expectEventually("the Selector HUD to open", () => Boolean(document.getElementById(selectorId(token))), () => null);
+        return document.getElementById(selectorId(token));
+    }
+
+    const expectSelectorClosed = (token, when) => kit.expectEventually(`the Selector HUD to close ${when}`, () => !document.getElementById(selectorId(token)) && !selectorApp(token), () => Boolean(selectorApp(token)));
+
+    /** Closes the Selector if a scenario left it open, so the next scenario starts without one. */
+    async function closeSelector(token) {
+        await selectorApp(token)?.close({ animate: false });
+    }
+
+    function expectEdges(element, expected, opened) {
+        const actual = Object.fromEntries(Object.keys(expected).map((edge) => [edge, element.style[edge]]));
+        const wanted = Object.fromEntries(Object.entries(expected).map(([edge, value]) => [edge, `${value}px`]));
+        kit.check(kit.describe(actual) === kit.describe(wanted), `Expected the Selector opened ${opened} at ${kit.describe(wanted)}; it is at ${kit.describe(actual)}.`);
+    }
+
+    function pointerDownOn(element) {
+        element.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    }
+
+    /** Adds the stand-in button for a scenario. The scenario removes it when it ends. */
+    function addToggleButton() {
+        const button = document.createElement("button");
+        button.setAttribute(TOGGLE_ATTRIBUTE, "");
+        button.textContent = "Visage test toggle";
+        document.body.append(button);
+        return button;
+    }
+
+    // ======================================================================
     // Scenarios
     // ======================================================================
 
@@ -237,6 +287,97 @@
                 await kit.moveToken(token);
                 await kit.api().revert(token.id);
                 await expectName(token, FIXTURE_TOKEN_NAME);
+            },
+        },
+        {
+            name: "The API opens the Selector HUD at the edges it's given, and a second call closes it",
+            async run(token) {
+                const api = kit.api();
+                try {
+                    kit.check(api.canOpen(token) && api.canOpen(token.document) && api.canOpen(token.id), "Expected canOpen to be true for the GM, given a token, its document or its id.");
+
+                    kit.check(api.openSelector(token, { position: ANCHORED_RIGHT_BOTTOM }) !== null, "Expected openSelector to return the Selector it opened.");
+                    expectEdges(await expectSelectorOpen(token), ANCHORED_RIGHT_BOTTOM, "with right and bottom");
+                    kit.check(api.openSelector(token) === null, "Expected a second openSelector to close the Selector and return null.");
+                    await expectSelectorClosed(token, "after the second call");
+
+                    api.openSelector(token.document, { position: ANCHORED_LEFT_TOP });
+                    expectEdges(await expectSelectorOpen(token), ANCHORED_LEFT_TOP, "with left and top");
+                    api.openSelector(token.id);
+                    await expectSelectorClosed(token, "after a call with the token id");
+
+                    const anchor = { left: window.innerWidth - 100, right: window.innerWidth - 60, top: 100, bottom: 140 };
+                    api.openSelector(token, { anchor });
+                    const beside = await expectSelectorOpen(token);
+                    kit.check(beside.style.right !== "" && beside.style.top === `${anchor.top}px`, `Expected the Selector opened beside an anchor near the right edge to open to its left, growing down from its top; it has right ${beside.style.right || "unset"} and top ${beside.style.top || "unset"}.`);
+                } finally {
+                    await closeSelector(token);
+                }
+            },
+        },
+        {
+            name: "A click on the caller's toggle button doesn't close the Selector HUD, and a click elsewhere does",
+            async run(token) {
+                const button = addToggleButton();
+                try {
+                    kit.api().openSelector(token, { position: ANCHORED_LEFT_TOP, toggleSelector: TOGGLE_SELECTOR });
+                    await expectSelectorOpen(token);
+
+                    pointerDownOn(button);
+                    await kit.sleep(SELECTOR_QUIET_MS);
+                    kit.check(Boolean(selectorApp(token)), "Expected the Selector to stay open after a pointerdown on the toggle button.");
+
+                    pointerDownOn(document.body);
+                    await expectSelectorClosed(token, "after a click outside it");
+                } finally {
+                    button.remove();
+                    await closeSelector(token);
+                }
+            },
+        },
+        {
+            name: "A pinned Selector HUD stays open when opened again, and keeps the toggle button after unpinning",
+            async run(token) {
+                const api = kit.api();
+                const button = addToggleButton();
+                try {
+                    api.openSelector(token, { position: ANCHORED_LEFT_TOP, toggleSelector: TOGGLE_SELECTOR });
+                    await expectSelectorOpen(token);
+
+                    await selectorApp(token)._onTogglePin();
+                    await kit.expectEventually("the Selector to be pinned", () => selectorApp(token)?.isWindowMode === true, () => selectorApp(token)?.isWindowMode);
+                    kit.check(api.openSelector(token) === selectorApp(token), "Expected openSelector on a pinned Selector to return it.");
+                    await kit.sleep(SELECTOR_QUIET_MS);
+                    kit.check(selectorApp(token)?.isWindowMode === true, "Expected the pinned Selector to stay open when opened again.");
+
+                    await selectorApp(token)._onTogglePin();
+                    await kit.expectEventually("the Selector to be unpinned", () => selectorApp(token)?.isWindowMode === false, () => selectorApp(token)?.isWindowMode);
+                    await expectSelectorOpen(token);
+                    pointerDownOn(button);
+                    await kit.sleep(SELECTOR_QUIET_MS);
+                    kit.check(Boolean(selectorApp(token)), "Expected the unpinned Selector to stay open after a pointerdown on the toggle button.");
+                } finally {
+                    button.remove();
+                    await closeSelector(token);
+                }
+            },
+        },
+        {
+            name: "Selecting a Visage in a Selector HUD opened through the API applies it and closes the Selector",
+            async run(token) {
+                try {
+                    kit.api().openSelector(token, { position: ANCHORED_LEFT_TOP });
+                    const element = await expectSelectorOpen(token);
+                    const tileSelector = `.visage-tile[data-form-key="${IDS.shrink}"]`;
+                    await kit.expectEventually("the Selector to show the shrink Visage", () => Boolean(element.querySelector(tileSelector)), () => null);
+                    element.querySelector(tileSelector).click();
+                    await kit.expectSize(token, SHRUNK_SIZE);
+                    await expectSelectorClosed(token, "after selecting a Visage");
+                    await kit.removeVisage(token, IDS.shrink);
+                    await kit.expectSize(token, BASE_SIZE);
+                } finally {
+                    await closeSelector(token);
+                }
             },
         },
     ];

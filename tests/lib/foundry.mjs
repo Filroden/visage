@@ -8,6 +8,8 @@
 //   FOUNDRY_PASSWORD         that user's password (default: none)
 //   FOUNDRY_PLAYER           the player user that player tests join as (default: Player 2)
 //   FOUNDRY_PLAYER_PASSWORD  that user's password (default: none)
+//   FOUNDRY_SECOND_GM        the second GM user that two-GM tests join as (default: Assistant GM)
+//   FOUNDRY_SECOND_GM_PASSWORD  that user's password (default: none)
 //   FOUNDRY_ADMIN_KEY        the server's administrator password, needed only to switch worlds when one is set
 // The settings import must stay first, so tests/.env is loaded before any setting is read.
 import { SETTINGS_FILE } from "./settings.mjs";
@@ -16,6 +18,9 @@ export const FOUNDRY_URL = (process.env.FOUNDRY_URL ?? "http://localhost:30000")
 
 /** The player user that player tests join as, in a second browser session. */
 export const PLAYER_USER = process.env.FOUNDRY_PLAYER || "Player 2";
+
+/** The second GM user that two-GM tests join as, in another browser session. */
+export const SECOND_GM_USER = process.env.FOUNDRY_SECOND_GM || "Assistant GM";
 
 const JOIN_TIMEOUT_MS = 30_000;
 const WORLD_READY_TIMEOUT_MS = 120_000;
@@ -112,6 +117,12 @@ export async function joinWorld(page, { userName = process.env.FOUNDRY_USER, pas
 
 /** Joins the launched world as the player user that player tests use. */
 export const joinAsPlayer = (page) => joinWorld(page, { userName: PLAYER_USER, password: process.env.FOUNDRY_PLAYER_PASSWORD, needsCanvas: false });
+
+/**
+ * Joins the launched world as the second GM user that two-GM tests use. Like a player session, it
+ * doesn't wait for the canvas: the tests show it the test scene themselves.
+ */
+export const joinAsSecondGM = (page) => joinWorld(page, { userName: SECOND_GM_USER, password: process.env.FOUNDRY_SECOND_GM_PASSWORD, needsCanvas: false });
 
 /**
  * Signs in to the setup screen with the administrator password when the server has one. Without

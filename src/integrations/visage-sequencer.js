@@ -2,6 +2,7 @@ import { VisageUtilities } from "../utils/visage-utilities.js";
 import { VisageComposer } from "../core/visage-composer.js";
 import { VisageSocket } from "../core/visage-socket.js";
 import { VisageDataPaths } from "../core/visage-data-paths.js";
+import { VisageStack } from "../core/visage-stack.js";
 
 /**
  * The messages this file sends on Visage's socket channel, so the other clients keep a token's
@@ -12,6 +13,7 @@ const MESSAGES = {
     layerStopped: "effects.layerStopped",
     allStopped: "effects.allStopped",
     realigned: "effects.realigned",
+    resized: "effects.resized",
 };
 
 /** The tag (effect name prefix) Visage gives a token's identity effects. */
@@ -54,12 +56,25 @@ export class VisageSequencer {
      */
     static _activeSounds = new Map();
 
+    /**
+     * The radius values of this client's radius effects that are waiting for their delay, keyed by
+     * `${tokenId}|${effectId}`. A delayed effect reads its values from here when it starts, so a
+     * resize while it waits (see resize) also gives it its new size. Each entry is removed when its
+     * effect starts or all its token's pending effects are cancelled. One left behind by a layer
+     * stopped while its effect waited does nothing (its timer is cancelled), and is replaced when
+     * that effect is played again.
+     * @type {Map<string, {resolvedRadius: number|null|undefined, resolvedFill: number|undefined, radius: *}>}
+     * @private
+     */
+    static _pendingRadii = new Map();
+
     /** Listens for the other clients' messages about effects. Called once, at start-up. */
     static registerMessages() {
         VisageSocket.on(MESSAGES.layerStarted, (message) => this._onLayerStarted(message));
         VisageSocket.on(MESSAGES.layerStopped, (message) => this._onLayerStopped(message));
         VisageSocket.on(MESSAGES.allStopped, (message) => this._onAllStopped(message));
         VisageSocket.on(MESSAGES.realigned, (message) => this._onRealigned(message));
+        VisageSocket.on(MESSAGES.resized, (message) => this._onResized(message));
     }
 
     /** The effect name prefix for a layer's effects. */
@@ -91,7 +106,7 @@ export class VisageSequencer {
 
         // 4. Anticipated State Resolution
         if (!anticipatedState) {
-            const stack = token.document?.getFlag("visage", "activeStack") || [];
+            const stack = VisageStack.read(token);
             const originalState = token.document?.getFlag("visage", "originalState") || {};
             anticipatedState = VisageComposer.resolveTextureState(stack, originalState);
         }
@@ -145,15 +160,14 @@ export class VisageSequencer {
         this._activeVisualTimeouts.set(visualKey, activeTimeouts);
 
         for (const effect of visuals) {
-            // An effect sized by radius plays the file picked for it when its layer was applied
-            // (see Visage._resolveEffectArt), so every client draws the same one
+            // An effect plays the file picked for it when its layer was applied (see
+            // Visage._resolveEffectFile), so every client and every restore draws the same one
             const isRadius = VisageDataPaths.readsRadius(effect);
-            const path = this._resolveEffectPath((isRadius && effect.resolvedFile) || effect.path);
+            const path = this._resolveEffectPath(effect.resolvedFile || effect.path);
             if (!path || typeof path !== "string") continue;
 
             // An effect sized by radius with no radius to draw isn't played (see _radiusDiameter)
-            const diameter = isRadius ? this._radiusDiameter(effect) : null;
-            if (isRadius && diameter === null) continue;
+            if (isRadius && this._radiusDiameter(effect) === null) continue;
 
             const isLoop = effect.loop ?? true;
             const trueDelayMS = (effect.delay || 0) * 1000 + offsetMS;
@@ -161,8 +175,16 @@ export class VisageSequencer {
 
             const effectName = `${tag}|${effect.id}`;
 
+            // A delayed radius effect takes its size when it starts, so a resize while it waits counts
+            const pendingKey = `${tokenId}|${effect.id}`;
+            if (isRadius && trueDelayMS > 0) this._pendingRadii.set(pendingKey, radiusValues(effect));
+
             const playTask = () => {
                 if (token && !canvas.tokens.get(tokenId)) return;
+
+                const waited = isRadius && trueDelayMS > 0 ? this._takePendingRadius(pendingKey) : null;
+                const diameter = isRadius ? this._radiusDiameter(waited ?? effect) : null;
+                if (isRadius && diameter === null) return;
 
                 try {
                     const sequence = new Sequence();
@@ -282,6 +304,71 @@ export class VisageSequencer {
     }
 
     /**
+     * The values a delayed radius effect waited with (see _pendingRadii), removing them, or null
+     * when it has none (an effect that played straight away).
+     * @param {string} key - `${tokenId}|${effectId}`.
+     * @returns {Object|null}
+     * @private
+     */
+    static _takePendingRadius(key) {
+        const values = this._pendingRadii.get(key) ?? null;
+        this._pendingRadii.delete(key);
+        return values;
+    }
+
+    /**
+     * Resizes the running copies of a layer's radius effects to new radii, on this client and
+     * (unless told not to) every other, without ending and playing them again. Used when the
+     * values a layer reads from game data change while it stays applied (see Visage.resizeLayer).
+     *
+     * Each client resizes the copies it may update, as refreshMatrix does for realigning (with
+     * several GMs connected, a GM who isn't the active GM updates only its own: see
+     * _actsOnOwnCopiesOnly). Sequencer rebuilds each updated copy from its new data on every client
+     * that has it: the same file, with its intro (fade-in, scale-in) not played again, but the
+     * art's loop starts again from its first frame, as for a realign.
+     *
+     * The values travel in the message rather than being read from the token's stack on the other
+     * clients, because the message can arrive before the stack update does. A delayed effect still
+     * waiting on this client gets the new values too (see _pendingRadii).
+     * @param {Token} token
+     * @param {string} layerId
+     * @param {Array<{id: string, resolvedRadius: number, resolvedFill: number|undefined}>} effects -
+     *   The resized effects (see Visage.resizeLayer).
+     * @param {Object} [options]
+     * @param {boolean} [options.broadcast=true] - Also tell the other clients.
+     */
+    static resize(token, layerId, effects, { broadcast = true } = {}) {
+        if (!VisageUtilities.hasSequencer || effects.length === 0) return;
+        if (broadcast) VisageSocket.emit(MESSAGES.resized, { tokenId: token.id, layerId, effects });
+
+        const byId = new Map(effects.map((effect) => [effect.id, effect]));
+        for (const effect of effects) this._resizePending(token.id, effect);
+
+        const running = Sequencer.EffectManager.getEffects({ object: token, origin: layerId }).filter((effect) => effect.userCanUpdate !== false && this._mayActOn(effect));
+        for (const seqEffect of running) {
+            const effect = byId.get(effectIdOf(seqEffect));
+            const diameter = effect ? this._radiusDiameter(effect) : null;
+            if (diameter === null) continue;
+
+            seqEffect.update({ size: { width: diameter, height: diameter, gridUnits: true } }).catch((err) => {
+                console.debug("Visage | Could not resize an effect (it may have ended).", err);
+            });
+        }
+    }
+
+    /** Gives a delayed radius effect still waiting on this client its new radius. @private */
+    static _resizePending(tokenId, { id, resolvedRadius }) {
+        const pending = this._pendingRadii.get(`${tokenId}|${id}`);
+        if (pending) pending.resolvedRadius = resolvedRadius;
+    }
+
+    /** Another client resized a layer's effects: this client resizes its own copies. @private */
+    static _onResized({ tokenId, layerId, effects }) {
+        const token = canvas.tokens.get(tokenId);
+        if (token && Array.isArray(effects)) this.resize(token, layerId, effects, { broadcast: false });
+    }
+
+    /**
      * Restores a token's looping effects from its active stack, on this client only.
      *
      * Every client restores for itself: when its canvas is drawn (joining, changing scene,
@@ -301,7 +388,7 @@ export class VisageSequencer {
         this._clearVisualTimeouts(token.id);
         this._revertAudio(token.id);
 
-        const stack = token.document.getFlag("visage", "activeStack") || [];
+        const stack = VisageStack.read(token);
         const identityId = token.document.getFlag("visage", "identity");
 
         const baseLayer = stack.find((l) => l.id === identityId);
@@ -362,7 +449,7 @@ export class VisageSequencer {
 
         if (tokenOnCanvas && VisageUtilities.hasSequencer) {
             try {
-                await Sequencer.EffectManager.endEffects({
+                await this._endEffectsHere({
                     object: token,
                     name: `${tag}*`,
                 });
@@ -483,16 +570,62 @@ export class VisageSequencer {
         if (!canvas.tokens.get(tokenId)) return;
 
         try {
-            await Sequencer.EffectManager.endEffects({ object: token, name: `${BASE_TAG}*` });
+            await this._endEffectsHere({ object: token, name: `${BASE_TAG}*` });
             const effects = Sequencer.EffectManager.getEffects({ object: token });
             const targets = effects.filter((e) => e.data.name?.startsWith(MASK_TAG_PREFIX));
 
             for (const effect of targets) {
-                await Sequencer.EffectManager.endEffects({ object: token, name: effect.data.name });
+                await this._endEffectsHere({ object: token, name: effect.data.name });
             }
         } catch (err) {
             console.debug("Visage | Silently ignoring error during full Sequencer revert.", err);
         }
+    }
+
+    /**
+     * Whether this client ends and realigns only the copies of Visage's effects that it created.
+     *
+     * Every client ends and realigns the copies it may act on, and Sequencer passes each change on
+     * to the other clients. A GM may act on anyone's copies, so with several GMs connected each
+     * would act on every copy and Sequencer would pass every change on once per GM. So only the
+     * active GM acts on other users' copies (which also covers copies whose creator has left), and
+     * any other GM acts only on its own, as a player does. Players don't need this: Sequencer's
+     * own permissions already limit them to their copies.
+     * @returns {boolean}
+     * @private
+     */
+    static _actsOnOwnCopiesOnly() {
+        const activeGM = game.users.activeGM;
+        return game.user.isGM && Boolean(activeGM) && !activeGM.isSelf;
+    }
+
+    /**
+     * Whether this client should end or realign a copy of an effect (see _actsOnOwnCopiesOnly).
+     * @param {Object} effect - A Sequencer CanvasEffect.
+     * @returns {boolean}
+     * @private
+     */
+    static _mayActOn(effect) {
+        return !this._actsOnOwnCopiesOnly() || effect.data?.creatorUserId === game.user.id;
+    }
+
+    /**
+     * Ends the effects matching a Sequencer filter that this client should end. Every copy of a
+     * Visage effect has the same name, whoever created it, so a GM who isn't the active GM can't
+     * end only its own copies by name: it ends them by their ids.
+     * @param {Object} filter - A filter for Sequencer's EffectManager (object, name).
+     * @private
+     */
+    static async _endEffectsHere(filter) {
+        if (!this._actsOnOwnCopiesOnly()) {
+            await Sequencer.EffectManager.endEffects(filter);
+            return;
+        }
+
+        const ownIds = Sequencer.EffectManager.getEffects(filter)
+            .filter((effect) => this._mayActOn(effect))
+            .map((effect) => effect.id);
+        if (ownIds.length > 0) await Sequencer.EffectManager.endEffects({ effects: ownIds });
     }
 
     /**
@@ -506,6 +639,9 @@ export class VisageSequencer {
                 timeouts.forEach(clearTimeout);
                 this._activeVisualTimeouts.delete(key);
             }
+        }
+        for (const key of this._pendingRadii.keys()) {
+            if (key.startsWith(`${tokenId}|`)) this._pendingRadii.delete(key);
         }
     }
 
@@ -584,7 +720,9 @@ export class VisageSequencer {
         this._activeSounds.set(soundKey, activeInstances);
 
         audios.forEach((effect) => {
-            const path = this._resolveEffectPath(effect.path);
+            // The file picked when the layer was applied (see Visage._resolveEffectFile), so every
+            // client hears the same one
+            const path = this._resolveEffectPath(effect.resolvedFile || effect.path);
             if (!path || typeof path !== "string") return;
 
             const isLoop = effect.loop ?? true;
@@ -720,16 +858,11 @@ export class VisageSequencer {
     }
 
     /**
-     * Seamlessly updates the physical matrix (anchor/flip/offset) of active Sequencer effects
-     * without tearing them down, restarting loops, or interrupting audio.
-     * @param {Token} token - The target token.
-     * @param {string} layerId - The ID of the Visage layer to update.
-     * @param {Object} anticipatedState - The resolved matrix state.
-     */
-    /**
      * Realigns a layer's visual effects to the token's new texture frame (anchor, scale and
      * mirroring), on this client and (through Visage's socket channel) every other. Each client
-     * updates only the copies it may update; Sequencer passes those updates on to the others.
+     * updates only the copies it may update (with several GMs connected, a GM who isn't the active
+     * GM updates only its own: see _actsOnOwnCopiesOnly); Sequencer passes those updates on to the
+     * others.
      * @param {Token} token
      * @param {string} layerId
      * @param {Object} anticipatedState - The token's texture state once its change lands.
@@ -740,11 +873,11 @@ export class VisageSequencer {
         if (!VisageUtilities.hasSequencer) return;
         if (broadcast) VisageSocket.emit(MESSAGES.realigned, { tokenId: token.id, layerId, anticipatedState });
 
-        const currentStack = token.document.getFlag("visage", "activeStack") || [];
+        const currentStack = VisageStack.read(token);
         const layer = currentStack.find((l) => l.id === layerId);
         const visuals = layer?.changes?.effects || [];
 
-        const activeEffects = Sequencer.EffectManager.getEffects({ object: token, origin: layerId }).filter((effect) => effect.userCanUpdate !== false);
+        const activeEffects = Sequencer.EffectManager.getEffects({ object: token, origin: layerId }).filter((effect) => effect.userCanUpdate !== false && this._mayActOn(effect));
 
         const { anchorX, anchorY, scaleX, scaleY, mirrorX: flipX, mirrorY: flipY, width, height } = anticipatedState;
         const tWidth = width ?? token.document?.width ?? 1;
@@ -754,9 +887,7 @@ export class VisageSequencer {
         const gridSize = canvas.grid?.size ?? 100;
 
         for (const effect of activeEffects) {
-            const nameParts = (effect.data?.name || effect.name || "").split("|");
-            const effectId = nameParts.length === 2 ? nameParts[1] : null;
-
+            const effectId = effectIdOf(effect);
             const visageEffect = visuals.find((v) => v.id === effectId);
             // As when the effect was played: a radius effect stays centred on the token, and its
             // size (a scene distance) is left alone
@@ -790,4 +921,20 @@ export class VisageSequencer {
             });
         }
     }
+}
+
+/**
+ * The Visage effect id a Sequencer effect was played for. Visage names each effect
+ * `${tag}|${effectId}` (see _playVisualEffects).
+ * @param {Object} seqEffect - A Sequencer CanvasEffect.
+ * @returns {string|null}
+ */
+function effectIdOf(seqEffect) {
+    const nameParts = (seqEffect.data?.name || seqEffect.name || "").split("|");
+    return nameParts.length === 2 ? nameParts[1] : null;
+}
+
+/** The fields of a radius effect that decide its size (see VisageSequencer._radiusDiameter), copied. */
+function radiusValues({ resolvedRadius, resolvedFill, radius }) {
+    return { resolvedRadius, resolvedFill, radius };
 }

@@ -1,0 +1,62 @@
+{{!--
+    A value comparison: a path, how its value is read, and what it is compared with. Shared by the
+    attribute condition (which reads the actor) and a status condition's test (which reads the
+    Active Effect the condition matched), so the two read alike.
+
+    Every field is named <prefix><field>: condition.<id>.<field> for an attribute condition, and
+    condition.<id>.test.<field> for a test. The editor maps the fields back by that prefix.
+    Changing the data type or the value mode re-renders the editor, because those change which
+    fields the comparison needs.
+
+    Parameters:
+      prefix       - the start of every field name, ending in a dot.
+      test         - the comparison's current fields (path, dataType, operator, value, mode,
+                     denominatorPath).
+      pickerAction - the editor action that opens the path picker for this comparison's paths
+                     (the actor's values, or the matched Active Effect's).
+      placeholder  - an example path for the path field.
+--}}
+<span class="visage-sentence-field wide">
+    <input type="text" name="{{prefix}}path" value="{{test.path}}" placeholder="{{placeholder}}" aria-label="{{localize 'VISAGE.Editor.Triggers.DataPath'}}" data-tooltip="{{localize 'VISAGE.Editor.Triggers.DataPathHint'}}">
+    <button type="button" class="visage-icon-btn" data-action="{{pickerAction}}" data-target="{{prefix}}path" data-tooltip="{{localize 'VISAGE.Editor.Triggers.AttributePicker'}}" aria-label="{{localize 'VISAGE.Editor.Triggers.AttributePicker'}}">
+        <i class="visage-icon attribute-picker"></i>
+    </button>
+</span>
+<span class="visage-sentence-word">{{localize "VISAGE.Automation.Editor.ReadAs"}}</span>
+<select name="{{prefix}}dataType" aria-label="{{localize 'VISAGE.Editor.Triggers.DataType'}}">
+    <option value="number" {{visageSelected (or (eq test.dataType "number") (not test.dataType))}}>{{localize "VISAGE.Automation.Editor.TypeNumber"}}</option>
+    <option value="string" {{visageSelected (eq test.dataType "string")}}>{{localize "VISAGE.Automation.Editor.TypeText"}}</option>
+    <option value="boolean" {{visageSelected (eq test.dataType "boolean")}}>{{localize "VISAGE.Automation.Editor.TypeBoolean"}}</option>
+</select>
+
+{{#if (eq test.dataType "boolean")}}
+    <span class="visage-sentence-word">{{localize "VISAGE.Automation.Editor.Is"}}</span>
+    <select name="{{prefix}}value" aria-label="{{localize 'VISAGE.Editor.Triggers.Value'}}">
+        <option value="true" {{visageSelected (eq test.value true)}}>{{localize "VISAGE.Automation.Editor.True"}}</option>
+        <option value="false" {{visageSelected (eq test.value false)}}>{{localize "VISAGE.Automation.Editor.False"}}</option>
+    </select>
+{{else if (eq test.dataType "string")}}
+    <select name="{{prefix}}operator" aria-label="{{localize 'VISAGE.Editor.Triggers.Operator'}}">
+        <option value="eq" {{visageSelected (eq test.operator "eq")}}>{{localize "VISAGE.Automation.Editor.StrEq"}}</option>
+        <option value="neq" {{visageSelected (eq test.operator "neq")}}>{{localize "VISAGE.Automation.Editor.StrNeq"}}</option>
+        <option value="includes" {{visageSelected (eq test.operator "includes")}}>{{localize "VISAGE.Automation.Editor.StrIncludes"}}</option>
+    </select>
+    <input type="text" name="{{prefix}}value" value="{{test.value}}" aria-label="{{localize 'VISAGE.Editor.Triggers.Value'}}">
+{{else}}
+    <span class="visage-sentence-word">{{localize "VISAGE.Automation.Editor.Is"}}</span>
+    {{> "modules/visage/templates/parts/visage-condition-operator.hbs" name=(concat prefix "operator") operator=test.operator}}
+    <input type="number" step="any" class="visage-sentence-number" name="{{prefix}}value" value="{{test.value}}" aria-label="{{localize 'VISAGE.Editor.Triggers.Value'}}">
+    <select name="{{prefix}}mode" aria-label="{{localize 'VISAGE.Editor.Triggers.Mode'}}">
+        <option value="absolute" {{visageSelected (eq test.mode "absolute")}}>{{localize "VISAGE.Automation.Editor.ModeAbsolute"}}</option>
+        <option value="percent" {{visageSelected (eq test.mode "percent")}}>{{localize "VISAGE.Automation.Editor.ModePercent"}}</option>
+    </select>
+    {{#if (eq test.mode "percent")}}
+        <span class="visage-sentence-word">{{localize "VISAGE.Automation.Editor.Of"}}</span>
+        <span class="visage-sentence-field wide">
+            <input type="text" name="{{prefix}}denominatorPath" value="{{test.denominatorPath}}" placeholder="{{localize 'VISAGE.Automation.Editor.ItsMaximum'}}" aria-label="{{localize 'VISAGE.Editor.Triggers.DenominatorPath'}}" data-tooltip="{{localize 'VISAGE.Editor.Triggers.DenominatorHint'}}">
+            <button type="button" class="visage-icon-btn" data-action="{{pickerAction}}" data-target="{{prefix}}denominatorPath" data-tooltip="{{localize 'VISAGE.Editor.Triggers.AttributePicker'}}" aria-label="{{localize 'VISAGE.Editor.Triggers.AttributePicker'}}">
+                <i class="visage-icon attribute-picker"></i>
+            </button>
+        </span>
+    {{/if}}
+{{/if}}

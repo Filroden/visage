@@ -1,6 +1,7 @@
 import { MODULE_ID } from "./visage-constants.js";
 import { VisageComposer } from "./visage-composer.js";
 import { VisageDataModel } from "../data/visage-data-model.js";
+import { VisageStack } from "./visage-stack.js";
 
 /**
  * Token fields that core Foundry (v13+) treats as movement. Used only if the document class does not
@@ -32,7 +33,7 @@ export class VisageInterceptor {
         if (game.user.id !== userId) return;
 
         const flags = tokenDoc.flags?.[MODULE_ID] || {};
-        const activeStack = flags.activeStack || flags.stack || [];
+        const activeStack = VisageStack.read(tokenDoc);
 
         if (activeStack.length === 0) return;
 

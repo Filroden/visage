@@ -7,14 +7,19 @@
  * applies and removes them.
  *
  * It covers:
- * - status conditions (the profile's status id, and an Active Effect found by name);
+ * - status conditions (the profile's status id, and an Active Effect found by name), and a status
+ *   condition's value test on the effect it matched (numbers, text, true/false and percentages; any
+ *   matched effect passing; only passing effects giving `@effect.` values; ignored for a status that
+ *   isn't applied; its "In words" sentence);
  * - attribute conditions: every number operator, numbers stored as text (and what isn't a number),
  *   percentages (with an explicit denominator path and with the `.value` to `.max` default), text
  *   and true/false values, and the profile's hit points;
  * - the shared path reading used by conditions and effect settings (the number rule, actor and
  *   effect paths, the largest value and the fallback);
  * - effect values read from game data: a radius read from the effect that triggered the Visage,
- *   the largest of several, a change refreshing the layer, the typed fallback, and a manual apply;
+ *   the largest of several, a change of number resizing the running effect in place (with
+ *   Sequencer active), a radius that appears or disappears starting or stopping the effect, the
+ *   typed fallback, and a manual apply;
  * - events: combat, targeting, facing, elevation, global light, darkness, regions, time of day
  *   (including Visage's own calendar settings), weather and visibility (including a token hidden
  *   while the canvas is being drawn);
@@ -44,6 +49,11 @@
 
     /** Where the test auras keep their radius, the radius typed into the test Visage, and its image. */
     const AURA_RADIUS_FLAG = "flags.world.visageTestRadius";
+
+    /** More values a test aura can hold, for status conditions' value tests. */
+    const AURA_KIND_FLAG = "flags.world.visageTestKind";
+    const AURA_LIT_FLAG = "flags.world.visageTestLit";
+    const AURA_MAX_FLAG = "flags.world.visageTestRadiusMax";
     const TYPED_RADIUS = 5;
     const AURA_IMAGE = "icons/svg/aura.svg";
     const LOW_PRIORITY_ALPHA = 0.7;
@@ -228,22 +238,74 @@
             .map((effect) => ({ id: effect.id, applied: applied.has(effect.id), disabled: effect.disabled, radius: foundry.utils.getProperty(effect, AURA_RADIUS_FLAG) }));
     };
 
+    /**
+     * The running Sequencer effects of a radius Visage's aura on this client: each one's Sequencer
+     * id and the diameter Sequencer was given, in grid squares. Empty without Sequencer.
+     */
+    const auraEffects = (token, id) => {
+        if (!game.modules.get("sequencer")?.active) return [];
+        return Sequencer.EffectManager.getEffects({ object: token })
+            .filter((effect) => (effect.data?.name ?? "").startsWith(`visage-mask-${id}|`))
+            .map((effect) => ({ id: effect.id, width: effect.data?.size?.width ?? null }));
+    };
+
+    /** The aura's one running effect once it plays, or null without Sequencer (the scenario then checks stored values only). */
+    async function runningAura(token, id) {
+        if (!game.modules.get("sequencer")?.active) return null;
+        await kit.expectEventually("the aura's effect to be playing", () => auraEffects(token, id).length === 1, () => ({ effects: auraEffects(token, id), stack: stackIds(token) }), {
+            timeout: AUTOMATION_TIMEOUT_MS,
+        });
+        return auraEffects(token, id)[0];
+    }
+
+    /**
+     * Waits until the same running effect (the same Sequencer id, so it wasn't ended and played
+     * again) is `factor` times its earlier diameter. The art is the same file throughout, so the
+     * diameter changes with the radius alone. Does nothing without Sequencer.
+     */
+    async function expectResizedInPlace(token, id, before, factor, when) {
+        if (!before) return;
+        const expected = before.width * factor;
+        const resized = () => {
+            const now = auraEffects(token, id);
+            return now.length === 1 && now[0].id === before.id && Math.abs(now[0].width - expected) < 0.01;
+        };
+        await kit.expectEventually(`the same running effect to be ${expected} squares across ${when}`, resized, () => ({ before, now: auraEffects(token, id), stored: storedRadius(token, id) }), {
+            timeout: AUTOMATION_TIMEOUT_MS,
+        });
+    }
+
     const expectStoredRadius = (token, id, expected, when) =>
         kit.expectEventually(`the stored radius to be ${expected} ${when}`, () => storedRadius(token, id) === expected, () => ({ stored: storedRadius(token, id), stack: stackIds(token), auras: auraFacts(token) }), {
             timeout: AUTOMATION_TIMEOUT_MS,
         });
 
-    /** Adds an aura (the fixture's named Active Effect) holding a radius, removed when the scenario ends. */
-    async function addAura(token, radius) {
+    /**
+     * Adds an aura (the fixture's named Active Effect) holding a radius, and any other values given
+     * (by path), removed when the scenario ends.
+     */
+    async function addAura(token, radius, values = {}) {
         let effect;
         try {
-            [effect] = await token.actor.createEmbeddedDocuments("ActiveEffect", [{ name: FIXTURE_EFFECT_NAME, img: AURA_IMAGE, [AURA_RADIUS_FLAG]: radius }]);
+            [effect] = await token.actor.createEmbeddedDocuments("ActiveEffect", [{ name: FIXTURE_EFFECT_NAME, img: AURA_IMAGE, [AURA_RADIUS_FLAG]: radius, ...values }]);
         } catch (error) {
             kit.skip(`The system does not allow Active Effects on this actor (${error.message}).`);
         }
         if (!effect) kit.skip("The system did not create the Active Effect.");
         onCleanUp(() => effect.delete().catch(() => {}));
         return effect;
+    }
+
+    /**
+     * A status condition on the fixture's named Active Effect with a value test on that effect. The
+     * test's path is inside the effect; anything not given is a number compared as it is.
+     */
+    const testedStatus = (test, operator = "active") => ({ type: "status", operator, statusId: null, customStatus: FIXTURE_EFFECT_NAME, test: { dataType: "number", mode: "absolute", ...test } });
+
+    /** Skips a scenario that needs two effects of one name when the system keeps only one. */
+    function requireTwoAuras(token) {
+        const auras = auraFacts(token);
+        if (auras.filter((aura) => aura.applied).length < 2) kit.skip(`The system keeps only one effect with the same name: ${kit.describe(auras)}.`);
     }
 
     async function automateGlobally(visage) {
@@ -268,42 +330,29 @@
     // ======================================================================
 
     /**
-     * The running engine is reached by importing its file from the exact URL the browser fetched it
-     * from (as recorded in the page's resource timings). An import from any other URL gives a
-     * second, idle copy of the engine with an empty registry, so the import is only trusted if the
-     * matching data file returns the same VisageData class that the module publishes on globalThis.
+     * The running engine and the data paths module, imported through kit.importModuleFile, which
+     * gives the copy the browser already loaded. An import of a second copy would give an idle
+     * engine with an empty registry, so the engine is only trusted if the data file it is imported
+     * beside returns the same VisageData class that the module publishes on globalThis.
      */
-    const ENGINE_FILE = `${MODULE_ID}/src/core/visage-automation.js`;
-    const DATA_FILE = `${MODULE_ID}/src/data/visage-data.js`;
-    const DATA_PATHS_FILE = `${MODULE_ID}/src/core/visage-data-paths.js`;
+    const ENGINE_FILE = "src/core/visage-automation.js";
+    const DATA_FILE = "src/data/visage-data.js";
+    const DATA_PATHS_FILE = "src/core/visage-data-paths.js";
 
     let engine;
 
-    const fetchedUrl = (file) => performance.getEntriesByType("resource").find((entry) => entry.name.includes(file))?.name ?? null;
-
-    /** The running engine, or null if it can't be reached for certain. */
-    /**
-     * The data paths module (the shared path reading and number rule). It holds no state, so any
-     * copy behaves like the running one. The browser's list of fetched files is limited in length
-     * and can lose files fetched late in a world that loads many, so when the module isn't on it,
-     * its address is worked out from the engine's: the two files sit in the same folder.
-     */
+    /** The data paths module (the shared path reading and number rule). It holds no state. */
     async function dataPaths() {
-        const engineUrl = fetchedUrl(ENGINE_FILE);
-        const url = fetchedUrl(DATA_PATHS_FILE) ?? (engineUrl ? new URL("visage-data-paths.js", engineUrl).href : null);
-        kit.check(Boolean(url), `Expected to find ${DATA_PATHS_FILE} or ${ENGINE_FILE} among the files Visage loaded.`);
-        return (await import(url)).VisageDataPaths;
+        return (await kit.importModuleFile(DATA_PATHS_FILE)).VisageDataPaths;
     }
 
+    /** The running engine, or null if it can't be reached for certain. */
     async function automationEngine() {
         if (engine !== undefined) return engine;
         engine = null;
-        const engineUrl = fetchedUrl(ENGINE_FILE);
-        const dataUrl = fetchedUrl(DATA_FILE);
-        if (!engineUrl || !dataUrl) return engine;
-        const { VisageData } = await import(dataUrl);
+        const { VisageData } = await kit.importModuleFile(DATA_FILE);
         if (VisageData !== globalThis.VisageData) return engine;
-        engine = (await import(engineUrl)).VisageAutomation;
+        engine = (await kit.importModuleFile(ENGINE_FILE)).VisageAutomation;
         return engine;
     }
 
@@ -319,7 +368,7 @@
 
     function engineRecordSync(token) {
         const running = engine;
-        if (!running) return { engine: "not reachable", engineUrl: fetchedUrl(ENGINE_FILE) };
+        if (!running) return { engine: "not reachable" };
         // Read straight from the flags: VisageData's getters can write a repaired copy back, and a
         // write here would itself make the engine rebuild its list of watched tokens
         const stored = token.actor?.flags?.[MODULE_ID]?.alternateVisages ?? {};
@@ -1061,7 +1110,7 @@
             },
         },
         {
-            name: "Effect values: with several matching effects the largest is used, and the next takes over when it ends",
+            name: "Effect values: with several matching effects the largest is used, and the next takes over in place when it ends",
             async run(token) {
                 const id = automationId(49);
                 await automate(token, radiusVisage(id));
@@ -1072,20 +1121,47 @@
                 const auras = auraFacts(token);
                 if (auras.filter((aura) => aura.applied).length < 2) kit.skip(`The system keeps only one effect with the same name: ${kit.describe(auras)}.`);
                 await expectStoredRadius(token, id, 25, "with auras of 15 and 25");
+                const before = await runningAura(token, id);
                 await larger.delete();
                 await expectStoredRadius(token, id, 15, "once the larger aura has ended");
+                await expectResizedInPlace(token, id, before, 15 / 25, "once the larger aura has ended");
                 kit.check(isApplied(token, id), "Expected the Visage to stay applied while the smaller aura remains.");
             },
         },
         {
-            name: "Effect values: changing the effect's value refreshes the applied Visage",
+            name: "Effect values: changing the effect's value resizes the running effect in place",
             async run(token) {
                 const id = automationId(50);
                 await automate(token, radiusVisage(id));
                 const aura = await addAura(token, 15);
                 await expectStoredRadius(token, id, 15, "from the aura");
+                const before = await runningAura(token, id);
                 await aura.update({ [AURA_RADIUS_FLAG]: "20" });
                 await expectStoredRadius(token, id, 20, "after the aura's radius changes to the text \"20\"");
+                await expectResizedInPlace(token, id, before, 20 / 15, "after the aura's radius changes");
+            },
+        },
+        {
+            name: "Effect values: an effect that gains a radius starts, and one that loses it stops, while the Visage stays applied",
+            async run(token) {
+                const id = automationId(61);
+                const hasSequencer = Boolean(game.modules.get("sequencer")?.active);
+                await automate(token, radiusVisage(id, { radius: null }));
+                const aura = await addAura(token, "none");
+                await expectApplied(token, id, "when the aura is added");
+                await expectStoredRadius(token, id, null, "while the aura's radius isn't a number");
+                kit.check(auraEffects(token, id).length === 0, `Expected no running effect without a radius; observed ${kit.describe(auraEffects(token, id))}.`);
+
+                await aura.update({ [AURA_RADIUS_FLAG]: 20 });
+                await expectStoredRadius(token, id, 20, "once the aura has a radius");
+                if (hasSequencer) await runningAura(token, id);
+
+                await aura.update({ [AURA_RADIUS_FLAG]: "none" });
+                await expectStoredRadius(token, id, null, "once the aura's radius is no longer a number");
+                if (hasSequencer) {
+                    await kit.expectEventually("the effect to stop", () => auraEffects(token, id).length === 0, () => auraEffects(token, id), { timeout: AUTOMATION_TIMEOUT_MS });
+                }
+                kit.check(isApplied(token, id), "Expected the Visage to stay applied while the aura remains.");
             },
         },
         {
@@ -1111,6 +1187,103 @@
                 await addAura(token, 15);
                 await kit.applyVisage(token, id);
                 await expectStoredRadius(token, id, TYPED_RADIUS, "when applied by hand");
+            },
+        },
+
+        // ----- A status condition's value test -----
+        {
+            name: "Status value test: applies only while the matched effect's value passes, and follows a change to it",
+            async run(token) {
+                const id = automationId(54);
+                await automate(token, automatedVisage(id, { conditions: [testedStatus({ path: AURA_RADIUS_FLAG, operator: "gte", value: 20 })] }));
+                const aura = await addAura(token, 15);
+                await expectNotApplied(token, id, "while the aura's value (15) is below 20", () => ({ auras: auraFacts(token) }));
+                await aura.update({ [AURA_RADIUS_FLAG]: 25 });
+                await expectApplied(token, id, "when the aura's value rises to 25");
+                await aura.update({ [AURA_RADIUS_FLAG]: 10 });
+                await expectRemoved(token, id, "when the aura's value falls to 10");
+            },
+        },
+        {
+            name: "Status value test: met when any matched effect passes, and only passing effects give @effect values",
+            async run(token) {
+                const id = automationId(55);
+                const visage = radiusVisage(id);
+                visage.automation.conditions = [{ id: "condition0", disabled: false, ...testedStatus({ path: AURA_RADIUS_FLAG, operator: "lte", value: 20 }) }];
+                await automate(token, visage);
+                await addAura(token, 25);
+                await expectNotApplied(token, id, "with only an aura of 25, which fails the test", () => ({ auras: auraFacts(token) }));
+                await addAura(token, 15);
+                requireTwoAuras(token);
+                await expectApplied(token, id, "when a second aura, of 15, passes the test");
+                await expectStoredRadius(token, id, 15, "from the aura that passes the test, not the larger one that doesn't");
+            },
+        },
+        {
+            name: "Status value test: text, true/false and percentage tests read the matched effect, with or without an @effect prefix",
+            async run(token) {
+                const text = automationId(56);
+                const flag = automationId(57);
+                const percent = automationId(58);
+                const prefixed = automationId(59);
+                await automate(
+                    token,
+                    automatedVisage(text, { conditions: [testedStatus({ path: AURA_KIND_FLAG, dataType: "string", operator: "includes", value: "FIRE" })] }),
+                    automatedVisage(flag, { conditions: [testedStatus({ path: AURA_LIT_FLAG, dataType: "boolean", operator: "eq", value: true })] }),
+                    automatedVisage(percent, { conditions: [testedStatus({ path: AURA_RADIUS_FLAG, operator: "gte", value: 50, mode: "percent", denominatorPath: AURA_MAX_FLAG })] }),
+                    automatedVisage(prefixed, { conditions: [testedStatus({ path: `@effect.${AURA_RADIUS_FLAG}`, operator: "eq", value: 15 })] }),
+                );
+
+                // "Wildfire" contains "fire" (case ignored), lit is true, 15 is 75% of 20, and 15 equals 15
+                const aura = await addAura(token, 15, { [AURA_KIND_FLAG]: "Wildfire", [AURA_LIT_FLAG]: true, [AURA_MAX_FLAG]: 20 });
+                for (const [id, what] of [[text, "text"], [flag, "true/false"], [percent, "percentage"], [prefixed, "@effect-prefixed"]]) {
+                    await expectApplied(token, id, `when the aura passes the ${what} test`);
+                }
+
+                // "Frost" doesn't contain "fire", lit is false, 16 is 40% of 40, and 16 isn't 15
+                await aura.update({ [AURA_KIND_FLAG]: "Frost", [AURA_LIT_FLAG]: false, [AURA_MAX_FLAG]: 40, [AURA_RADIUS_FLAG]: 16 });
+                for (const [id, what] of [[text, "text"], [flag, "true/false"], [percent, "percentage"], [prefixed, "@effect-prefixed"]]) {
+                    await expectRemoved(token, id, `when the aura no longer passes the ${what} test`);
+                }
+            },
+        },
+        {
+            name: "Status value test: ignored for a status that isn't applied",
+            async run(token) {
+                const id = automationId(60);
+                await automate(token, automatedVisage(id, { conditions: [testedStatus({ path: AURA_RADIUS_FLAG, operator: "gte", value: 1000 }, "inactive")] }));
+                await expectApplied(token, id, "as soon as it's saved, as the aura is missing");
+                await addAura(token, 15);
+                await expectRemoved(token, id, "when the aura is added, though its value would fail the test");
+            },
+        },
+        {
+            name: "In words: a status condition with a value test",
+            noToken: true,
+            async run() {
+                const { VisageAutomationText } = await kit.importModuleFile("src/core/visage-automation-text.js");
+                const text = (condition) => VisageAutomationText.describeCondition(condition);
+                const test = { path: "@effect.flags.rmu.level", dataType: "number", operator: "gte", value: 3, mode: "absolute" };
+
+                const expected = game.i18n.format("VISAGE.Automation.Text.Status.ActiveWithTest", {
+                    status: "Aura",
+                    test: game.i18n.format("VISAGE.Automation.Text.Attribute.Number", { path: "flags.rmu.level", op: VisageAutomationText.operatorWords("gte"), value: 3 }),
+                });
+                const withTest = text({ type: "status", operator: "active", customStatus: "Aura", test });
+                kit.check(withTest === expected, `Expected "${expected}"; got "${withTest}".`);
+
+                const withoutTest = game.i18n.format("VISAGE.Automation.Text.Status.Active", { status: "Aura" });
+                for (const [label, condition] of [
+                    ["no test", { type: "status", operator: "active", customStatus: "Aura", test: null }],
+                    ["a test with no path", { type: "status", operator: "active", customStatus: "Aura", test: { ...test, path: "" } }],
+                ]) {
+                    const actual = text(condition);
+                    kit.check(actual === withoutTest, `Expected "${withoutTest}" with ${label}; got "${actual}".`);
+                }
+
+                const inactive = text({ type: "status", operator: "inactive", customStatus: "Aura", test });
+                const inactiveExpected = game.i18n.format("VISAGE.Automation.Text.Status.Inactive", { status: "Aura" });
+                kit.check(inactive === inactiveExpected, `Expected a test on "isn't applied" to be left out: "${inactiveExpected}"; got "${inactive}".`);
             },
         },
 

@@ -15,7 +15,11 @@
  * - that a player's own moves and resizes keep the token's base size right while a Visage is
  *   active (Visage intercepts updates in the client of the user who makes them);
  * - that a status the player adds triggers the GM's automation, and that the player sees what the
- *   GM applies.
+ *   GM applies;
+ * - that the GM's client writes the stack changes a player sends it (Visage's stack writer), to
+ *   the token's current stack and whatever scene the GM is viewing, and refuses changes the
+ *   player may not make (including an apply that would clear Visages hidden from them);
+ * - that the player and the GM changing the same token at the same moment both keep their change.
  *
  * The test scene is activated for the run, so the player's canvas shows it, and the scene that
  * was active before is activated again afterwards.
@@ -36,6 +40,15 @@
 
     const FIXTURE_ACTOR_NAME = "Visage Test Player Actor";
     const FIXTURE_TOKEN_NAME = "Visage Test Player Token";
+    const UNOWNED_ACTOR_NAME = "Visage Test Unowned Actor";
+    const OTHER_SCENE_NAME = "Visage Test Other Scene";
+
+    /**
+     * The longest a reply from the GM's stack writer may take. Below the writer's own wait
+     * (5 seconds), after which the player's client writes the change itself, so a reply this fast
+     * can only have come from the GM's client.
+     */
+    const GM_REPLY_LIMIT_MS = 4000;
 
     /** How long to wait before checking that something has not changed. */
     const QUIET_PERIOD_MS = 1000;
@@ -43,9 +56,12 @@
     /** The engine's debounce plus the GM's apply, as in the automation suite. */
     const AUTOMATION_TIMEOUT_MS = 5000;
 
-    /** How long the player's client may take to receive the GM's change to a token, and how often to look. */
-    const PLAYER_SYNC_TIMEOUT_MS = 5000;
-    const PLAYER_POLL_MS = 100;
+    /**
+     * How many times the race scenario has the player and the GM change the token at once. The
+     * window it tests is the time a change takes to reach the other client (milliseconds), so a
+     * single round would often miss it.
+     */
+    const RACE_ROUNDS = 10;
 
     /** Fixed ids (Foundry ids are 16 letters or digits), so a rerun replaces rather than duplicates. */
     const IDS = {
@@ -87,6 +103,9 @@
     /** Removes anything a player test leaves outside the fixture actor (which goes with the actor). */
     async function removeLeftovers() {
         await kit.api().Data.destroy(IDS.playerGlobal);
+        await kit.removeActorsNamed(UNOWNED_ACTOR_NAME);
+        const scenes = game.scenes.filter((scene) => scene.name === OTHER_SCENE_NAME).map((scene) => scene.id);
+        if (scenes.length) await Scene.implementation.deleteDocuments(scenes);
     }
 
     async function beforeAll() {
@@ -134,10 +153,70 @@
         );
 
     /**
+     * Sends a change to Visage's stack writer from the player's session, for the player's copy of
+     * the token's document, and returns the writer's result and how long it took. With a
+     * `visageId`, the layer to apply is built on the player's client from that Visage, as apply
+     * builds it.
+     *
+     * The writer must be the copy the player's browser is running: a second copy has none of the
+     * running copy's socket listeners, so its requests would never get a reply. kit.importModuleFile
+     * normally gives the running copy, and the copy is checked: the running copy's socket channel
+     * has the writer's request handler registered.
+     *
+     * The token is found through its scene rather than the canvas, so it works for a token the
+     * player can't see.
+     */
+    const playerSendsChange = (token, change, payload = {}, visageId = null) =>
+        kit.runAsPlayer(
+            async ({ sceneId, tokenId, change: name, payload: sent, visageId: id }) => {
+                const running = (path) => globalThis.VisageTestKit.importModuleFile(path);
+                const { VisageStackWriter } = await running("src/core/visage-stack-writer.js");
+                const { VisageSocket } = await running("src/core/visage-socket.js");
+                if (!VisageSocket._handlers.has("stack.request")) throw new Error("The test imported a second copy of Visage's stack writer, not the one the player's browser is running.");
+                const findToken = () => game.scenes.get(sceneId)?.tokens.get(tokenId);
+                await globalThis.VisageTestKit.expectEventually(`token ${tokenId} to reach the player's client`, () => Boolean(findToken()), () => null);
+                const tokenDoc = findToken();
+
+                let full = sent;
+                if (id) {
+                    const { VisageData } = await running("src/data/visage-data.js");
+                    const source = VisageData.getLocalDictionary(tokenDoc.actor)[id] ? "local" : "global";
+                    full = { ...sent, layer: await VisageData.toLayer(VisageData.getVisage(id, tokenDoc.actor), source) };
+                }
+
+                const started = performance.now();
+                const result = await VisageStackWriter.change(tokenDoc, name, full);
+                return { result, ms: Math.round(performance.now() - started) };
+            },
+            { sceneId: token.document.parent.id, tokenId: token.id, change, payload, visageId },
+        );
+
+    /** The stack writer tests need this session to be the GM who writes (no other GM connected). */
+    function requireActiveGM() {
+        if (!game.users.activeGM?.isSelf) kit.skip(`${game.users.activeGM?.name} is the active GM, not this session's ${game.user.name}. Log the other GM out.`);
+    }
+
+    /** Checks a change sent with playerSendsChange was answered by the GM's client. */
+    function expectAnsweredByGM(sent, what) {
+        kit.check(sent.ms < GM_REPLY_LIMIT_MS, `The reply to ${what} took ${sent.ms}ms, so it may not have come from the GM's client (after 5 seconds the player's client writes a change itself).`);
+    }
+
+    /** Checks the GM wrote a change sent with playerSendsChange. */
+    function expectWritten(sent, what) {
+        expectAnsweredByGM(sent, what);
+        kit.check(sent.result?.ok === true && sent.result.changed === true, `Expected the GM to write ${what}; the reply was ${kit.describe(sent.result)}.`);
+    }
+
+    /** Checks the GM refused a change sent with playerSendsChange. */
+    function expectRefusedByGM(sent, what) {
+        expectAnsweredByGM(sent, what);
+        kit.check(sent.result?.ok === false, `Expected the GM to refuse ${what}; the reply was ${kit.describe(sent.result)}.`);
+    }
+
+    /**
      * What the player's client sees of a token, for failure messages: its stack, and for each
      * layer whether the player's copy of the token's actor has that Visage and how it's shown to
-     * players. A player's revert keeps the layers hidden from them, which it can only tell from
-     * these, so a layer missing from either one is removed.
+     * players.
      */
     const playerViewOf = (token) =>
         kit.runAsPlayer(
@@ -150,22 +229,6 @@
             },
             { tokenId: token.id, moduleId: MODULE_ID },
         );
-
-    /**
-     * Waits until the player's client shows the layer in the token's stack. Visage builds a new
-     * stack from the client's own copy and writes it whole, so a player's change made before the
-     * GM's has reached their client would write over the GM's layer. Scenarios that have the
-     * player change a stack the GM has just changed wait for this first.
-     */
-    async function expectPlayerSeesLayer(token, id) {
-        const deadline = performance.now() + PLAYER_SYNC_TIMEOUT_MS;
-        let view = await playerViewOf(token);
-        while (!view.stack.includes(id) && performance.now() < deadline) {
-            await kit.sleep(PLAYER_POLL_MS);
-            view = await playerViewOf(token);
-        }
-        kit.check(view.stack.includes(id), `Expected the player's client to show ${id} in the token's stack; it shows ${kit.describe(view.stack)}.`);
-    }
 
     const playerAvailableIds = (token) =>
         kit.runAsPlayer(
@@ -185,6 +248,30 @@
                 globalThis.VisageTestKit.expectEventually(`the player to see ${settingKey} = ${expected}`, () => game.settings.get(moduleId, settingKey) === expected, () => game.settings.get(moduleId, settingKey)),
             { moduleId: MODULE_ID, settingKey: key, expected: value },
         );
+
+    /**
+     * Asks the player's client whether it may open the Selector HUD for a token, then opens it
+     * through the API. Returns both answers, and closes whatever opened.
+     */
+    const playerOpensSelector = (token) =>
+        kit.runAsPlayer(
+            async ({ tokenId }) => {
+                const api = globalThis.VisageTestKit.api();
+                const drawn = await globalThis.VisageTestKit.drawnToken(tokenId).catch(() => null);
+                if (!drawn) return { drawn: false };
+                const canOpen = api.canOpen(tokenId);
+                const opened = api.openSelector(tokenId, { position: { left: 60, top: 70 } });
+                await opened?.close({ animate: false });
+                return { drawn: true, canOpen, opened: Boolean(opened) };
+            },
+            { tokenId: token.id },
+        );
+
+    /** Checks the player's canOpen and openSelector agree, and give what's expected. */
+    function expectSelectorAccess(result, expected, when) {
+        if (!result.drawn) kit.skip(`The player's canvas doesn't have the token ${when}.`);
+        kit.check(result.canOpen === expected && result.opened === expected, `Expected the player ${expected ? "to be able" : "not to be able"} to open the Selector HUD ${when}; canOpen was ${result.canOpen} and openSelector ${result.opened ? "opened it" : "returned null"}.`);
+    }
 
     // ======================================================================
     // Checks (from the GM's side)
@@ -301,7 +388,8 @@
             async run(token) {
                 await kit.applyVisage(token, IDS.hidden);
                 await expectApplied(token, IDS.hidden, "by the GM");
-                await expectPlayerSeesLayer(token, IDS.hidden);
+                // The player acts at once: their change is written to the token's current stack,
+                // so it doesn't matter whether the GM's layer has reached their client yet
                 kit.check((await playerCalls(token, "apply", IDS.visible)) === true, "Expected the player's apply to succeed.");
                 await expectApplied(token, IDS.visible, "by the player");
                 const playerView = await playerViewOf(token);
@@ -317,7 +405,6 @@
             name: "A player's revert clears everything when nothing is hidden from them",
             async run(token) {
                 await kit.applyVisage(token, IDS.visibleIdentity);
-                await expectPlayerSeesLayer(token, IDS.visibleIdentity);
                 kit.check((await playerCalls(token, "apply", IDS.visible)) === true, "Expected the player's apply to succeed.");
                 await expectApplied(token, IDS.visible, "by the player");
                 await playerCalls(token, "revert");
@@ -337,6 +424,24 @@
                     expectRefused(await playerCalls(token, "revert"), "the player's revert");
                     await expectStackUnchanged(token, before, "in GM-only mode");
                 });
+            },
+        },
+        {
+            name: "A player opens the Selector HUD through the API only where they may use Visage, and canOpen agrees",
+            async run(token, context) {
+                expectSelectorAccess(await playerOpensSelector(token), true, "on a token they own");
+                await withSetting("gmOnlyMode", true, async () => {
+                    expectSelectorAccess(await playerOpensSelector(token), false, "in GM-only mode");
+                });
+
+                const actor = await kit.createActor({ name: UNOWNED_ACTOR_NAME });
+                const unowned = await kit.createToken(context.scene, actor);
+                restorers.push(async () => {
+                    await kit.deleteToken(context.scene, unowned);
+                    await actor.delete();
+                });
+                if (unowned.document.testUserPermission(game.users.get(context.player.id), "OWNER")) kit.skip("The world's default ownership makes the player an owner of every new actor.");
+                expectSelectorAccess(await playerOpensSelector(unowned), false, "on a token they don't own");
             },
         },
         {
@@ -391,6 +496,111 @@
                 await kit.expectPosition(token, position);
                 await kit.removeVisage(token, IDS.shrink);
                 await kit.expectSize(token, EXTERNAL_SIZE);
+            },
+        },
+
+        // ----- Stack changes the GM writes for players -----
+        {
+            name: "The GM writes a player's stack changes to the token's current stack",
+            async run(token) {
+                requireActiveGM();
+                // The player sends at once, without waiting for the GM's layer to reach their client
+                await kit.applyVisage(token, IDS.visible);
+                expectWritten(await playerSendsChange(token, "apply", {}, IDS.publicGlobal), "the player's apply");
+                await expectApplied(token, IDS.publicGlobal, "by the GM for the player");
+                kit.check(isApplied(token, IDS.visible), `Expected the GM's layer to stay after the player's apply; the stack is ${kit.describe(stackIds(token))}.`);
+
+                // Applying the same Visage again replaces its layer rather than adding another
+                const again = await playerSendsChange(token, "apply", {}, IDS.publicGlobal);
+                expectAnsweredByGM(again, "the player's second apply");
+                const copies = stackIds(token).filter((id) => id === IDS.publicGlobal).length;
+                kit.check(copies === 1, `Expected one ${IDS.publicGlobal} layer after applying it twice; found ${copies}.`);
+
+                const layerDisabled = () => stackOf(token).find((layer) => layer.id === IDS.publicGlobal)?.disabled === true;
+                expectWritten(await playerSendsChange(token, "setDisabled", { layerId: IDS.publicGlobal, disabled: true }), "the player switching the layer off");
+                await kit.expectEventually("the layer to be switched off", layerDisabled, () => stackSummary(token));
+                const offAgain = await playerSendsChange(token, "setDisabled", { layerId: IDS.publicGlobal, disabled: true });
+                kit.check(offAgain.result?.ok === true && offAgain.result.changed === false, `Expected switching off an already switched off layer to change nothing; the reply was ${kit.describe(offAgain.result)}.`);
+
+                expectWritten(await playerSendsChange(token, "remove", { layerId: IDS.publicGlobal }), "the player's remove");
+                await expectRemoved(token, IDS.publicGlobal, "by the GM for the player");
+                kit.check(isApplied(token, IDS.visible), `Expected the GM's layer to stay after the player's remove; the stack is ${kit.describe(stackIds(token))}.`);
+            },
+        },
+        {
+            name: "The GM writes a player's stack change while viewing another scene",
+            async run(token, context) {
+                requireActiveGM();
+                const other = await Scene.implementation.create({ name: OTHER_SCENE_NAME });
+                restorers.push(async () => {
+                    await kit.showScene(context.scene.id);
+                    await kit.waitForCanvasSettled();
+                    await other.delete();
+                });
+                await kit.showScene(other.id);
+
+                const tokenDoc = token.document;
+                expectWritten(await playerSendsChange(token, "apply", {}, IDS.visible), "the player's apply");
+                await kit.expectEventually(`${IDS.visible} to be applied while the GM views another scene`, () => (tokenDoc.getFlag(MODULE_ID, "activeStack") ?? []).some((layer) => layer.id === IDS.visible), () => tokenDoc.getFlag(MODULE_ID, "activeStack"));
+                await kit.expectEventually(`the token to show opacity ${MARK_ALPHA}`, () => kit.closeTo(tokenDoc.alpha, MARK_ALPHA), () => tokenDoc.alpha);
+            },
+        },
+        {
+            name: "The GM refuses a player's stack changes to Visages hidden from them",
+            async run(token) {
+                requireActiveGM();
+                await kit.applyVisage(token, IDS.hidden);
+                const before = stackSummary(token);
+                expectRefusedByGM(await playerSendsChange(token, "apply", {}, IDS.privateGlobal), "the player applying a private global Visage");
+                expectRefusedByGM(await playerSendsChange(token, "apply", {}, IDS.hiddenIdentity), "the player applying a hidden local identity");
+                expectRefusedByGM(await playerSendsChange(token, "remove", { layerId: IDS.hidden }), "the player removing a hidden Visage");
+                expectRefusedByGM(await playerSendsChange(token, "setDisabled", { layerId: IDS.hidden, disabled: true }), "the player switching off a hidden Visage");
+                expectRefusedByGM(await playerSendsChange(token, "apply", { clearStack: true }, IDS.visible), "the player clearing a stack that holds a hidden Visage");
+                await expectStackUnchanged(token, before, "after the refused changes");
+            },
+        },
+        {
+            name: "The GM writes a player's apply that clears the stack when nothing on it is hidden from them",
+            async run(token) {
+                requireActiveGM();
+                await kit.applyVisage(token, IDS.publicGlobal);
+                expectWritten(await playerSendsChange(token, "apply", { clearStack: true }, IDS.visible), "the player's apply that clears the stack");
+                await kit.expectEventually("the stack to hold only the player's layer", () => kit.describe(stackIds(token)) === kit.describe([IDS.visible]), () => stackIds(token));
+            },
+        },
+        {
+            name: "The GM refuses a player's stack change to a token they don't own",
+            async run(token, context) {
+                requireActiveGM();
+                const actor = await kit.createActor({ name: UNOWNED_ACTOR_NAME });
+                const unowned = await kit.createToken(context.scene, actor);
+                restorers.push(async () => {
+                    await kit.deleteToken(context.scene, unowned);
+                    await actor.delete();
+                });
+                if (unowned.document.testUserPermission(game.users.get(context.player.id), "OWNER")) kit.skip("The world's default ownership makes the player an owner of every new actor.");
+
+                expectRefusedByGM(await playerSendsChange(unowned, "apply", {}, IDS.publicGlobal), "the player applying a Visage to a token they don't own");
+                await expectStackUnchanged(unowned, [], "on the token the player doesn't own");
+            },
+        },
+
+        {
+            name: "The player and the GM changing the same token at once both keep their change",
+            async run(token) {
+                requireActiveGM();
+                const bothApplied = () => isApplied(token, IDS.visible) && isApplied(token, IDS.publicGlobal);
+                const neitherApplied = () => !isApplied(token, IDS.visible) && !isApplied(token, IDS.publicGlobal);
+
+                for (let round = 1; round <= RACE_ROUNDS; round++) {
+                    const [, playerApplied] = await Promise.all([kit.applyVisage(token, IDS.visible), playerCalls(token, "apply", IDS.publicGlobal)]);
+                    kit.check(playerApplied === true, `Round ${round}: expected the player's apply to succeed; it returned ${kit.describe(playerApplied)}.`);
+                    await kit.expectEventually(`both layers to be applied in round ${round}`, bothApplied, () => stackIds(token));
+
+                    const [, playerRemoved] = await Promise.all([kit.removeVisage(token, IDS.visible), playerCalls(token, "remove", IDS.publicGlobal)]);
+                    kit.check(playerRemoved === true, `Round ${round}: expected the player's remove to succeed; it returned ${kit.describe(playerRemoved)}.`);
+                    await kit.expectEventually(`both layers to be removed in round ${round}`, neitherApplied, () => stackIds(token));
+                }
             },
         },
 

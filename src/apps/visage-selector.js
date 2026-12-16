@@ -4,6 +4,7 @@ import { VisageData } from "../data/visage-data.js";
 import { VisageUtilities } from "../utils/visage-utilities.js";
 import { VisageStackController } from "./helpers/visage-stack-controller.js";
 import { MODULE_ID, DATA_NAMESPACE } from "../core/visage-constants.js";
+import { VisageStack } from "../core/visage-stack.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -18,6 +19,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
      * @param {string} options.actorId - The ID of the target actor.
      * @param {string} options.tokenId - The ID of the target token.
      * @param {string} [options.sceneId] - The ID of the scene (if unlinked).
+     * @param {string} [options.toggleSelector] - CSS selector for elements whose clicks don't close the Selector.
      */
     constructor(options = {}) {
         // Apply distinct CSS classes based on the mode
@@ -33,6 +35,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         this.tokenId = options.tokenId;
         this.sceneId = options.sceneId;
         this.uiPosition = options.uiPosition;
+        this.toggleSelector = options.toggleSelector || VisageSelector.DEFAULT_TOGGLE_SELECTOR;
         this.isWindowMode = options.isWindowMode || false;
         this.showPublic = options.showPublic ?? VisageSelector.showPublic ?? true;
 
@@ -62,6 +65,238 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             scrollable: [".visage-selector-grid-wrapper"],
         },
     };
+
+    /** Width of the frameless Selector in rem, matching `.visage-selector-app` in visage.css. */
+    static WIDTH_REM = 33;
+
+    /** Space left between the Selector and the element it opens beside, in pixels. */
+    static ANCHOR_GAP = 32;
+
+    /** With less space than this below the anchor (in pixels), the Selector grows upwards instead. */
+    static MIN_SPACE_BELOW = 500;
+
+    /** Where the Selector opens when given no position or anchor: this fraction of the viewport's height from the top. */
+    static DEFAULT_TOP_RATIO = 0.1;
+
+    /** Clicks inside elements matching this never count as clicks outside the Selector (the token HUD's Visage button). */
+    static DEFAULT_TOGGLE_SELECTOR = ".visage-button";
+
+    /**
+     * The application id of the Selector for a token. One id per token means every way of opening
+     * it (the token HUD, the API) finds and toggles the same Selector.
+     * @param {string} actorId
+     * @param {string} tokenId
+     * @returns {string}
+     */
+    static getId(actorId, tokenId) {
+        return `visage-selector-${actorId}-${tokenId}`;
+    }
+
+    /**
+     * Whether the current user may use Visage on a token. Players are refused while GM-only mode is
+     * on, and anyone who can't update the token is refused. A token without an actor still passes,
+     * so the token HUD can show its button and explain why the Selector can't open.
+     * @param {TokenDocument} tokenDoc
+     * @returns {boolean}
+     */
+    static isPermitted(tokenDoc) {
+        if (!tokenDoc) return false;
+        if (!game.user.isGM && game.settings.get(MODULE_ID, "gmOnlyMode")) return false;
+        return tokenDoc.canUserModify(game.user, "update");
+    }
+
+    /**
+     * Whether the Selector can open for a token: it is on the viewed scene, has an actor, and the
+     * user is permitted. Lets other modules hide their own Visage button without copying these rules.
+     * @param {Token|TokenDocument|string} tokenOrId - A token, its document, or a token id on the viewed scene.
+     * @returns {boolean}
+     */
+    static canOpen(tokenOrId) {
+        const token = this._resolveToken(tokenOrId);
+        return !!token?.actor && this.isPermitted(token.document);
+    }
+
+    /**
+     * Opens the Selector for a token, or toggles it when it's already open: a floating Selector
+     * closes, and a pinned one (a window) is brought to the front instead.
+     *
+     * Placement, in order of preference:
+     * - `position`: viewport edges in pixels, the same shape as `uiPosition` (one of `left`/`right`
+     *   and one of `top`/`bottom`). A missing axis falls back to the default placement.
+     * - `anchor`: an element or rect to open beside, with the same side and direction choice as the token HUD.
+     * - otherwise centred horizontally, near the top of the viewport.
+     *
+     * @param {Token|TokenDocument|string} tokenOrId - A token, its document, or a token id on the viewed scene.
+     * @param {Object} [options]
+     * @param {{left?: number, right?: number, top?: number, bottom?: number}} [options.position]
+     * @param {Element|DOMRect} [options.anchor]
+     * @param {string} [options.toggleSelector] - CSS selector for the caller's own button. Clicks inside
+     *   it don't close the Selector on pointerdown, so the button's click can toggle it instead.
+     * @returns {VisageSelector|null} The Selector that is open afterwards, or null when it was closed or refused.
+     */
+    static open(tokenOrId, { position, anchor, toggleSelector } = {}) {
+        const token = this._resolveToken(tokenOrId);
+        if (!token || !this.isPermitted(token.document)) return null;
+
+        if (!token.actor) {
+            ui.notifications.warn(game.i18n.localize("VISAGE.Warnings.OrphanedToken"));
+            return null;
+        }
+
+        const id = this.getId(token.actor.id, token.id);
+        const existing = foundry.applications.instances.get(id);
+        if (existing) return this._toggleExisting(existing);
+
+        const selector = new VisageSelector({
+            actorId: token.actor.id,
+            tokenId: token.id,
+            sceneId: token.document.parent.id,
+            id,
+            uiPosition: this._resolvePosition(position, anchor),
+            toggleSelector: this._toggleSelectorFor(toggleSelector),
+        });
+        selector.render(true);
+        return selector;
+    }
+
+    /**
+     * Works out where to open beside an anchor. Horizontally, the Selector opens to the left of the
+     * anchor when it fits there, and otherwise to the right of `farRight`. Vertically, it grows down
+     * from the anchor's top, or up from its bottom when there isn't enough space below.
+     * @param {{left: number, top: number, right: number, bottom: number}} anchorRect - Viewport pixels.
+     * @param {number} [farRight] - The edge to open to the right of. The token HUD passes its right
+     *   column, so the Selector clears the whole HUD rather than just the button.
+     * @returns {{left?: number, right?: number, top?: number, bottom?: number}}
+     */
+    static positionBeside(anchorRect, farRight = anchorRect.right) {
+        const gap = this.ANCHOR_GAP;
+        const viewportHeight = window.innerHeight;
+        const position = {};
+
+        if (anchorRect.left > this._widthInPixels() + gap) {
+            position.right = window.innerWidth - anchorRect.left + gap;
+        } else {
+            position.left = farRight + gap;
+        }
+
+        if (viewportHeight - anchorRect.top < this.MIN_SPACE_BELOW) {
+            position.bottom = viewportHeight - anchorRect.bottom;
+        } else {
+            position.top = anchorRect.top;
+        }
+
+        return position;
+    }
+
+    /**
+     * Resolves a token on the viewed scene. The Selector reads its token from the canvas, so a token
+     * on another scene can't be opened.
+     * @param {Token|TokenDocument|string} tokenOrId
+     * @returns {Token|null}
+     */
+    static _resolveToken(tokenOrId) {
+        if (typeof tokenOrId === "string") return canvas.tokens?.get(tokenOrId) ?? null;
+        const tokenDoc = tokenOrId instanceof foundry.abstract.Document ? tokenOrId : tokenOrId?.document;
+        if (!tokenDoc || tokenDoc.parent !== canvas.scene) return null;
+        return tokenDoc.object ?? null;
+    }
+
+    /**
+     * Toggles a Selector that is already open. A pinned Selector stays open, because it's a window the
+     * user chose to keep.
+     * @param {VisageSelector} existing
+     * @returns {VisageSelector|null}
+     */
+    static _toggleExisting(existing) {
+        if (existing.isWindowMode) {
+            existing.bringToFront();
+            return existing;
+        }
+        existing.close();
+        return null;
+    }
+
+    /**
+     * @param {Object} [position]
+     * @param {Element|DOMRect} [anchor]
+     * @returns {{left?: number, right?: number, top?: number, bottom?: number}}
+     */
+    static _resolvePosition(position, anchor) {
+        const edges = this._finiteEdges(position);
+        const hasHorizontal = edges.left !== undefined || edges.right !== undefined;
+        const hasVertical = edges.top !== undefined || edges.bottom !== undefined;
+
+        if (!hasHorizontal && !hasVertical) {
+            const anchorRect = this._anchorRect(anchor);
+            return anchorRect ? this.positionBeside(anchorRect) : this._defaultPosition();
+        }
+
+        const fallback = this._defaultPosition();
+        if (!hasHorizontal) edges.left = fallback.left;
+        if (!hasVertical) edges.top = fallback.top;
+        return edges;
+    }
+
+    /**
+     * Copies the edges that are finite numbers. Reads each edge by name, so a DOMRect (whose edges
+     * are getters) works as well as a plain object.
+     * @param {Object} [source]
+     * @returns {{left?: number, right?: number, top?: number, bottom?: number}}
+     */
+    static _finiteEdges(source) {
+        const edges = {};
+        for (const edge of ["left", "right", "top", "bottom"]) {
+            const value = source?.[edge];
+            if (Number.isFinite(value)) edges[edge] = value;
+        }
+        return edges;
+    }
+
+    /**
+     * @param {Element|DOMRect} [anchor]
+     * @returns {{left: number, top: number, right: number, bottom: number}|null} Null unless all four edges are known.
+     */
+    static _anchorRect(anchor) {
+        if (anchor instanceof Element) return anchor.getBoundingClientRect();
+        const edges = this._finiteEdges(anchor);
+        return Object.keys(edges).length === 4 ? edges : null;
+    }
+
+    static _defaultPosition() {
+        return {
+            left: Math.max(0, Math.round((window.innerWidth - this._widthInPixels()) / 2)),
+            top: Math.round(window.innerHeight * this.DEFAULT_TOP_RATIO),
+        };
+    }
+
+    /**
+     * The Selector's width in pixels. It's sized in rem, so it grows with Foundry's font scale and
+     * has to be measured against the root font size rather than assumed.
+     * @returns {number}
+     */
+    static _widthInPixels() {
+        const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+        return this.WIDTH_REM * rootFontSize;
+    }
+
+    /**
+     * Combines the token HUD's button with a caller's own selector, so clicks on either toggle the
+     * Selector rather than closing it on pointerdown. An invalid selector is ignored, because it would
+     * otherwise throw on every click on the page.
+     * @param {string} [extra]
+     * @returns {string}
+     */
+    static _toggleSelectorFor(extra) {
+        if (typeof extra !== "string" || !extra.trim()) return this.DEFAULT_TOGGLE_SELECTOR;
+        const combined = `${this.DEFAULT_TOGGLE_SELECTOR}, ${extra}`;
+        try {
+            document.querySelector(combined);
+            return combined;
+        } catch {
+            console.warn(`${MODULE_ID} | Ignoring an invalid toggleSelector: ${extra}`);
+            return this.DEFAULT_TOGGLE_SELECTOR;
+        }
+    }
 
     /**
      * Prepares the data context for the HUD.
@@ -180,8 +415,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         // =======================================================
         // PART D: ACTIVE STACK (Sidebar)
         // =======================================================
-        const flags = token.document.flags[MODULE_ID] || {};
-        const activeStack = flags.activeStack || flags.stack || [];
+        const activeStack = VisageStack.read(token);
 
         // Filter out the current identity from the sidebar stack (it's shown in the main grid)
         const visibleStack = activeStack.filter((layer) => layer.id !== currentFormKey);
@@ -269,8 +503,9 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
 
             if (root.contains(ev.target)) return;
 
-            const hudBtn = document.querySelector(".visage-button");
-            if (hudBtn && (hudBtn === ev.target || hudBtn.contains(ev.target))) return;
+            // A click on a button that toggles the Selector is left to that button's click handler.
+            // Closing here on pointerdown would let the click open it again.
+            if (ev.target instanceof Element && ev.target.closest(this.toggleSelector)) return;
 
             const dirApp = ev.target.closest(".visage-gallery");
             const editorApp = ev.target.closest(".visage-editor");
@@ -385,6 +620,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             tokenId: this.tokenId,
             sceneId: this.sceneId,
             showPublic: this.showPublic,
+            toggleSelector: this.toggleSelector,
             isWindowMode: isBecomingWindow,
             uiPosition: {
                 left: targetLeft,
@@ -466,7 +702,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
 
     _onOpenConfig(_event, _target) {
         const appId = `visage-gallery-${this.actorId}-${this.tokenId}`;
-        const existingApp = Object.values(ui.windows).find((app) => app.id === appId);
+        const existingApp = foundry.applications.instances.get(appId);
 
         if (existingApp) {
             existingApp.bringToFront();

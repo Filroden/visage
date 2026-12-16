@@ -33,19 +33,14 @@ const VISIBLE_SHARE = 0.95;
 /** How long measuring one file may take before it is abandoned and treated as unmeasurable. */
 const MEASURE_TIMEOUT_MS = 8000;
 
-/** The offset basis and prime of the 32-bit FNV-1a hash (see _hashIndex). */
-const FNV_OFFSET_BASIS = 0x811c9dc5;
-const FNV_PRIME = 0x01000193;
-
 /**
- * Picks and measures the art of effects sized by radius.
+ * Picks the file an effect plays, and measures the art of effects sized by radius.
  *
  * **Picking.** A Sequencer database path can name a whole group of files, of which one is played.
- * For an effect sized by radius, Visage picks the file itself and stores it on the applied layer,
- * so every client, every restore and every refresh of the layer draws the same file. The pick is
- * deterministic: it is made from a hash of the token, the Visage and the effect, so the same token
- * always gets the same file for the same effect (even after the layer is removed and applied
- * again), while different tokens still get different files from the group.
+ * Visage picks the file itself when a layer is applied, at random from the group, and stores it on
+ * the layer (see Visage._resolveEffectFile), so every client, every restore and every refresh of
+ * the layer plays the same file. Applying the Visage again makes a new pick. This covers every
+ * visual effect and sound, not only effects sized by radius.
  *
  * **Measuring.** Sequencer sizes an effect by its whole frame, but most art doesn't reach the edge
  * of its frame (an aura's glow, or a ring drawn at half the frame's width). Measuring finds the
@@ -59,17 +54,6 @@ export class VisageArtFit {
 
     /** Finished measurements by file, for reading without waiting (see peek). */
     static _results = new Map();
-
-    /**
-     * The seed a file is picked with: the token, the Visage and the effect it belongs to.
-     * @param {string} tokenId
-     * @param {string} visageId
-     * @param {string} effectId
-     * @returns {string}
-     */
-    static seed(tokenId, visageId, effectId) {
-        return `${tokenId ?? ""}|${visageId ?? ""}|${effectId ?? ""}`;
-    }
 
     /**
      * Whether a path is a file pattern (a wildcard such as `folder/aura-*.webm`). Sequencer picks
@@ -101,16 +85,16 @@ export class VisageArtFit {
     }
 
     /**
-     * The file an effect plays for a seed (see seed), or null when its path names no file Visage can
-     * pick (see candidates).
+     * A file for an effect to play, picked at random from its path's files (see candidates), or
+     * null when its path names no file Visage can pick (a file pattern, which Sequencer picks
+     * from on every play, or a database path that doesn't exist).
      * @param {string} path
-     * @param {string} seed
      * @returns {string|null}
      */
-    static pickFile(path, seed) {
+    static pickFile(path) {
         const files = this.candidates(path);
         if (files.length === 0) return null;
-        return files[this._hashIndex(seed, files.length)];
+        return files[Math.floor(Math.random() * files.length)];
     }
 
     /**
@@ -326,20 +310,5 @@ export class VisageArtFit {
             }
         }
         return pixels;
-    }
-
-    /**
-     * An index from 0 to length - 1 chosen by a seed: the 32-bit FNV-1a hash of the seed, modulo
-     * the length. It only needs to spread seeds across the files and give every client the same
-     * answer; it isn't meant to be unpredictable.
-     * @private
-     */
-    static _hashIndex(seed, length) {
-        let hash = FNV_OFFSET_BASIS;
-        for (let i = 0; i < seed.length; i++) {
-            hash ^= seed.charCodeAt(i);
-            hash = Math.imul(hash, FNV_PRIME) >>> 0;
-        }
-        return hash % length;
     }
 }

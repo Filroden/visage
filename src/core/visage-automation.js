@@ -1,6 +1,14 @@
 import { VisageData } from "../data/visage-data.js";
 import { MODULE_ID } from "./visage-constants.js";
 import { VisageDataPaths } from "./visage-data-paths.js";
+import { Visage } from "./visage.js";
+import { VisageStack } from "./visage-stack.js";
+
+/**
+ * What an evaluation does with a Visage that is already applied (see _layerChange): nothing, a
+ * full refresh (removed and applied again), or a resize of its running effects in place.
+ */
+const LAYER_CHANGE = Object.freeze({ none: "none", refresh: "refresh", resize: "resize" });
 
 /**
  * How recently a token must have been hidden or shown for a visibility rule to apply to it. A
@@ -359,14 +367,15 @@ export class VisageAutomation {
         if (!record) return;
 
         const VisageApi = game.modules.get(MODULE_ID).api;
-        const activeStack = token.document.getFlag(MODULE_ID, "activeStack") || [];
+        const activeStack = VisageStack.read(token);
 
         // 1. Build the Transition Queue
-        const { queue, refreshSet, metIdentities, triggeringEffects } = await this._buildTransitionQueue(token, record.visages, activeStack, VisageApi);
+        const { queue, refreshSet, resizeSet, metIdentities, triggeringEffects } = await this._buildTransitionQueue(token, record.visages, activeStack, VisageApi);
 
         // 2. Process Transitions
         await this._processRemovals(token, queue.remove, VisageApi);
         await this._processApplies(token, queue.apply, refreshSet, VisageApi, metIdentities, triggeringEffects);
+        await this._processResizes(token, resizeSet, VisageApi, triggeringEffects);
     }
 
     /**
@@ -377,14 +386,16 @@ export class VisageAutomation {
      * _identityToApply), not only the ones queued to apply.
      *
      * It also returns, for each Visage whose conditions are met, the active effects that triggered
-     * it (see _triggeringEffects). They are passed to apply, for `@effect.` paths to read from, and
-     * an applied Visage is refreshed when the values it reads from them change.
-     * @returns {Promise<{queue: {apply: Object[], remove: Object[]}, refreshSet: Set<string>, metIdentities: Object[], triggeringEffects: Map<string, ActiveEffect[]>}>}
+     * it (see _triggeringEffects). They are passed to apply, for `@effect.` paths to read from.
+     * When the values an applied Visage reads from them change, it is refreshed, or only resized
+     * (see _layerChange): the resized ones are returned in `resizeSet` and aren't queued.
+     * @returns {Promise<{queue: {apply: Object[], remove: Object[]}, refreshSet: Set<string>, resizeSet: Set<string>, metIdentities: Object[], triggeringEffects: Map<string, ActiveEffect[]>}>}
      * @private
      */
     static async _buildTransitionQueue(token, visages, activeStack, VisageApi) {
         const queue = { apply: [], remove: [] };
         const refreshSet = new Set();
+        const resizeSet = new Set();
         const metIdentities = [];
         const triggeringEffects = new Map();
 
@@ -395,22 +406,26 @@ export class VisageAutomation {
             if (hasMetConditions === null) continue;
             if (hasMetConditions) triggeringEffects.set(visage.id, this._triggeringEffects(token.actor, visage.automation));
 
-            const needsRefresh = isActive && (this._checkNeedsRefresh(visage, activeStack) || this._checkValuesChanged(token, visage, activeStack, triggeringEffects.get(visage.id)));
+            const change = isActive ? this._layerChange(token, visage, activeStack, triggeringEffects.get(visage.id), hasMetConditions) : LAYER_CHANGE.none;
+            const needsRefresh = change === LAYER_CHANGE.refresh;
 
             if (needsRefresh) refreshSet.add(visage.id);
+            if (change === LAYER_CHANGE.resize) resizeSet.add(visage.id);
             if (hasMetConditions && this._appliesAsIdentity(visage)) metIdentities.push(visage);
 
             this._routeToQueue(queue, visage, hasMetConditions, isActive, needsRefresh);
         }
 
-        return { queue, refreshSet, metIdentities, triggeringEffects };
+        return { queue, refreshSet, resizeSet, metIdentities, triggeringEffects };
     }
 
     /**
      * The active effects that trigger a Visage: those matched by its first enabled status
-     * condition that is looking for an active status and finds one. `@effect.` paths read from
-     * these. Empty when no such condition matches anything (an attribute or event rule, or a
-     * status condition looking for an inactive status).
+     * condition that is looking for an active status and finds one. When that condition has a
+     * value test, only the matched effects that pass it count: an effect that doesn't meet the
+     * rule didn't trigger it. `@effect.` paths read from these. Empty when no such condition
+     * matches anything (an attribute or event rule, or a status condition looking for an inactive
+     * status).
      * @param {Actor} actor
      * @param {Object} automation - The Visage's automation settings.
      * @returns {ActiveEffect[]}
@@ -419,22 +434,46 @@ export class VisageAutomation {
     static _triggeringEffects(actor, automation) {
         for (const condition of automation?.conditions ?? []) {
             if (condition.disabled || condition.type !== "status" || condition.operator !== "active") continue;
-            const effects = VisageDataPaths.matchingEffects(actor, condition);
+            const effects = this._statusEffects(actor, condition);
             if (effects.length > 0) return effects;
         }
         return [];
     }
 
     /**
-     * Whether an applied Visage's effects would now read different values from game data than
-     * its layer stored (for example, the largest matching aura has ended and a smaller one
-     * remains), so the layer needs refreshing.
+     * What an applied Visage needs in this evaluation (see LAYER_CHANGE).
+     *
+     * - A Visage saved since it was applied is refreshed, as its data has changed.
+     * - One whose effects would now read different values from game data than its layer stored
+     *   (the value on the matched Active Effect changed, or the largest matching one ended and a
+     *   smaller one remains) is resized in place when it stays applied and every changed value
+     *   goes from one number to another (see VisageDataPaths.layerValueChanges). Otherwise it is
+     *   refreshed: an effect that appears or disappears has to start or stop, and a Visage whose
+     *   conditions are no longer met (or that removes itself on entry) leaves through its queue.
+     * @param {Token} token
+     * @param {Object} visage
+     * @param {Object[]} activeStack
+     * @param {ActiveEffect[]} [triggeringEffects]
+     * @param {boolean} conditionsMet
+     * @returns {string} One of LAYER_CHANGE.
      * @private
      */
-    static _checkValuesChanged(token, visage, activeStack, triggeringEffects = []) {
-        const activeInstance = activeStack.find((layer) => layer.id === visage.id);
-        if (!activeInstance) return false;
-        return VisageDataPaths.layerValuesChanged(visage.changes?.effects, activeInstance.changes?.effects, { actor: token.actor, effects: triggeringEffects });
+    static _layerChange(token, visage, activeStack, triggeringEffects = [], conditionsMet = false) {
+        if (this._checkNeedsRefresh(visage, activeStack)) return LAYER_CHANGE.refresh;
+
+        const layer = activeStack.find((l) => l.id === visage.id);
+        if (!layer) return LAYER_CHANGE.none;
+
+        const { changed, inPlace } = VisageDataPaths.layerValueChanges(visage.changes?.effects, layer.changes?.effects, { actor: token.actor, effects: triggeringEffects });
+        if (Object.keys(changed).length === 0) return LAYER_CHANGE.none;
+
+        const staysApplied = conditionsMet && this._appliesOnEntry(visage);
+        return inPlace && staysApplied ? LAYER_CHANGE.resize : LAYER_CHANGE.refresh;
+    }
+
+    /** Whether a visage's automation applies it (rather than removes it) when its conditions are met. @private */
+    static _appliesOnEntry(visage) {
+        return (visage.automation.onEnter?.action || "apply") === "apply";
     }
 
     /**
@@ -442,7 +481,7 @@ export class VisageAutomation {
      * @private
      */
     static _appliesAsIdentity(visage) {
-        return visage.mode === "identity" && (visage.automation.onEnter?.action || "apply") === "apply";
+        return visage.mode === "identity" && this._appliesOnEntry(visage);
     }
 
     /**
@@ -507,6 +546,23 @@ export class VisageAutomation {
             if (needsRefresh || !(await VisageApi.isActive(token.id, visage.id))) {
                 await VisageApi.apply(token.id, visage.id, { triggeringEffects: triggeringEffects.get(visage.id) ?? [] });
             }
+        }
+    }
+
+    /**
+     * Resizes the running effects of each Visage whose values changed in place (see _layerChange).
+     * Runs after the applies and removals, and skips a Visage they took off the token (another
+     * identity won, for example).
+     * @param {Token} token
+     * @param {Set<string>} resizeSet
+     * @param {Object} VisageApi
+     * @param {Map<string, ActiveEffect[]>} triggeringEffects - The effects that triggered each Visage.
+     * @private
+     */
+    static async _processResizes(token, resizeSet, VisageApi, triggeringEffects) {
+        for (const visageId of resizeSet) {
+            if (!(await VisageApi.isActive(token.id, visageId))) continue;
+            await Visage.resizeLayer(token, visageId, { triggeringEffects: triggeringEffects.get(visageId) ?? [] });
         }
     }
 
@@ -609,18 +665,32 @@ export class VisageAutomation {
      * @returns {boolean} True if the condition is met.
      */
     static _evalAttribute(actor, condition) {
-        if (!condition.path) return false;
+        return this._passesValueTest(actor, condition);
+    }
 
-        // 1. Fetch the raw value (a path with no prefix is read from the actor)
-        const rawVal = VisageDataPaths.read(condition.path, { actor });
+    /**
+     * Whether a value read from a document passes a test: an attribute condition's fields, or a
+     * status condition's test. The document is the actor for an attribute condition, and one
+     * matched effect for a status condition's test; the path (and a percentage's maximum path) is
+     * read from that document.
+     * @param {foundry.abstract.Document} document - The actor, or one active effect.
+     * @param {Object} test - path, dataType, operator, value, mode and denominatorPath.
+     * @returns {boolean}
+     * @private
+     */
+    static _passesValueTest(document, test) {
+        if (!test?.path) return false;
+
+        // 1. Fetch the raw value (a path with no prefix is read from the document itself)
+        const rawVal = VisageDataPaths.read(test.path, { actor: document });
         if (rawVal === undefined) return false;
 
         // 2. Route to the appropriate data type evaluator
-        if (condition.dataType === "boolean") return this._evalBooleanAttribute(rawVal, condition);
-        if (condition.dataType === "string") return this._evalStringAttribute(rawVal, condition);
+        if (test.dataType === "boolean") return this._evalBooleanAttribute(rawVal, test);
+        if (test.dataType === "string") return this._evalStringAttribute(rawVal, test);
 
         // Default to Number logic
-        return this._evalNumberAttribute(rawVal, condition, actor);
+        return this._evalNumberAttribute(rawVal, test, document);
     }
 
     /**
@@ -649,9 +719,10 @@ export class VisageAutomation {
     }
 
     /**
-     * Evaluates a Number attribute condition (including percentages).
+     * Evaluates a Number attribute condition (including percentages). A percentage's maximum is
+     * read from the same document as the value.
      */
-    static _evalNumberAttribute(rawVal, condition, actor) {
+    static _evalNumberAttribute(rawVal, condition, document) {
         // The shared number rule: a number, or text that is just a number
         let checkVal = VisageDataPaths.toNumber(rawVal);
         const targetVal = VisageDataPaths.toNumber(condition.value);
@@ -661,7 +732,7 @@ export class VisageAutomation {
         // Handle Percentage Calculations
         if (condition.mode === "percent") {
             const maxPath = condition.denominatorPath || condition.path.replace(/\.value$/, ".max");
-            const numMaxVal = VisageDataPaths.toNumber(VisageDataPaths.read(maxPath, { actor }));
+            const numMaxVal = VisageDataPaths.toNumber(VisageDataPaths.read(maxPath, { actor: document }));
 
             if (numMaxVal !== null && numMaxVal > 0) {
                 checkVal = (checkVal / numMaxVal) * 100;
@@ -700,18 +771,52 @@ export class VisageAutomation {
         const targetStatus = condition.customStatus || condition.statusId;
         if (!targetStatus) return false;
 
-        // A core status (e.g. "prone", "blinded") on the actor, or an active effect matching by
-        // name, slug or status id (e.g. "Rage", "Disguise Self"). The matching rule is shared
-        // with @effect. paths, which read from the same effects.
-        const isActive = Boolean(actor.statuses?.has(condition.statusId)) || VisageDataPaths.matchingEffects(actor, condition).length > 0;
-
         if (condition.operator === "active") {
-            return isActive; // True if the actor HAS the effect
+            // With a value test, at least one matched effect must pass it
+            if (this._hasValueTest(condition)) return this._statusEffects(actor, condition).length > 0;
+            return this._statusIsActive(actor, condition); // True if the actor HAS the effect
         } else if (condition.operator === "inactive") {
-            return !isActive; // True if the actor DOES NOT HAVE the effect
+            return !this._statusIsActive(actor, condition); // True if the actor DOES NOT HAVE the effect
         }
 
         return false;
+    }
+
+    /**
+     * Whether a status is active on the actor: a core status (e.g. "prone", "blinded") on the
+     * actor, or an active effect matching by name, slug or status id (e.g. "Rage", "Disguise
+     * Self"). The matching rule is shared with @effect. paths, which read from the same effects.
+     * @private
+     */
+    static _statusIsActive(actor, condition) {
+        return Boolean(actor.statuses?.has(condition.statusId)) || VisageDataPaths.matchingEffects(actor, condition).length > 0;
+    }
+
+    /**
+     * Whether a status condition has a value test on the effect it matches. A test only applies
+     * while looking for an active status: an absent status has no effect to read. A test with no
+     * path is no test (as in rules saved before tests existed).
+     * @private
+     */
+    static _hasValueTest(condition) {
+        return condition.operator === "active" && Boolean(condition.test?.path?.trim());
+    }
+
+    /**
+     * The effects a status condition matches on the actor and, if it has a value test, that pass
+     * it. A status active on the actor with no effect document behind it can't pass a test, as
+     * there is nothing to read.
+     * @param {Actor} actor
+     * @param {Object} condition - A status condition.
+     * @returns {ActiveEffect[]}
+     * @private
+     */
+    static _statusEffects(actor, condition) {
+        const matched = VisageDataPaths.matchingEffects(actor, condition);
+        if (!this._hasValueTest(condition)) return matched;
+
+        const test = VisageDataPaths.effectTest(condition.test);
+        return matched.filter((effect) => this._passesValueTest(effect, test));
     }
 
     /**

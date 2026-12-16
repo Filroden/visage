@@ -1,7 +1,7 @@
 /**
  * @file Handles the integration with the Foundry VTT Token HUD.
- * Responsible for injecting the Visage control button into the standard Token HUD
- * and managing the positioning/rendering of the transient Selector app.
+ * Injects the Visage control button into the standard Token HUD and opens the Selector beside it.
+ * Opening, toggling and permissions live in `VisageSelector.open`, which other modules reach through the API.
  * @module visage
  */
 
@@ -20,8 +20,8 @@ export async function handleTokenHUD(app, html, _data) {
     if (html.querySelector(".visage-button")) return;
 
     const token = app.object;
-    // Basic permission check: only show to those who can manage the token
-    if (!token?.document?.canUserModify(game.user, "update")) return;
+    // The same rule the API uses. A token without an actor still gets the button, which explains why it can't open.
+    if (!VisageSelector.isPermitted(token?.document)) return;
 
     // 2. Render Button
     const isOrphan = !token.actor;
@@ -41,68 +41,21 @@ export async function handleTokenHUD(app, html, _data) {
     const button = colLeft.querySelector(".visage-button");
 
     // 3. Bind Event Listeners
-    if (button) {
-        button.addEventListener("click", () => {
-            if (isOrphan) {
-                // Proactive warning for the GM
-                return ui.notifications.warn(game.i18n.localize("VISAGE.Warnings.OrphanedToken"));
-            }
+    button?.addEventListener("click", () => {
+        VisageSelector.open(token, { position: positionBesideHud(button) });
+    });
+}
 
-            const actor = token.actor;
-            const sceneId = token.document.parent?.id;
-            const selectorId = `visage-selector-${actor.id}-${token.id}`;
-
-            // Toggle Logic: Close if already open
-            const existingSelector = Object.values(ui.windows).find((app) => app.id === selectorId);
-            if (existingSelector) {
-                existingSelector.close();
-                return;
-            }
-
-            // --- Position Calculation (Smart Flip) ---
-            const buttonRect = button.getBoundingClientRect();
-            const hudElement = document.getElementById("token-hud");
-
-            // Look for the specific right-hand column. If it's missing, fall back to the main wrapper.
-            const rightCol = hudElement.querySelector(".col.right");
-            const trueRightEdge = rightCol ? rightCol.getBoundingClientRect().right : hudElement.getBoundingClientRect().right;
-
-            const viewportWidth = window.innerWidth;
-            const viewportHeight = window.innerHeight;
-
-            // We can return to a single, unified gap because we are now measuring from the true, scaled edges.
-            const gap = 32;
-            const estimatedHudWidth = 550;
-            let uiPosition = {};
-
-            // 1. HORIZONTAL LOGIC (Smart Flip)
-            if (buttonRect.left > estimatedHudWidth + gap) {
-                // [CASE A] Normal: Spawn on the Left of the button
-                uiPosition.right = viewportWidth - buttonRect.left + gap;
-            } else {
-                // [CASE B] Pinched: Spawn on the Right of the true right edge
-                uiPosition.left = trueRightEdge + gap;
-            }
-
-            // 2. VERTICAL LOGIC (Grow Up/Down)
-            const minComfortableSpace = 500;
-            const spaceBelow = viewportHeight - buttonRect.top;
-
-            if (spaceBelow < minComfortableSpace) {
-                uiPosition.bottom = viewportHeight - buttonRect.bottom;
-            } else {
-                uiPosition.top = buttonRect.top;
-            }
-
-            const selectorApp = new VisageSelector({
-                actorId: actor.id,
-                tokenId: token.id,
-                sceneId: sceneId,
-                id: selectorId,
-                uiPosition: uiPosition, // Pass our safely calculated object
-            });
-
-            selectorApp.render(true);
-        });
-    }
+/**
+ * Places the Selector beside the token HUD. When it opens to the right, it clears the HUD's right
+ * column rather than the button, so it doesn't cover the HUD.
+ * @param {HTMLElement} button - The Visage button in the HUD's left column.
+ * @returns {{left?: number, right?: number, top?: number, bottom?: number}}
+ */
+function positionBesideHud(button) {
+    const buttonRect = button.getBoundingClientRect();
+    const hudElement = document.getElementById("token-hud");
+    const rightCol = hudElement?.querySelector(".col.right");
+    const farRight = (rightCol ?? hudElement)?.getBoundingClientRect().right ?? buttonRect.right;
+    return VisageSelector.positionBeside(buttonRect, farRight);
 }

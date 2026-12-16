@@ -2,6 +2,7 @@ import { VisageUtilities } from "../utils/visage-utilities.js";
 import { VisageDataModel } from "./visage-data-model.js";
 import { MODULE_ID, DATA_NAMESPACE } from "../core/visage-constants.js";
 import { VisageAutomationText } from "../core/visage-automation-text.js";
+import { VisageStack } from "../core/visage-stack.js";
 
 /**
  * The primary data controller class for Visage.
@@ -46,7 +47,7 @@ export class VisageData {
         const raw = this._getRawGlobal();
         return Object.values(raw)
             .filter((v) => !v.deleted)
-            .map((v) => foundry.utils.deepClone(v))
+            .map((v) => this._readGlobal(v))
             .sort((a, b) => b.created - a.created);
     }
 
@@ -58,7 +59,7 @@ export class VisageData {
         const raw = this._getRawGlobal();
         return Object.values(raw)
             .filter((v) => v.deleted)
-            .map((v) => foundry.utils.deepClone(v))
+            .map((v) => this._readGlobal(v))
             .sort((a, b) => b.deletedAt - a.deletedAt);
     }
 
@@ -81,7 +82,7 @@ export class VisageData {
         // 2. Check Global World Storage
         const globalDict = this._getRawGlobal();
         if (globalDict[id]) {
-            return foundry.utils.deepClone(globalDict[id]);
+            return this._readGlobal(globalDict[id]);
         }
 
         return null;
@@ -94,7 +95,7 @@ export class VisageData {
      */
     static getGlobal(id) {
         const data = this._getRawGlobal()[id];
-        return data ? foundry.utils.deepClone(data) : null;
+        return data ? this._readGlobal(data) : null;
     }
 
     /**
@@ -284,6 +285,28 @@ export class VisageData {
 
     // --- Private Storage Helpers ---
 
+    /**
+     * A stored global Visage as the data model gives it: in the current shape (the model's
+     * migrateData converts older data), with defaults for anything missing, as local Visages
+     * are read. The model is built from a copy, so the stored setting isn't changed.
+     *
+     * A Visage that fails validation is still returned (a copy, with the ring and light
+     * converted) rather than left out, so it stays visible in the library to be fixed or deleted.
+     * @param {Object} entry - A stored global Visage.
+     * @returns {Object}
+     * @private
+     */
+    static _readGlobal(entry) {
+        const copy = foundry.utils.deepClone(entry);
+        try {
+            return new VisageDataModel(copy).toObject();
+        } catch (err) {
+            console.warn(`Visage | Global Visage ${entry?.id ?? "(no id)"} failed validation and is shown as stored:`, err);
+            VisageDataModel.migrateSwitches(copy.changes);
+            return copy;
+        }
+    }
+
     /** @private */
     static _getRawGlobal() {
         return game.settings.get(MODULE_ID, this.SETTING_KEY);
@@ -444,19 +467,20 @@ export class VisageData {
             if (resolvedPortrait) layer.changes.portrait = resolvedPortrait;
         }
 
-        // 3. Handle Ring Data Structure Normalsation
-        // (Since the model uses ObjectField for rings, we still need to format it for the UI/Canvas)
+        // 3. Keep the ring's settings only when the layer switches the ring on: inheriting or
+        // switching it off uses none of them
+        const { SWITCH } = VisageDataModel;
         if (layer.changes.ring) {
-            if (layer.changes.ring.enabled === true) {
-                layer.changes.ring = {
-                    enabled: true,
-                    colors: layer.changes.ring.colors,
-                    effects: layer.changes.ring.effects,
-                    subject: layer.changes.ring.subject,
-                };
-            } else {
-                layer.changes.ring = { enabled: false };
-            }
+            const { state = SWITCH.INHERIT, colors, effects, subject } = layer.changes.ring;
+            layer.changes.ring = state === SWITCH.ON ? { state, colors, effects, subject } : { state };
+        }
+
+        // 4. Resolve a wildcard ring subject, as for the texture: the ring can't load a pattern,
+        // and picking here keeps the file until the Visage is applied again
+        const subject = layer.changes.ring?.subject;
+        if (layer.changes.ring?.state === SWITCH.ON && subject?.texture) {
+            const resolvedSubject = await VisageUtilities.resolvePath(subject.texture);
+            if (resolvedSubject) layer.changes.ring.subject = { ...subject, texture: resolvedSubject };
         }
 
         return layer;
@@ -472,7 +496,7 @@ export class VisageData {
         if (!tokenDoc) return null;
 
         // Retrieve cached original state, otherwise snapshot now
-        const stack = tokenDoc.getFlag(MODULE_ID, "activeStack") || [];
+        const stack = VisageStack.read(tokenDoc);
         const cachedState = tokenDoc.getFlag(MODULE_ID, "originalState");
         let sourceData;
 
@@ -509,13 +533,19 @@ export class VisageData {
         const scaleX = sourceData.texture?.scaleX ?? sourceData.scaleX ?? 1;
         const scaleY = sourceData.texture?.scaleY ?? sourceData.scaleY ?? 1;
 
-        const ringData = sourceData.ring?.toObject ? sourceData.ring.toObject() : sourceData.ring || {};
+        // The token's own ring and light, described as a Visage would: on when the token has one,
+        // and otherwise inherited, so a backup saved from this snapshot leaves alone a ring or
+        // light the token has gained since
+        const { SWITCH } = VisageDataModel;
+        const rawRing = sourceData.ring?.toObject ? sourceData.ring.toObject() : sourceData.ring || {};
+        const { enabled: ringEnabled, ...ringSettings } = rawRing;
+        const ringData = { ...ringSettings, state: ringEnabled ? SWITCH.ON : SWITCH.INHERIT };
 
-        // Calculate the active flag based on actual light emission
+        // The light counts as on when it actually gives light
         const rawLight = sourceData.light?.toObject ? sourceData.light.toObject() : sourceData.light || tokenDoc.light?.toObject?.() || tokenDoc.light || {};
         const lightData = {
             ...rawLight,
-            active: rawLight.dim > 0 || rawLight.bright > 0,
+            state: rawLight.dim > 0 || rawLight.bright > 0 ? SWITCH.ON : SWITCH.INHERIT,
         };
 
         const portrait = sourceData.portrait || tokenDoc.actor?.img || null;
@@ -572,10 +602,14 @@ export class VisageData {
      * Centralises media path resolution and wildcard detection before formatting the UI object.
      * @param {Object} data - The raw Visage data.
      * @param {Object} [options={}] - Custom presentation flags (e.g., isActive).
+     * @param {function(string): Promise<string|null>} [options.resolvePath] - Resolves an image
+     *   path (picking a file for a wildcard). Defaults to VisageUtilities.resolvePath.
      * @returns {Promise<Object>} The fully resolved data formatted for the UI.
      */
     static async buildPresentationContext(data, options = {}) {
         const c = data.changes || {};
+        // A caller can resolve wildcards its own way (the editor keeps its picks between redraws)
+        const { resolvePath = (path) => VisageUtilities.resolvePath(path), ...presentation } = options;
 
         // 1. Extract the raw path
         const rawPath = this.getRepresentativeImage(c);
@@ -584,12 +618,12 @@ export class VisageData {
         const isWildcard = (rawPath || "").includes("*") || (rawPath || "").includes("?");
 
         // 3. Resolve media paths asynchronously
-        const resolvedPath = await VisageUtilities.resolvePath(rawPath);
-        const resolvedPortrait = c.portrait ? await VisageUtilities.resolvePath(c.portrait) : undefined;
+        const resolvedPath = await resolvePath(rawPath);
+        const resolvedPortrait = c.portrait ? await resolvePath(c.portrait) : undefined;
 
         // 4. Delegate to the synchronous formatter
         return this.toPresentation(data, {
-            ...options,
+            ...presentation,
             isWildcard,
             resolvedPath,
             resolvedPortrait,
@@ -638,11 +672,10 @@ export class VisageData {
         // 5. Tooltips (Effects & Portraits)
         const activeEffects = (c.effects || []).filter((e) => !e.disabled);
 
-        // --- RMU Lighting Check ---
-        const rmu = c.flags?.["rmu-lighting-vision"];
-        const hasRmuLight = rmu && (rmu.baseIllumination !== "-1" || rmu.isMagical || rmu.isUtter || rmu.isConstant);
+        const lights = this._lightSummary(c);
+        const switchedOff = this._switchedOff(c);
 
-        const showEffectsBadge = activeEffects.length > 0 || (c.light && (c.light.dim > 0 || c.light.bright > 0)) || (c.delay !== undefined && c.delay !== 0) || hasRmuLight;
+        const showEffectsBadge = activeEffects.length > 0 || lights.native || lights.rmu || switchedOff.length > 0 || (c.delay !== undefined && c.delay !== 0);
 
         let portraitTooltip = "";
         if (c.portrait) {
@@ -766,7 +799,7 @@ export class VisageData {
         ];
 
         return {
-            enabled: data.enabled ?? false,
+            enabled: data.state === VisageDataModel.SWITCH.ON,
             colors: {
                 ring: data.colors?.ring ?? null,
                 background: data.colors?.background ?? null,
@@ -797,7 +830,7 @@ export class VisageData {
         if (!changes) return "";
 
         // PRIORITY 1: Dynamic Ring Subject
-        if (changes.ring?.enabled && changes.ring.subject?.texture) {
+        if (changes.ring?.state === VisageDataModel.SWITCH.ON && changes.ring.subject?.texture) {
             return changes.ring.subject.texture;
         }
 
@@ -864,15 +897,52 @@ export class VisageData {
         return { class: target.class, val: game.i18n.localize(target.val) };
     }
 
+    /**
+     * Which lights a Visage shows in its summaries: its native light, when switched on and giving
+     * light, and its RMU light, unless the light is switched off (which removes an RMU light too).
+     * @private
+     */
+    static _lightSummary(c) {
+        const state = c.light?.state;
+        const rmu = c.flags?.["rmu-lighting-vision"];
+        const hasRmuSettings = rmu && (rmu.baseIllumination !== "-1" || rmu.isMagical || rmu.isUtter || rmu.isConstant);
+        return {
+            native: state === VisageDataModel.SWITCH.ON && (c.light.dim > 0 || c.light.bright > 0),
+            rmu: !!hasRmuSettings && state !== VisageDataModel.SWITCH.OFF,
+        };
+    }
+
+    /**
+     * The token's ring and light a Visage switches off, as tooltip rows: switching off changes
+     * the token, so it is listed before the Visage is applied. An inherited ring or light isn't.
+     * @private
+     */
+    static _switchedOff(c) {
+        const { OFF } = VisageDataModel.SWITCH;
+        const rows = [];
+        if (c.ring?.state === OFF) rows.push({ icon: "visage-icon ring", label: "VISAGE.Editor.Tabs.Ring" });
+        if (c.light?.state === OFF) rows.push({ icon: "visage-icon light", label: "VISAGE.Editor.Light.Title" });
+        return rows;
+    }
+
     /** @private */
     static _getTooltipContent(c, activeEffects) {
         let content = "";
 
         const rmu = c.flags?.["rmu-lighting-vision"];
-        const hasRmuLight = rmu && (rmu.baseIllumination !== "-1" || rmu.isMagical || rmu.isUtter || rmu.isConstant);
+        const lights = this._lightSummary(c);
 
-        // A. Light (Top)
-        if (hasRmuLight) {
+        // A. Ring and light switched off, then the light (top)
+        for (const row of this._switchedOff(c)) {
+            content += `
+            <div class='visage-tooltip-row header'>
+                <i class='${row.icon}'></i> 
+                <span class='label'>${game.i18n.localize(row.label)}</span>
+                <span class='meta'>${game.i18n.localize("VISAGE.Editor.Layers.Off")}</span>
+            </div>`;
+        }
+
+        if (lights.rmu) {
             const tierMap = {
                 "-1": "rmu.light.tiers.none",
                 0: "rmu.light.tiers.bright",
@@ -904,7 +974,7 @@ export class VisageData {
                 <span class='label'>${game.i18n.localize("VISAGE.Editor.Light.RMUTitle")}</span>
                 <span class='meta'>${tierName}${animLabel}</span>
             </div>`;
-        } else if (c.light && (c.light.dim > 0 || c.light.bright > 0)) {
+        } else if (lights.native) {
             // Standard Light tooltip
             let animLabel = "";
             if (c.light.animation?.type) {
@@ -1075,7 +1145,7 @@ export class VisageData {
         }
 
         // 5. Update the "Original State" flag
-        const stack = token.document.getFlag(DATA_NAMESPACE, "activeStack") || [];
+        const stack = VisageStack.read(token);
 
         if (stack.length > 0) {
             const mergedData = foundry.utils.mergeObject(token.document.toObject(), foundry.utils.expandObject(tokenUpdatePayload), { inplace: false });
@@ -1140,10 +1210,16 @@ export class VisageData {
         const payload = {};
 
         // A. Handle simple root properties
-        const rootKeys = ["name", "width", "height", "depth", "alpha", "lockRotation", "disposition", "ring", "light", "effects", "flags"];
+        const rootKeys = ["name", "width", "height", "depth", "alpha", "lockRotation", "disposition", "effects", "flags"];
         for (const key of rootKeys) {
             if (c[key] !== null && c[key] !== undefined) payload[key] = c[key];
         }
+
+        // The ring and light in the token's own form; a Visage that inherits them leaves them alone
+        const ring = VisageDataModel.tokenRing(c.ring);
+        if (ring) payload.ring = ring;
+        const light = VisageDataModel.tokenLight(c.light);
+        if (light) payload.light = light;
 
         // B. Handle basic texture properties
         const texKeys = ["src", "anchorX", "anchorY", "fit"];

@@ -43,6 +43,25 @@ export class VisageDataPaths {
     }
 
     /**
+     * A status condition's value test with its paths made relative to the effect it reads. The
+     * condition already says which effect the test reads (the ones it matched), so a test's path is
+     * written inside the effect (`flags.world.level`). An `@effect.` prefix typed in front is
+     * accepted and dropped, so either way of writing it reads the same value.
+     * @param {Object} test - The condition's `test`: path, dataType, operator, value, mode and
+     *   denominatorPath, as for an attribute condition.
+     * @returns {Object} A copy, with `path` and `denominatorPath` relative to the effect.
+     */
+    static effectTest(test) {
+        return { ...test, path: this._withinEffect(test.path), denominatorPath: this._withinEffect(test.denominatorPath) };
+    }
+
+    /** A path with any `@effect.` prefix removed. @private */
+    static _withinEffect(path) {
+        const text = String(path ?? "").trim();
+        return text.startsWith(PATH_PREFIXES.effect) ? text.slice(PATH_PREFIXES.effect.length) : text;
+    }
+
+    /**
      * Reads a path and returns every value found. An actor path gives at most one value; an
      * effect path gives one for each matched effect that has it. Missing values (undefined or
      * null) are left out, so an empty list means "not found".
@@ -129,21 +148,33 @@ export class VisageDataPaths {
     }
 
     /**
-     * Whether any effect would now read a different value from game data than the applied layer
-     * stored for it, meaning the layer needs refreshing (a different effect now matches, or the
-     * value it holds has changed).
+     * The values each effect would now read from game data that differ from what the applied
+     * layer stored for it (a different effect now matches, or the value it holds has changed).
+     *
+     * `inPlace` says whether the running effects can simply be resized: every changed value goes
+     * from one number to another. A value that appears (an effect that wasn't drawn now has a
+     * radius) or disappears (an effect that was drawn has none, and must stop) needs the layer
+     * refreshed instead.
      * @param {Object[]} effects - The Visage's effects, as saved.
      * @param {Object[]} layerEffects - The applied layer's copies of them.
      * @param {Object} context - As for readAll.
-     * @returns {boolean}
+     * @returns {{changed: Object<string, number|null>, inPlace: boolean}} The new radius of each
+     *   changed effect, by effect id (empty when nothing changed).
      */
-    static layerValuesChanged(effects = [], layerEffects = [], context = {}) {
-        return effects
-            .filter((effect) => this.readsRadius(effect) && !effect.disabled)
-            .some((effect) => {
-                const stored = layerEffects.find((copy) => copy.id === effect.id)?.resolvedRadius ?? null;
-                return this.resolveEffectRadius(effect, context).number !== stored;
-            });
+    static layerValueChanges(effects = [], layerEffects = [], context = {}) {
+        const changed = {};
+        let inPlace = true;
+        for (const effect of effects) {
+            if (!this.readsRadius(effect) || effect.disabled) continue;
+
+            const stored = layerEffects.find((copy) => copy.id === effect.id)?.resolvedRadius ?? null;
+            const now = this.resolveEffectRadius(effect, context).number;
+            if (now === stored) continue;
+
+            changed[effect.id] = now;
+            if (now === null || stored === null) inPlace = false;
+        }
+        return { changed, inPlace };
     }
 
     /** Whether an effect is a visual effect sized by radius, and so reads its radius from data. */

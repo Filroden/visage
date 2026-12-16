@@ -11,7 +11,12 @@
  * - an effect's size settings (scale or radius, and the radius's path) are kept on save;
  * - repairs are not written when the user does not own the actor;
  * - a sample pack limited to game systems is only offered in those systems;
- * - an interrupted v5.10 migration is recovered from its backup.
+ * - an interrupted v5.10 migration is recovered from its backup;
+ * - the changes the stack writer makes to a token's stack (VisageStackOps) give the right stack,
+ *   leave the stack they were given alone, and are safe to repeat;
+ * - the Dynamic Ring and Light Source switches saved before 5.15 (`ring.enabled`, `light.active`)
+ *   become states when a Visage is loaded, the v5.15 migration saves them, and layers already on
+ *   tokens (VisageStack) are read in the new shape without changing what's stored.
  *
  * Each test creates its own temporary actor and deletes it afterwards. Legacy data shapes are
  * written straight into the actor's flags, bypassing Visage's data model, which is how genuinely
@@ -30,6 +35,9 @@
     const BACKUP_FLAG_KEY = "migrationBackup_v510";
     const MIGRATION_MODULE_PATH = `modules/${MODULE_ID}/src/data/visage-migration.js`;
     const SAMPLES_MODULE_PATH = `modules/${MODULE_ID}/src/data/visage-samples.js`;
+    const STACK_OPS_MODULE_PATH = `modules/${MODULE_ID}/src/core/visage-stack-ops.js`;
+    const STACK_MODULE_PATH = "src/core/visage-stack.js";
+    const DATA_MODEL_MODULE_PATH = "src/data/visage-data-model.js";
 
     /** Foundry ids are 16 letters or digits; repaired local Visages are keyed by such ids. */
     const ID_LENGTH = 16;
@@ -44,6 +52,8 @@
     const GLOBAL_TEST_ID = "VisageTestGlobCr";
     const RECOVERED_ID = "VisageTestRecovr";
     const EXISTING_ID = "VisageTestHasId1";
+    const SWITCHES_ON_ID = "VisageTestSwOn01";
+    const SWITCHES_OFF_ID = "VisageTestSwOff1";
     const MISPLACED_ID = "VisageTestWrongK";
 
     const Data = () => kit.api().Data;
@@ -55,6 +65,36 @@
     const isRepairedKey = (key) => key.length === ID_LENGTH;
 
     const legacyEntry = (label, extra = {}) => ({ label, mode: "identity", changes: {}, ...extra });
+
+    /** The stack changes are pure functions, so a second copy of the module is as good as the running one. */
+    const stackOps = async () => (await import(foundry.utils.getRoute(STACK_OPS_MODULE_PATH))).VisageStackOps;
+
+    const layer = (id, extra = {}) => ({ id, changes: {}, ...extra });
+
+    const layerIds = (stack) => stack.map((entry) => entry.id).join(",");
+
+    /** Visage changes in the shape saved before 5.15: the ring and light switched on, or not. */
+    const oldSwitches = (on) => ({
+        ring: { enabled: on, colors: { ring: "#ff0000", background: null }, subject: { texture: "", scale: 1 }, effects: 0 },
+        light: { active: on, dim: 10, bright: 5 },
+    });
+
+    /** Local Visages in the old shape, one with the ring and light on and one with them off. */
+    const oldSwitchVisages = () => ({
+        [SWITCHES_ON_ID]: { id: SWITCHES_ON_ID, label: "Switches On", mode: "overlay", changes: oldSwitches(true) },
+        [SWITCHES_OFF_ID]: { id: SWITCHES_OFF_ID, label: "Switches Off", mode: "overlay", changes: oldSwitches(false) },
+    });
+
+    /** The switch states of each of the two Visages, by id, in a fixed order (loading sorts by label). */
+    const switchStatesById = (entries) => {
+        const byId = Object.fromEntries(entries.map(([id, visage]) => [id, switchStates(visage.changes)]));
+        return { [SWITCHES_ON_ID]: byId[SWITCHES_ON_ID], [SWITCHES_OFF_ID]: byId[SWITCHES_OFF_ID] };
+    };
+
+    const switchStates = (changes) => ({ ring: changes?.ring?.state, light: changes?.light?.state, oldRing: "enabled" in (changes?.ring ?? {}), oldLight: "active" in (changes?.light ?? {}) });
+
+    /** A stack with an identity at the bottom and two overlays. */
+    const sampleStack = () => ({ stack: [layer("base"), layer("a"), layer("b")], identity: "base" });
 
     /**
      * Replaces the actor's local Visage flag with an exact value. The old value is force-deleted
@@ -266,6 +306,167 @@
 
                 check(rawLocal(actor)[RECOVERED_ID]?.label === "Recovered Visage", "The actor's Visages should have been restored from the migration backup.");
                 check(!actor.getFlag(MODULE_ID, BACKUP_FLAG_KEY), "The migration backup should be removed after a successful recovery.");
+            },
+        },
+        {
+            name: "Stack changes: applying adds or replaces a layer, switches the identity and clears the stack",
+            async run() {
+                const Ops = await stackOps();
+                const start = sampleStack();
+                const untouched = kit.describe(start);
+
+                const added = Ops.apply(start, { layer: layer("c") });
+                check(layerIds(added.stack) === "base,a,b,c" && added.identity === "base", `Adding an overlay gave ${kit.describe(added)}.`);
+
+                const replaced = Ops.apply(start, { layer: layer("a", { label: "Newer" }) });
+                check(layerIds(replaced.stack) === "base,b,a" && replaced.stack[2].label === "Newer", `Applying an active Visage again should move its new layer to the top; got ${kit.describe(replaced)}.`);
+
+                const switched = Ops.apply(start, { layer: layer("form"), switchIdentity: true });
+                check(layerIds(switched.stack) === "form,a,b" && switched.identity === "form", `Switching identity gave ${kit.describe(switched)}.`);
+
+                const cleared = Ops.apply(start, { layer: layer("only"), clearStack: true });
+                check(layerIds(cleared.stack) === "only" && cleared.identity === "only", `Clearing the stack gave ${kit.describe(cleared)}.`);
+
+                const twice = Ops.apply(added, { layer: layer("c") });
+                check(kit.describe(twice) === kit.describe(added), `Applying the same layer twice should give the same stack as once; got ${kit.describe(twice)}.`);
+                check(kit.describe(start) === untouched, `apply changed the stack it was given: ${kit.describe(start)}.`);
+            },
+        },
+        {
+            name: "Stack changes: removing, switching off, reordering and keeping some layers",
+            async run() {
+                const Ops = await stackOps();
+                const start = sampleStack();
+                const untouched = kit.describe(start);
+
+                const removed = Ops.remove(start, "a");
+                check(removed.removed && layerIds(removed.stack) === "base,b" && removed.identity === "base", `Removing an overlay gave ${kit.describe(removed)}.`);
+                const removedIdentity = Ops.remove(start, "base");
+                check(layerIds(removedIdentity.stack) === "a,b" && removedIdentity.identity === null, `Removing the identity gave ${kit.describe(removedIdentity)}.`);
+                const removedAgain = Ops.remove(removed, "a");
+                check(!removedAgain.removed && layerIds(removedAgain.stack) === "base,b", `Removing a layer that's already gone should change nothing; got ${kit.describe(removedAgain)}.`);
+
+                const off = Ops.setDisabled(start.stack, "a", true);
+                check(off.changed && off.stack[1].disabled === true, `Switching a layer off gave ${kit.describe(off)}.`);
+                const offAgain = Ops.setDisabled(off.stack, "a", true);
+                check(!offAgain.changed && offAgain.stack[1].disabled === true, `Switching off a layer that's already off should change nothing; got ${kit.describe(offAgain)}.`);
+                const on = Ops.setDisabled(off.stack, "a", false);
+                check(on.changed && on.stack[1].disabled === false, `Switching a layer back on gave ${kit.describe(on)}.`);
+                check(!Ops.setDisabled(start.stack, "missing", true).changed, "Switching off a layer the stack doesn't have should change nothing.");
+
+                const reordered = Ops.reorder(start.stack, ["b", "base", "a"]);
+                check(layerIds(reordered) === "b,base,a", `Reordering gave ${layerIds(reordered)}.`);
+
+                const kept = Ops.keepOnly(start, ["b"]);
+                check(layerIds(kept.stack) === "b" && kept.identity === null && kept.removedIds.join(",") === "base,a", `Keeping one overlay gave ${kit.describe(kept)}.`);
+                const keptIdentity = Ops.keepOnly(start, ["base", "b"]);
+                check(layerIds(keptIdentity.stack) === "base,b" && keptIdentity.identity === "base", `Keeping the identity gave ${kit.describe(keptIdentity)}.`);
+
+                check(kit.describe(start) === untouched, `A change altered the stack it was given: ${kit.describe(start)}.`);
+            },
+        },
+        {
+            name: "Stack changes: setting the values a layer's effects read from game data",
+            async run() {
+                const Ops = await stackOps();
+                const aura = (id, resolvedRadius) => ({ id, type: "visual", sizeMode: "radius", resolvedRadius, resolvedFill: 0.6 });
+                const start = [layer("base"), layer("a", { changes: { effects: [aura("e1", 15), aura("e2", 10)] } })];
+                const untouched = kit.describe(start);
+
+                const set = Ops.setEffectValues(start, "a", { e1: 30 });
+                const effects = set.stack[1].changes.effects;
+                check(set.changed && effects[0].resolvedRadius === 30 && effects[0].resolvedFill === 0.6 && effects[1].resolvedRadius === 10, `Setting one effect's radius gave ${kit.describe(set)}.`);
+
+                const again = Ops.setEffectValues(set.stack, "a", { e1: 30 });
+                check(!again.changed && kit.describe(again.stack) === kit.describe(set.stack), `Setting the same radius again should change nothing; got ${kit.describe(again)}.`);
+                check(!Ops.setEffectValues(start, "missing", { e1: 30 }).changed, "Setting values on a layer the stack doesn't have should change nothing.");
+                check(!Ops.setEffectValues(start, "a", { other: 30 }).changed, "Setting a value for an effect the layer doesn't have should change nothing.");
+                check(kit.describe(start) === untouched, `setEffectValues changed the stack it was given: ${kit.describe(start)}.`);
+            },
+        },
+        {
+            name: "Ring and light switches saved before 5.15 become states when a Visage is loaded",
+            async run(actor) {
+                await setRawLocal(actor, oldSwitchVisages());
+                const loaded = switchStatesById(Data().getLocal(actor).map((visage) => [visage.id, visage]));
+                const expected = {
+                    [SWITCHES_ON_ID]: { ring: "on", light: "on", oldRing: false, oldLight: false },
+                    [SWITCHES_OFF_ID]: { ring: "inherit", light: "inherit", oldRing: false, oldLight: false },
+                };
+                check(kit.describe(loaded) === kit.describe(expected), `Loaded switches should be ${kit.describe(expected)}; got ${kit.describe(loaded)}.`);
+                check(rawLocal(actor)[SWITCHES_ON_ID]?.changes?.ring?.enabled === true, "Loading a Visage shouldn't write to the actor.");
+            },
+        },
+        {
+            name: "Global Visages saved before 5.15 are read with ring and light states",
+            async run() {
+                // Written straight into the world setting, as an older version stored it
+                const key = Data().SETTING_KEY;
+                const all = foundry.utils.deepClone(game.settings.get(MODULE_ID, key) ?? {});
+                all[GLOBAL_TEST_ID] = { id: GLOBAL_TEST_ID, label: "Old Global", mode: "overlay", deleted: false, created: Date.now(), changes: oldSwitches(true) };
+                await game.settings.set(MODULE_ID, key, all);
+
+                const expected = { ring: "on", light: "on", oldRing: false, oldLight: false };
+                const byId = switchStates(Data().getGlobal(GLOBAL_TEST_ID)?.changes);
+                check(kit.describe(byId) === kit.describe(expected), `getGlobal should read ${kit.describe(expected)}; got ${kit.describe(byId)}.`);
+                const listed = switchStates(Data().globals.find((visage) => visage.id === GLOBAL_TEST_ID)?.changes);
+                check(kit.describe(listed) === kit.describe(expected), `The library list should read ${kit.describe(expected)}; got ${kit.describe(listed)}.`);
+                const stored = game.settings.get(MODULE_ID, key)[GLOBAL_TEST_ID]?.changes?.light;
+                check(stored?.active === true, "Reading a global Visage shouldn't change what's stored.");
+            },
+        },
+        {
+            name: "The v5.15 migration saves the ring and light states and removes the old switches",
+            async run(actor) {
+                await setRawLocal(actor, oldSwitchVisages());
+                const { migrateWorldData } = await import(foundry.utils.getRoute(MIGRATION_MODULE_PATH));
+                await migrateWorldData();
+
+                const stored = switchStatesById(Object.entries(rawLocal(actor)));
+                const expected = {
+                    [SWITCHES_ON_ID]: { ring: "on", light: "on", oldRing: false, oldLight: false },
+                    [SWITCHES_OFF_ID]: { ring: "inherit", light: "inherit", oldRing: false, oldLight: false },
+                };
+                check(kit.describe(stored) === kit.describe(expected), `Stored switches should be ${kit.describe(expected)}; got ${kit.describe(stored)}.`);
+                check(rawLocal(actor)[SWITCHES_ON_ID]?.changes?.light?.dim === 10, "The migration should keep the light's settings.");
+
+                await migrateWorldData();
+                const again = switchStatesById(Object.entries(rawLocal(actor)));
+                check(kit.describe(again) === kit.describe(expected), `Running the migration again should change nothing; got ${kit.describe(again)}.`);
+            },
+        },
+        {
+            name: "Layers stored on a token before 5.15 are read with states, without changing what's stored",
+            async run() {
+                const { VisageStack } = await kit.importModuleFile(STACK_MODULE_PATH);
+                const stored = { id: "old", changes: oldSwitches(true) };
+                const untouched = kit.describe(stored);
+
+                const read = VisageStack.normaliseLayer(stored);
+                check(kit.describe(switchStates(read.changes)) === kit.describe({ ring: "on", light: "on", oldRing: false, oldLight: false }), `An old layer should read as on; got ${kit.describe(read.changes)}.`);
+                check(read.changes.ring.colors.ring === "#ff0000" && read.changes.light.dim === 10, "Reading an old layer should keep its settings.");
+                check(kit.describe(stored) === untouched, `Reading changed the stored layer: ${kit.describe(stored)}.`);
+
+                const current = { id: "new", changes: { ring: { state: "off" } } };
+                check(VisageStack.normaliseLayer(current) === current, "A layer already in the current shape should be returned as it is.");
+            },
+        },
+        {
+            name: "The ring and light a Visage writes to a token for each state",
+            async run() {
+                const { VisageDataModel } = await kit.importModuleFile(DATA_MODEL_MODULE_PATH);
+                const on = { state: "on", colors: { ring: "#ff0000", background: null }, subject: { texture: "", scale: 1 }, effects: 2 };
+                const ring = VisageDataModel.tokenRing(on);
+                check(ring?.enabled === true && ring.effects === 2 && !("state" in ring), `A ring switched on should be written with enabled and its settings; got ${kit.describe(ring)}.`);
+                const off = VisageDataModel.tokenRing({ state: "off", colors: { ring: "#ff0000" } });
+                check(off?.enabled === false && !off.subject?.texture && off.colors?.ring == null, `A ring switched off should be Foundry's default ring, disabled; got ${kit.describe(off)}.`);
+                check(VisageDataModel.tokenRing({ state: "inherit" }) === null && VisageDataModel.tokenRing(undefined) === null, "An inherited ring should leave the token's ring alone.");
+
+                const light = VisageDataModel.tokenLight({ state: "on", dim: 10, bright: 5 });
+                check(light?.dim === 10 && !("state" in light), `A light switched on should be written with its settings; got ${kit.describe(light)}.`);
+                const dark = VisageDataModel.tokenLight({ state: "off", dim: 10 });
+                check(dark?.dim === 0 && dark.bright === 0, `A light switched off should give no light; got ${kit.describe(dark)}.`);
+                check(VisageDataModel.tokenLight({ dim: 10 }) === null, "A light without a state should leave the token's light alone.");
             },
         },
     ];

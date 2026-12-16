@@ -157,13 +157,13 @@
 
                             <button data-action="duplicate"><i class="visage-icon copy"></i> {{localize "VISAGE.Actions.Duplicate"}}</button>
                             <button data-action="copyMacro"><i class="visage-icon macro"></i> {{localize "VISAGE.Actions.CopyMacro"}}</button>
+                            <button data-action="exportIndividual"><i class="visage-icon save"></i> {{localize "VISAGE.Actions.Export"}}</button>
                             
                             {{!-- Local-Specific Actions --}}
                             {{#if @root.isLocal}}
                                 {{#if @root.isGM}}
                                     <button data-action="promote" data-visage-id="{{this.id}}"><i class="visage-icon domino"></i> {{localize "VISAGE.Actions.Promote"}}</button>
                                 {{/if}}
-                                <button data-action="exportIndividual"><i class="visage-icon save"></i> {{localize "VISAGE.Actions.Export"}}</button>
                                 <hr>
                                 <button data-action="swapDefault" data-visage-id="{{this.id}}">
                                     <i class="visage-icon sync"></i> {{localize "VISAGE.Actions.MakeDefault"}}
@@ -227,4 +227,4 @@
             </div>
         </div>
     </div>
-</div>
+</div>

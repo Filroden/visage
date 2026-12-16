@@ -18,6 +18,8 @@
  * they only matter to Tokenizer 2 and would make Visage data depend on its internal format.
  */
 
+import { VisageDataModel } from "../data/visage-data-model.js";
+
 const MODULE_ID = "tokenizer-2";
 
 /** Prefix of every key in the result's prototypeToken update. */
@@ -234,20 +236,21 @@ function applyImages(read, changes) {
  * would otherwise win, so the subject is always set. The subject scale and the colours that
  * were chosen are copied; a white colour (left out by Tokenizer 2) keeps the Visage's own.
  *
- * Without the ring: a Visage whose ring is switched on would keep showing the ring and its old
- * subject over the new image, so the ring is switched off. Its settings are kept, as with the
- * editor's own ring switch. Tokenizer 2 does the same when it saves to a placed token.
+ * Without the ring: the ring is switched off, as Tokenizer 2 does when it saves to a placed token.
+ * Leaving it switched on would show its old subject over the new image, and inheriting it would
+ * show the token's own ring, whose subject texture (if it has one) also covers the new image.
+ * Its settings are kept, as when the ring is switched off in the editor.
  *
  * @param {object} read
  * @param {object} ringData
  */
 function applyRing(read, ringData) {
     if (!read.ring) {
-        ringData.enabled = false;
+        ringData.state = VisageDataModel.SWITCH.OFF;
         return;
     }
 
-    ringData.enabled = true;
+    ringData.state = VisageDataModel.SWITCH.ON;
     ringData.subject = { ...ringData.subject, texture: read.tokenPath, scale: read.ring.subjectScale };
     ringData.colors = {
         ...ringData.colors,

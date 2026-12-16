@@ -10,6 +10,8 @@ import { VisageSystems } from "../integrations/visage-systems.js";
 import { MODULE_ID } from "./visage-constants.js";
 import { VisageDAT } from "../integrations/visage-dat.js";
 import { VisageRMU } from "../integrations/visage-rmu.js";
+import { VisageStack } from "./visage-stack.js";
+import { VisageDataModel } from "../data/visage-data-model.js";
 
 /**
  * The VisageComposer class handles the mathematical composition of token data.
@@ -19,33 +21,36 @@ import { VisageRMU } from "../integrations/visage-rmu.js";
 export class VisageComposer {
     /**
      * Composes the final appearance of a token by layering the active stack on top of its base state.
-     * @param {Token} token - The target token object (canvas placeable).
+     * Works from the token's document alone, so a GM's client can compose a token on a scene it
+     * isn't viewing (the stack writer does this for players' changes).
+     * @param {Token|TokenDocument} tokenOrDoc - The token (canvas placeable) or its document.
      * @param {Array<Object>|null} [stackOverride=null] - An optional stack of layers to use.
      * @param {Object|null} [baseOverride=null] - An optional base state snapshot to use.
      * @returns {Promise<void>}
      */
-    static async compose(token, stackOverride = null, baseOverride = null) {
-        if (!token) return;
+    static async compose(tokenOrDoc, stackOverride = null, baseOverride = null) {
+        const tokenDoc = tokenOrDoc instanceof foundry.abstract.Document ? tokenOrDoc : tokenOrDoc?.document;
+        if (!tokenDoc) return;
 
         // 1. Retrieve Context & Base State
-        const allFlags = token.document.flags[MODULE_ID] || {};
-        const currentStack = stackOverride ?? (allFlags.activeStack || allFlags.stack || []);
+        const allFlags = tokenDoc.flags[MODULE_ID] || {};
+        const currentStack = stackOverride ?? VisageStack.read(tokenDoc);
 
         if (currentStack.length === 0 && !baseOverride) {
-            return this.revertToDefault(token.document);
+            return this.revertToDefault(tokenDoc);
         }
 
         let base = baseOverride ?? allFlags.originalState;
 
         if (!base) {
-            base = VisageUtilities.extractVisualState(token.document);
+            base = VisageUtilities.extractVisualState(tokenDoc);
 
             // Explicitly snapshot PF2E linkage flags so they can be perfectly restored
             if (game.system.id === "pf2e") {
                 base.flags = base.flags || {};
                 base.flags.pf2e = {
-                    linkToActorSize: token.document.getFlag("pf2e", "linkToActorSize"),
-                    autoscale: token.document.getFlag("pf2e", "autoscale"),
+                    linkToActorSize: tokenDoc.getFlag("pf2e", "linkToActorSize"),
+                    autoscale: tokenDoc.getFlag("pf2e", "autoscale"),
                 };
             }
         }
@@ -55,7 +60,7 @@ export class VisageComposer {
 
         // 3. Reconstruct Final Data
         const finalData = this._reconstructFinalData(state);
-        VisageSystems.process(finalData, base, { scaleX: finalData.texture.scaleX, scaleY: finalData.texture.scaleY, tokenDoc: token.document });
+        VisageSystems.process(finalData, base, { scaleX: finalData.texture.scaleX, scaleY: finalData.texture.scaleY, tokenDoc });
 
         // 4. Build Atomic Update Payload
         const updateData = {
@@ -69,11 +74,11 @@ export class VisageComposer {
         if (finalData.light) updateData.light = finalData.light;
 
         // Dylan's Automated Tokens compatibility
-        const datPayload = VisageDAT.getUpdatePayload(token.document, state.finalData?.flags?.["dylans-animated-tokens"]);
+        const datPayload = VisageDAT.getUpdatePayload(tokenDoc, state.finalData?.flags?.["dylans-animated-tokens"]);
         Object.assign(updateData, datPayload);
 
         // RMU Lighting compatibility
-        const rmuPayload = VisageRMU.getUpdatePayload(token.document, state.finalData?.flags?.["rmu-lighting-vision"]);
+        const rmuPayload = VisageRMU.getUpdatePayload(tokenDoc, state.finalData?.flags?.["rmu-lighting-vision"]);
         Object.assign(updateData, rmuPayload);
 
         // Actively calculate and enforce DAT anchors
@@ -98,7 +103,7 @@ export class VisageComposer {
         }
 
         // 5. Execute Native Update
-        await token.document.update(updateData, {
+        await tokenDoc.update(updateData, {
             visageUpdate: true,
             scenescape: true,
             animate: finalData.animateTransition ?? true,
@@ -160,8 +165,12 @@ export class VisageComposer {
             animateTransition: c.animateTransition ?? state.finalData.animateTransition,
         });
 
-        if (c.ring?.enabled) state.finalData.ring = c.ring;
-        if (c.light?.active) state.finalData.light = c.light;
+        // A layer replaces the ring and light (ON) or removes them (OFF), with all their settings;
+        // one that inherits (null) leaves what the layers beneath composed
+        const ring = VisageDataModel.tokenRing(c.ring);
+        if (ring) state.finalData.ring = ring;
+        const light = VisageDataModel.tokenLight(c.light);
+        if (light) state.finalData.light = light;
 
         this._applyThirdPartyFlags(state, c, mode);
     }
@@ -176,16 +185,18 @@ export class VisageComposer {
             state.finalData.flags["dylans-animated-tokens"] = datFlag;
         }
 
-        if (!rmuFlag) {
-            if (mode === "identity") {
-                delete state.finalData.flags["rmu-lighting-vision"];
-            } else if (c.light?.active) {
-                // Overlay is asserting a native light without RMU properties.
-                // Suppress the base token's RMU flags AND inject the bypass flag.
-                state.finalData.flags["rmu-lighting-vision"] = { isVisageOverride: true, baseIllumination: "-1", isMagical: false, isUtter: false, isConstant: false };
-            }
-        } else {
+        const lightState = c.light?.state;
+        const { ON, OFF } = VisageDataModel.SWITCH;
+
+        // A light switched off has no RMU light either, whatever RMU settings the layer kept
+        if (rmuFlag && lightState !== OFF) {
             state.finalData.flags["rmu-lighting-vision"] = rmuFlag;
+        } else if (mode === "identity") {
+            delete state.finalData.flags["rmu-lighting-vision"];
+        } else if (lightState === ON || lightState === OFF) {
+            // An overlay setting a native light without RMU properties, or switching the light
+            // off: suppress the base token's RMU flags and inject the bypass flag
+            state.finalData.flags["rmu-lighting-vision"] = { isVisageOverride: true, baseIllumination: "-1", isMagical: false, isUtter: false, isConstant: false };
         }
     }
 
@@ -355,43 +366,5 @@ export class VisageComposer {
             width: width ?? originalState?.width ?? 1,
             height: height ?? originalState?.height ?? 1,
         };
-    }
-
-    /**
-     * Analyzes the active stack and returns an array of property paths
-     * that are currently being actively overridden by Visage layers.
-     * @param {Array<Object>} stack - The active Visage stack.
-     * @returns {Array<string>} List of flattened property keys.
-     */
-    static getOverriddenKeys(stack) {
-        const keys = new Set();
-        for (const layer of stack) {
-            if (layer.disabled) continue;
-            const c = layer.changes || {};
-
-            if (c.texture?.src != null) keys.add("texture.src");
-            if (c.texture?.anchorX != null) keys.add("texture.anchorX");
-            if (c.texture?.anchorY != null) keys.add("texture.anchorY");
-            if (c.texture?.fit != null) keys.add("texture.fit");
-
-            // If scale is explicitly controlled, claim the axis properties
-            if (c.scale != null) {
-                keys.add("texture.scaleX");
-                keys.add("texture.scaleY");
-            }
-            if (c.mirrorX != null) keys.add("texture.scaleX");
-            if (c.mirrorY != null) keys.add("texture.scaleY");
-
-            if (c.disposition != null) keys.add("disposition");
-            if (c.name != null) keys.add("name");
-            if (c.width != null) keys.add("width");
-            if (c.height != null) keys.add("height");
-            if (c.depth != null) keys.add("depth");
-            if (c.alpha != null) keys.add("alpha");
-            if (c.lockRotation != null) keys.add("lockRotation");
-            if (c.ring?.enabled) keys.add("ring");
-            if (c.light?.active) keys.add("light");
-        }
-        return Array.from(keys);
     }
 }

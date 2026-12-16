@@ -50,6 +50,17 @@ const LAYERS = Object.freeze({ TOKEN: "token", RING: "ring", LIGHT: "light", EFF
 /** Effect types whose playback can loop. */
 const LOOPABLE_EFFECT_TYPES = new Set(["visual", "audio"]);
 
+/**
+ * The choices for what a Visage does to the token's Dynamic Ring or Light Source, in the order
+ * the settings panel shows them, with the note shown under the choice (none for On, whose
+ * settings are what the panel shows).
+ */
+const SWITCH_CHOICES = Object.freeze([
+    { value: VisageDataModel.SWITCH.INHERIT, label: "VISAGE.Editor.Switch.Inherit", hint: "VISAGE.Editor.Switch.InheritHint", note: "VISAGE.Editor.Switch.InheritNote" },
+    { value: VisageDataModel.SWITCH.ON, label: "VISAGE.Editor.Switch.On", hint: "VISAGE.Editor.Switch.OnHint", note: null },
+    { value: VisageDataModel.SWITCH.OFF, label: "VISAGE.Editor.Switch.Off", hint: "VISAGE.Editor.Switch.OffHint", note: "VISAGE.Editor.Switch.OffNote" },
+]);
+
 /** Icon class for each effect type in the Layers list and the settings header. */
 const EFFECT_ICONS = Object.freeze({
     visual: "visage-icon visual",
@@ -76,9 +87,12 @@ const SELECTION_REFRESH_DEBOUNCE_MS = 50;
 
 /**
  * Automation condition fields whose change has to re-render the editor: they change which other
- * fields the condition's sentence needs. Condition fields are named condition.<id>.<field>.
+ * fields the condition's sentence needs. Condition fields are named condition.<id>.<field>, and a
+ * status condition's test fields condition.<id>.test.<field>. A field whose name can't say this
+ * (a status condition's "applied" choice shares its name with an attribute's operator) carries
+ * the data-visage-rerender attribute instead.
  */
-const RERENDER_CONDITION_FIELD = /^condition\.[^.]+\.(eventId|dataType|mode)$/;
+const RERENDER_CONDITION_FIELD = /^condition\.[^.]+\.(?:test\.)?(eventId|dataType|mode)$/;
 
 /** Prefix of every automation condition field name. */
 const CONDITION_FIELD_PREFIX = "condition.";
@@ -86,9 +100,27 @@ const CONDITION_FIELD_PREFIX = "condition.";
 /** Prefix the condition sync helpers expect, inherited from the single-condition inspector. */
 const CONDITION_SYNC_PREFIX = "inspector.";
 
+/** Prefix of a status condition's test fields, as the condition sync helpers receive them. */
+const CONDITION_TEST_SYNC_PREFIX = `${CONDITION_SYNC_PREFIX}test.`;
+
+/**
+ * The text fields of a value comparison (an attribute condition, or a status condition's test),
+ * copied from the form as they are. The compared value is cast separately, by data type.
+ */
+const VALUE_COMPARISON_FIELDS = Object.freeze(["path", "dataType", "operator", "mode", "denominatorPath"]);
+
+/**
+ * A new test on a status condition's Active Effect: a number compared as a value, ready for a
+ * path to be filled in. Without a path the test is ignored, so adding one changes nothing yet.
+ */
+function defaultConditionTest() {
+    return { path: "", dataType: "number", operator: "gte", value: 1, mode: "absolute", denominatorPath: "" };
+}
+
 /** Light settings for a Visage that does not change the light (also what clearing it restores). */
 function defaultLightData() {
     return {
+        state: VisageDataModel.SWITCH.INHERIT,
         dim: 0,
         bright: 0,
         color: "#ffffff",
@@ -103,7 +135,7 @@ function defaultLightData() {
 /** Dynamic Ring settings for a Visage that does not change the ring. */
 function defaultRingData() {
     return {
-        enabled: false,
+        state: VisageDataModel.SWITCH.INHERIT,
         colors: { ring: null, background: null },
         subject: { texture: "", scale: 1 },
         effects: 0,
@@ -222,15 +254,17 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             toggleLoop: VisageEditor.prototype._onToggleLoop,
             replayPreview: VisageEditor.prototype._onReplayPreview,
             openSequencerDatabase: VisageEditor.prototype._onOpenSequencerDatabase,
-            toggleLight: VisageEditor.prototype._onToggleLight,
+            setSwitchState: VisageEditor.prototype._onSetSwitchState,
             editLight: VisageEditor.prototype._onEditLight,
-            toggleRing: VisageEditor.prototype._onToggleRing,
             editRing: VisageEditor.prototype._onEditRing,
             toggleAutomation: VisageEditor.prototype._onToggleAutomation,
             toggleLogic: VisageEditor.prototype._onToggleLogic,
             addCondition: VisageEditor.prototype._onAddCondition,
             deleteCondition: VisageEditor.prototype._onDeleteCondition,
             openAttributePicker: VisageEditor.prototype._onOpenAttributePicker,
+            openEffectTestPicker: VisageEditor.prototype._onOpenEffectTestPicker,
+            addConditionTest: VisageEditor.prototype._onAddConditionTest,
+            removeConditionTest: VisageEditor.prototype._onRemoveConditionTest,
             measureArt: VisageEditor.prototype._onMeasureArt,
             toggleCondition: VisageEditor.prototype._onToggleCondition,
             openTimeline: VisageEditor.prototype._onOpenTimeline,
@@ -298,6 +332,26 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         if (!this.rendered) return;
         this._refreshCopyButtons();
         this._refreshRadiusSample();
+        this._refreshStatusOptions();
+    }
+
+    /**
+     * Rebuilds the status lists of the automation's status conditions in place when the canvas
+     * selection changes, so a global Visage offers the Active Effects of the token just selected
+     * (see _getStatusEffectOptions). Rebuilt in place rather than by a re-render, so a field being
+     * typed in keeps its focus. Each list keeps the value it shows, even one the new selection
+     * doesn't have.
+     * @private
+     */
+    _refreshStatusOptions() {
+        for (const select of this.element.querySelectorAll(".visage-condition-card select[name$='.statusId']")) {
+            const current = select.value;
+            // The first option is "Custom or None", which isn't one of the listed statuses
+            const noneOption = select.options[0];
+            const options = this._getStatusEffectOptions([current]).map(({ value, label }) => new Option(label, value, false, value === current));
+            select.replaceChildren(noneOption, ...options);
+            select.value = current;
+        }
     }
 
     /**
@@ -358,7 +412,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
         // 2. Build Transformations
         let rawImg = data.changes?.texture?.src || "";
-        const context = await VisageData.buildPresentationContext(data, { isActive: false });
+        const context = await this._presentationContext(data, { isActive: false });
         const inspectorData = this._buildInspectorContext();
         const stageData = this._buildStagePreviewContext(data.changes || {}, context);
 
@@ -402,22 +456,23 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             portrait: prep(c.portrait, ""),
             light: {
                 ...this._lightData,
+                ...this._switchRowContext(this._lightData),
                 localizedAnimation: this._getLocalizedLightAnim(),
             },
             lightAnimationOptions: this._getLightAnimationOptions(),
             ring: {
                 ...this._ringData,
                 ...VisageData.prepareRingContext(this._ringData),
-                active: this._ringData.enabled,
+                ...this._switchRowContext(this._ringData),
             },
             ringSubjectTexture: {
-                active: this._ringData.enabled && !!this._ringData.subject?.texture,
+                active: this._ringOn && !!this._ringData.subject?.texture,
             },
             inspector: inspectorData,
             automation: this._automationData,
             automationConditions: this._buildConditionsContext(),
             automationSummary: VisageAutomationText.describe(this._automationData),
-            statusEffects: this._getStatusEffectOptions(),
+            statusEffects: this._getStatusEffectOptions(this._savedStatusIds()),
             weatherEffects: this._getWeatherOptions(),
             scale: {
                 value: Math.round((c.scale ?? 1) * 100),
@@ -626,7 +681,8 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         // Some fields change which form fields or layer rows exist (an automation condition's
         // type, or which side of the token an effect is drawn), so the editor re-renders
         const name = event.target.name ?? "";
-        if (RERENDER_FIELDS.has(name) || RERENDER_CONDITION_FIELD.test(name)) {
+        const changesFields = RERENDER_FIELDS.has(name) || RERENDER_CONDITION_FIELD.test(name) || event.target.dataset?.visageRerender !== undefined;
+        if (changesFields) {
             this.render();
             return;
         }
@@ -668,8 +724,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
         // Light Data Sync
         if (this._lightData === null) {
-            const defaultLight = defaultLightData();
-            this._lightData = c.light ? { active: !!this.visageId, ...defaultLight, ...c.light } : { active: false, ...defaultLight };
+            this._lightData = { ...defaultLightData(), ...c.light };
         }
 
         // Dynamic Ring Sync
@@ -680,7 +735,6 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
                       inplace: false,
                   })
                 : defaults;
-            if (c.ring) this._ringData.enabled = !!c.ring.enabled;
         }
 
         // RMU Lighting Sync
@@ -775,13 +829,24 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
      * @private
      */
     _radiusSample() {
-        const actor = canvas.tokens?.controlled?.[0]?.actor ?? this.actor ?? null;
+        const actor = this._sampleActor();
         if (!actor) return null;
         for (const condition of this._statusConditions()) {
             const effects = VisageDataPaths.matchingEffects(actor, condition);
             if (effects.length > 0) return { actor, effects };
         }
         return { actor, effects: [] };
+    }
+
+    /**
+     * The actor the editor checks paths against: the selected token's, otherwise the Visage's own
+     * (none for a global Visage with nothing selected). The selected token comes first because it
+     * is the one the user is looking at, with the Active Effects it has right now.
+     * @returns {Actor|null}
+     * @private
+     */
+    _sampleActor() {
+        return canvas.tokens?.controlled?.[0]?.actor ?? this.actor ?? null;
     }
 
     /**
@@ -919,15 +984,65 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 
     /**
-     * The file a radius effect previews: the one the sample token would be given (see
-     * VisageArtFit.pickFile), so a database path naming several files shows the same one the
-     * canvas would. Without a selected token, the editor's own token stands in (none for a global
-     * Visage, which still picks consistently). Null when Visage can't pick the file.
+     * The file a visual effect previews. A path naming several files (a database path, or a file
+     * pattern) gets a new pick each time the effect is applied, so the preview can't show the file
+     * the canvas will play; it picks one of its own, kept per effect and path while the editor is
+     * open (or until the preview is replayed, see _onReplayPreview), so the preview and the art fit line
+     * don't change file on every redraw.
+     *
+     * A database or file path is picked here (see VisageArtFit.pickFile). A file pattern is looked
+     * up on the server, which takes a moment, so it is picked before the preview is built (see
+     * _pickPatternFiles) and is null until then. Null too when the path names no file Visage can
+     * pick.
      * @private
      */
-    _previewArtFile(effect) {
-        const tokenId = canvas.tokens?.controlled?.[0]?.id ?? this.tokenId;
-        return VisageArtFit.pickFile(effect.path, VisageArtFit.seed(tokenId, this.visageId, effect.id));
+    _previewFile(effect) {
+        this._previewPicks ??= new Map();
+        const kept = this._previewPicks.get(effect.id);
+        if (kept?.path === effect.path) return kept.file;
+        if (VisageArtFit.isFilePattern(effect.path)) return null;
+
+        const file = VisageArtFit.pickFile(effect.path);
+        this._previewPicks.set(effect.id, { path: effect.path, file });
+        return file;
+    }
+
+    /**
+     * Picks a file for each visual effect whose path is a file pattern and has no pick yet (see
+     * _previewFile), with the wildcard lookup the token's own image uses.
+     * @param {Object[]} effects - The visual effects being previewed.
+     * @private
+     */
+    async _pickPatternFiles(effects) {
+        this._previewPicks ??= new Map();
+        for (const effect of effects) {
+            if (!VisageArtFit.isFilePattern(effect.path) || this._previewPicks.get(effect.id)?.path === effect.path) continue;
+            const file = await VisageUtilities.resolvePath(effect.path);
+            this._previewPicks.set(effect.id, { path: effect.path, file: file || null });
+        }
+    }
+
+    /**
+     * The file an image path previews: the token image, the portrait or the ring's subject. A file
+     * pattern (a wildcard) is looked up on the server and the pick is kept per path, so the
+     * preview doesn't show a different image on every redraw (see _onReplayPreview for a new
+     * pick). As on the canvas, where the pick is made when the Visage is applied and kept until it
+     * is applied again. Any other path is returned as it is.
+     * @param {string} path
+     * @returns {Promise<string|null>}
+     * @private
+     */
+    _previewImage(path) {
+        if (!VisageArtFit.isFilePattern(path)) return VisageUtilities.resolvePath(path);
+        this._imagePicks ??= new Map();
+        // The promise is kept, so redraws asking at the same moment share one lookup
+        if (!this._imagePicks.has(path)) this._imagePicks.set(path, VisageUtilities.resolvePath(path));
+        return this._imagePicks.get(path);
+    }
+
+    /** Builds the presentation context with the preview's kept image picks (see _previewImage). @private */
+    _presentationContext(data, options = {}) {
+        return VisageData.buildPresentationContext(data, { ...options, resolvePath: (path) => this._previewImage(path) });
     }
 
     /**
@@ -936,8 +1051,9 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
      * @private
      */
     _previewArtFill(effect) {
-        if (effect.fitArt === false) return 1;
-        const file = this._previewArtFile(effect);
+        // A file pattern's art isn't fitted on the canvas (see Visage._fitRadiusArt), so not here either
+        if (effect.fitArt === false || VisageArtFit.isFilePattern(effect.path)) return 1;
+        const file = this._previewFile(effect);
         const { fill } = file ? VisageArtFit.peek(file) : { fill: null };
         return fill > 0 ? fill : 1;
     }
@@ -955,7 +1071,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         const t = (key, data) => (data ? game.i18n.format(`VISAGE.Editor.Effects.ArtFit.${key}`, data) : game.i18n.localize(`VISAGE.Editor.Effects.ArtFit.${key}`));
 
         if (VisageArtFit.isFilePattern(effect.path)) return { state: "warning", icon: "warning", text: t("FilePattern") };
-        const file = this._previewArtFile(effect);
+        const file = this._previewFile(effect);
         if (!file) return null;
 
         const { measured, fill } = VisageArtFit.peek(file);
@@ -1010,7 +1126,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
      */
     _onMeasureArt() {
         const effect = this._effects?.find((e) => e.id === this._activeEffectId);
-        const file = effect ? this._previewArtFile(effect) : null;
+        const file = effect ? this._previewFile(effect) : null;
         if (!file) return;
         VisageArtFit.forget(file);
         this._refreshArtFit();
@@ -1032,10 +1148,10 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
      */
     _buildSettingsHeaderContext(effect) {
         if (this._editingRing) {
-            return { icon: "visage-icon ring", title: game.i18n.localize("VISAGE.Editor.Tabs.Ring"), isOff: !this._ringData.enabled };
+            return { icon: "visage-icon ring", title: game.i18n.localize("VISAGE.Editor.Tabs.Ring"), switch: this._switchChoicesContext(LAYERS.RING, this._ringData) };
         }
         if (this._editingLight) {
-            return { icon: "visage-icon light", title: game.i18n.localize("VISAGE.Editor.Light.Title"), isOff: !this._lightData.active };
+            return { icon: "visage-icon light", title: game.i18n.localize("VISAGE.Editor.Light.Title"), switch: this._switchChoicesContext(LAYERS.LIGHT, this._lightData) };
         }
         if (!effect) return {};
 
@@ -1051,7 +1167,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     _buildInspectorContext() {
         const inspectorData = {
             // Enables the timeline button: there is something with timing to show
-            hasEffects: this._effects.length > 0 || this._lightData.active || this._ringData.enabled,
+            hasEffects: this._effects.length > 0 || this._lightOn || this._ringOn,
             type: null,
         };
 
@@ -1154,7 +1270,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             flipX: context.isFlippedX,
             flipY: context.isFlippedY,
             alpha: c.alpha ?? 1,
-            hasLight: this._lightData.active,
+            hasLight: this._lightOn,
             lightColor: this._lightData.color,
             lightAlpha: this._lightData.alpha ?? 0.5,
             lightDim: this._lightData.dim,
@@ -1202,7 +1318,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         // RMU Lighting Preservation
         if (VisageRMU.isActive && this._rmuData) {
             // ONLY inject RMU flags if the Visage is actively asserting a Light override
-            if (this._lightData.active) {
+            if (this._lightOn) {
                 const isRmuEmpty = this._rmuData.baseIllumination === "-1" && !this._rmuData.isMagical && !this._rmuData.isUtter && !this._rmuData.isConstant;
 
                 if (isRmuEmpty) {
@@ -1503,25 +1619,49 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
     /** @private */
     _syncAttributeCondition(cond, formData) {
-        if (formData["inspector.path"] !== undefined) cond.path = formData["inspector.path"];
-        if (formData["inspector.dataType"] !== undefined) cond.dataType = formData["inspector.dataType"];
-        if (formData["inspector.operator"] !== undefined) cond.operator = formData["inspector.operator"];
-        if (formData["inspector.mode"] !== undefined) cond.mode = formData["inspector.mode"];
-        if (formData["inspector.denominatorPath"] !== undefined) cond.denominatorPath = formData["inspector.denominatorPath"];
+        this._syncValueComparison(cond, formData, CONDITION_SYNC_PREFIX);
+    }
 
-        const rawValue = formData["inspector.value"];
-        if (rawValue !== undefined && rawValue !== "") {
-            // Because this is a DataField ("Any" type), we must manually cast it
-            // based on the selected dataType so the watcher logic works perfectly.
-            if (cond.dataType === "boolean") {
-                cond.value = rawValue === "true";
-            } else if (cond.dataType === "number") {
-                const num = Number(rawValue);
-                if (!Number.isNaN(num)) cond.value = num;
-            } else {
-                cond.value = rawValue;
-            }
+    /**
+     * Copies a value comparison's fields from the form onto its target: an attribute condition
+     * itself, or a status condition's test. The fields share their names in both, under a
+     * different prefix. A field missing from the form (one the sentence doesn't show for the
+     * current data type or mode) keeps its value.
+     *
+     * @param {object} target - The condition, or the condition's test.
+     * @param {object} formData - The condition's fields, as _extractConditionFields gives them.
+     * @param {string} prefix - The prefix of the comparison's fields in formData.
+     * @private
+     */
+    _syncValueComparison(target, formData, prefix) {
+        for (const field of VALUE_COMPARISON_FIELDS) {
+            const value = formData[`${prefix}${field}`];
+            if (value !== undefined) target[field] = value;
         }
+
+        // The data type is copied first, so the value is cast to the type just chosen
+        const value = this._castComparisonValue(formData[`${prefix}value`], target.dataType);
+        if (value !== undefined) target.value = value;
+    }
+
+    /**
+     * A compared value from the form, as the type the comparison reads. The value is stored in a
+     * DataField (any type), so it has to be cast here for the automation to compare like with
+     * like: a form always gives text.
+     *
+     * @param {string|undefined} rawValue - The form's value.
+     * @param {string} dataType - "number", "string" or "boolean".
+     * @returns {number|string|boolean|undefined} The cast value, or undefined to keep the stored
+     *   one (no value in the form, an empty field, or text that isn't a number).
+     * @private
+     */
+    _castComparisonValue(rawValue, dataType) {
+        if (rawValue === undefined || rawValue === "") return undefined;
+        if (dataType === "boolean") return rawValue === "true";
+        if (dataType !== "number") return rawValue;
+
+        const num = Number(rawValue);
+        return Number.isNaN(num) ? undefined : num;
     }
 
     /** @private */
@@ -1529,6 +1669,12 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         if (formData["inspector.statusId"] !== undefined) cond.statusId = formData["inspector.statusId"];
         if (formData["inspector.customStatus"] !== undefined) cond.customStatus = formData["inspector.customStatus"];
         if (formData["inspector.operator"] !== undefined) cond.operator = formData["inspector.operator"];
+
+        // A test is kept while the condition is set to "not applied", but hidden (the card only
+        // shows it for "applied") and ignored by the automation and the summary, as there is no
+        // Active Effect to read. Switching back to "applied" brings it back as it was. Its fields
+        // aren't in the form while hidden, so this sync leaves it untouched then.
+        if (cond.test) this._syncValueComparison(cond.test, formData, CONDITION_TEST_SYNC_PREFIX);
     }
 
     /** @private */
@@ -1671,7 +1817,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         this._mediaController?.stopAll();
         this._effects = [];
         this._ringData = defaultRingData();
-        this._lightData = { active: false, ...defaultLightData() };
+        this._lightData = defaultLightData();
         this._rmuData = defaultRmuData();
         this._editingRing = false;
         this._editingLight = false;
@@ -1700,7 +1846,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         if (layer === LAYERS.RING) {
             this._ringData = defaultRingData();
         } else if (layer === LAYERS.LIGHT) {
-            this._lightData = { active: false, ...defaultLightData() };
+            this._lightData = defaultLightData();
             this._rmuData = defaultRmuData();
         } else {
             VisageTokenCopy.clearAppearance(data.changes, target.dataset.section || null);
@@ -1928,23 +2074,59 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
     // -- Sub-Editors --
     /**
-     * Switches the Dynamic Ring on or off. The ring always exists as a layer, so switching it off
-     * keeps its settings and leaves it selectable.
+     * The state of the Dynamic Ring or Light Source as its row in the layers list shows it:
+     * `active` when switched on, `isOff` when switched off, `isInherited` otherwise.
+     * @param {Object} data - The editor's ring or light data.
+     * @returns {{active: boolean, isOff: boolean, isInherited: boolean}}
      */
-    _onToggleRing() {
-        if (!this._ringData) return;
-        this._ringData.enabled = !this._ringData.enabled;
-        this._markDirty();
-        this.render();
+    _switchRowContext(data) {
+        const { ON, OFF } = VisageDataModel.SWITCH;
+        const active = data?.state === ON;
+        const isOff = data?.state === OFF;
+        return { active, isOff, isInherited: !active && !isOff };
+    }
+
+    /**
+     * The choices in the settings panel for the Dynamic Ring or Light Source, with the current
+     * one marked (`isCurrent`, not `selected`, which Handlebars would take for a helper), and the
+     * note for it.
+     * @param {string} layer - LAYERS.RING or LAYERS.LIGHT.
+     * @param {Object} data - The editor's ring or light data.
+     * @returns {{layer: string, choices: Object[], note: string|null}}
+     */
+    _switchChoicesContext(layer, data) {
+        const current = SWITCH_CHOICES.find((choice) => choice.value === data?.state) ?? SWITCH_CHOICES[0];
+        return {
+            layer,
+            choices: SWITCH_CHOICES.map((choice) => ({ ...choice, isCurrent: choice === current })),
+            note: current.note,
+        };
+    }
+
+    /** Whether the Visage switches the Dynamic Ring on. */
+    get _ringOn() {
+        return this._ringData?.state === VisageDataModel.SWITCH.ON;
+    }
+
+    /** Whether the Visage switches the Light Source on. */
+    get _lightOn() {
+        return this._lightData?.state === VisageDataModel.SWITCH.ON;
     }
 
     _onEditRing() {
         this._selectLayer(LAYERS.RING);
     }
 
-    _onToggleLight() {
-        if (!this._lightData) return;
-        this._lightData.active = !this._lightData.active;
+    /**
+     * Sets what the Visage does to the token's Dynamic Ring or Light Source (the button's
+     * data-layer): inherit it, switch it on with the panel's settings, or switch it off. The
+     * settings are kept whichever is chosen, so choosing On again brings them back.
+     */
+    _onSetSwitchState(_event, target) {
+        const data = { [LAYERS.RING]: this._ringData, [LAYERS.LIGHT]: this._lightData }[target.dataset.layer];
+        const state = target.dataset.state;
+        if (!data || !Object.values(VisageDataModel.SWITCH).includes(state) || data.state === state) return;
+        data.state = state;
         this._markDirty();
         this._updatePreview();
         this.render();
@@ -2149,15 +2331,47 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             valueType: target.dataset.valueType,
             preferredEffects: sample?.effects ?? [],
             hasStatusCondition: this._statusConditions().length > 0,
-            onSelect: (path) => {
-                const pathInput = this.element.querySelector(`input[name="${targetInputName}"]`);
-                if (pathInput) {
-                    pathInput.value = path;
-                    pathInput.dispatchEvent(new Event("input", { bubbles: true }));
-                    pathInput.dispatchEvent(new Event("change", { bubbles: true }));
-                }
-            },
+            onSelect: (path) => this._fillPathField(targetInputName, path),
         }).render(true);
+    }
+
+    /**
+     * Opens the attribute picker for a status condition's test (its path or its "of" path, named
+     * by the button's data-target). It browses the Active Effects of the selected token's actor
+     * (otherwise the Visage's own, or a stand-in, see _attributeReferenceActor), with the ones
+     * this condition matches first, and fills in a bare path: the test is always read inside the
+     * Active Effect the condition matched.
+     */
+    _onOpenEffectTestPicker(event, target) {
+        const condition = this._conditionFor(target);
+        if (!condition) return;
+        const actor = this._sampleActor() ?? this._attributeReferenceActor();
+        if (!actor) return;
+
+        new VisageAttributePicker({
+            actor,
+            isLocal: this.isLocal,
+            matchedEffectTest: true,
+            // Matched by status alone: the effects that fail the test are the ones worth browsing too
+            preferredEffects: VisageDataPaths.matchingEffects(actor, condition),
+            onSelect: (path) => this._fillPathField(target.dataset.target, path),
+        }).render(true);
+    }
+
+    /**
+     * Puts a path chosen in the attribute picker into its field, and tells the form it changed,
+     * so the preview and the automation sentence follow as if it had been typed.
+     *
+     * @param {string} fieldName - The field's name.
+     * @param {string} path - The chosen path.
+     * @private
+     */
+    _fillPathField(fieldName, path) {
+        const pathInput = this.element.querySelector(`input[name="${fieldName}"]`);
+        if (!pathInput) return;
+        pathInput.value = path;
+        pathInput.dispatchEvent(new Event("input", { bubbles: true }));
+        pathInput.dispatchEvent(new Event("change", { bubbles: true }));
     }
 
     /**
@@ -2189,6 +2403,38 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             this._markDirty();
             this.render();
         }
+    }
+
+    /**
+     * Adds a test on the matched Active Effect to a status condition (see defaultConditionTest).
+     * Re-renders, as the test brings its own fields.
+     */
+    _onAddConditionTest(event, target) {
+        const condition = this._conditionFor(target);
+        if (condition?.type !== "status") return;
+        condition.test = defaultConditionTest();
+        this._markDirty();
+        this.render();
+    }
+
+    /** Removes a status condition's test, so the condition is met whenever the status is applied. */
+    _onRemoveConditionTest(event, target) {
+        const condition = this._conditionFor(target);
+        if (!condition) return;
+        condition.test = null;
+        this._markDirty();
+        this.render();
+    }
+
+    /**
+     * The automation condition whose card holds an element.
+     * @param {HTMLElement} element - An element inside a condition card.
+     * @returns {object|undefined}
+     * @private
+     */
+    _conditionFor(element) {
+        const id = element.closest("[data-condition-id]")?.dataset.conditionId;
+        return this._automationData.conditions.find((c) => c.id === id);
     }
 
     // -- Effects & Audio --
@@ -2440,8 +2686,17 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         this.render();
     }
 
+    /**
+     * Plays the preview again from the start, with a new pick for everything that picks from
+     * several files: effects (see _previewFile), sounds (which pick as they restart, see
+     * VisageMediaController.syncAudio), and the token image, portrait and ring subject wildcards
+     * (see _previewImage). Between replays the preview keeps its picks, so nothing changes file
+     * while the Visage is being edited.
+     */
     _onReplayPreview(event, target) {
         target.querySelector("i")?.animate([{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], { duration: 500 });
+        this._previewPicks?.clear();
+        this._imagePicks?.clear();
         this._mediaController.stopAll();
         this._updatePreview();
     }
@@ -2472,7 +2727,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         this._injectPreviewHTML(html, previewData.imgTransform, previewData.ringTransform, previewData.originStyle, changes);
 
         // 4. Update UI Badges & Audio
-        const context = await VisageData.buildPresentationContext({ changes });
+        const context = await this._presentationContext({ changes });
         this._updateUIBadges(context.meta, changes);
         this._mediaController.syncAudio(this._effects || [], this.rendered);
 
@@ -2508,7 +2763,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         if (!changes.light) return;
 
         this._lightData = { ...this._lightData, ...changes.light };
-        if (!this._lightData.active) return;
+        if (!this._lightOn) return;
 
         const row = this.element.querySelector('.visage-layer[data-layer="light"]');
         const meta = row?.querySelector(".visage-layer-meta");
@@ -2540,7 +2795,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
     async _buildPreviewTemplateData(changes) {
         // Transformations Math
-        const ringEnabled = changes.ring?.enabled;
+        const ringEnabled = changes.ring?.state === VisageDataModel.SWITCH.ON;
         const globalScale = changes.scale || 1;
         const subjectScale = ringEnabled && changes.ring.subject?.texture ? Number.parseFloat(changes.ring.subject.scale) || 1 : 1;
         const flipX = !!changes.mirrorX;
@@ -2567,14 +2822,17 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         const activeVisuals = (this._effects || []).filter((e) => !e.disabled && e.type === "visual" && e.path);
         const tintedEffects = activeVisuals.filter((e) => e.tint).map((e) => ({ id: e.id, tint: e.tint }));
 
+        await this._pickPatternFiles(activeVisuals.filter((e) => VisageArtFit.isFilePattern(e.path)));
+
         const mapEffectPreview = (e) => {
             const base = this._mediaController.prepareEffectStyle(e);
 
-            // A radius effect previews the file it would be given on the canvas (see _previewArtFile)
-            const artFile = VisageDataPaths.readsRadius(e) ? this._previewArtFile(e) : null;
-            if (artFile) {
-                base.resolvedPath = artFile;
-                base.isVideo = VisageUtilities.isVideo(artFile);
+            // Each effect previews the file kept for it (see _previewFile), so a path naming
+            // several files doesn't change file on every redraw
+            const file = this._previewFile(e);
+            if (file) {
+                base.resolvedPath = file;
+                base.isVideo = VisageUtilities.isVideo(file);
             }
 
             // Pass the absolute scales down into the calculator
@@ -2595,7 +2853,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         const radiusRing = ringDiameter === null ? null : { size: (ringDiameter / this._previewTokenSize) * 100 };
 
         // Path Resolution & Context. If it is an unresolved wildcard, pass an empty string so the CSS fallback triggers naturally to prevent 404s.
-        const context = await VisageData.buildPresentationContext({ changes });
+        const context = await this._presentationContext({ changes });
         const safeImg = context.isWildcard && context.resolvedPath.includes("*") ? "" : context.resolvedPath;
 
         // Lighting Math
@@ -2618,7 +2876,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             hasWave: context.meta.hasWave,
             ringColor: context.meta.ringColor,
             ringBkg: context.meta.ringBkg,
-            hasLight: lData.active,
+            hasLight: lData.state === VisageDataModel.SWITCH.ON,
             lightColor: lData.luminosity < 0 ? "#000000" : lData.color || "#ffffff",
             lightAlpha: Math.min(1, (lData.alpha ?? 0.5) * (Math.abs(lData.luminosity ?? 0.5) * 2)),
             lightDim: lData.dim,
@@ -2900,7 +3158,31 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         slider.dispatchEvent(new Event("input", { bubbles: true }));
     }
 
-    _getStatusEffectOptions() {
+    /**
+     * The status each status condition has saved, so the status lists can keep showing it (see
+     * _getStatusEffectOptions).
+     * @returns {string[]}
+     * @private
+     */
+    _savedStatusIds() {
+        return (this._automationData?.conditions ?? []).filter((condition) => condition.type === "status" && condition.statusId).map((condition) => condition.statusId);
+    }
+
+    /**
+     * The options of a status condition's status list: the system's statuses, then the Active
+     * Effects on the sample actor (the selected token's, otherwise the Visage's own, see
+     * _sampleActor), then any value in `keep` not already listed.
+     *
+     * `keep` matters because a status list only shows a value it has an option for. A status
+     * chosen from a token's Active Effects drops out of the list when that token is deselected
+     * (or the Active Effect ends), and the list would then show "Custom or None" and save that,
+     * losing the choice. Keeping the saved value as an option prevents that.
+     *
+     * @param {string[]} [keep=[]] - Values that must stay in the list (saved or currently shown).
+     * @returns {Array<{value: string, label: string}>}
+     * @private
+     */
+    _getStatusEffectOptions(keep = []) {
         // Safely extract effects whether the system defines them as an Array or an Object
         const rawEffects = Array.isArray(CONFIG.statusEffects) ? CONFIG.statusEffects : Object.values(CONFIG.statusEffects || {});
 
@@ -2910,20 +3192,20 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             label: game.i18n.localize(s.name || s.label || s.id),
         }));
 
-        // Dynamically add ALL Active Effects currently applied to the Actor
-        // Using appliedEffects captures both direct effects and item-transferred effects
-        if (this.actor?.appliedEffects) {
-            this.actor.appliedEffects.forEach((e) => {
-                const name = e.name || e.label;
+        const isListed = (value) => effects.some((existing) => existing.value.toLowerCase() === value.toLowerCase());
 
-                // Only add it if it's not already in the list
-                if (name && !effects.some((existing) => existing.value.toLowerCase() === name.toLowerCase())) {
-                    effects.push({
-                        value: name,
-                        label: game.i18n.format("VISAGE.Editor.Triggers.ActiveOnActor", { name }),
-                    });
-                }
-            });
+        // Add every Active Effect applied to the sample actor (none for a global Visage with no
+        // token selected). appliedEffects includes the ones carried by the actor's items.
+        for (const effect of this._sampleActor()?.appliedEffects ?? []) {
+            const name = effect.name || effect.label;
+            if (name && !isListed(name)) {
+                effects.push({ value: name, label: game.i18n.format("VISAGE.Editor.Triggers.ActiveOnActor", { name }) });
+            }
+        }
+
+        // Keep saved and shown values, so the list never loses a choice (see above)
+        for (const value of keep) {
+            if (value && !isListed(value)) effects.push({ value, label: value });
         }
 
         // Sort alphabetically by the localized label for better UX

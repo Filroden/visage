@@ -426,6 +426,8 @@ export class VisageUtilities {
                 name: t.name,
                 actorId: t.actor?.id,
                 localVisages: t.actor?.flags?.visage?.alternateVisages || {},
+                // The stack exactly as stored (not through VisageStack.read), to show what an
+                // older version may have written
                 activeStack: t.document.flags?.visage?.activeStack || [],
                 identity: t.document.flags?.visage?.identity || null,
                 // The background snapshot restored when the stack is cleared. Comparing it with

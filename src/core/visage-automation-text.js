@@ -93,6 +93,10 @@ export class VisageAutomationText {
 
     // --- Attributes ---
 
+    /**
+     * The clause for an attribute condition's fields: also used for a status condition's value
+     * test, which has the same fields.
+     */
     static #describeAttribute(c) {
         const path = c.path || game.i18n.localize(`${KEY}.UnsetPath`);
         if (c.dataType === "boolean") {
@@ -122,9 +126,20 @@ export class VisageAutomationText {
 
     // --- Statuses ---
 
+    /**
+     * A status clause. With a value test on the effect it matches (only while looking for an
+     * active status, as the engine applies it), the test follows: "the actor has Blessed where
+     * flags.world.level is at least 3". The test's path is shown as it's read, inside the
+     * effect.
+     */
     static #describeStatus(c) {
         const status = c.customStatus || VisageAutomationText.#statusName(c.statusId) || game.i18n.localize(`${KEY}.UnsetStatus`);
-        return game.i18n.format(`${KEY}.Status.${VisageAutomationText.#state(c)}`, { status });
+        const state = VisageAutomationText.#state(c);
+        const testPath = c.test?.path?.trim().replace(/^@effect\./, "");
+        if (state !== "Active" || !testPath) return game.i18n.format(`${KEY}.Status.${state}`, { status });
+
+        const test = VisageAutomationText.#describeAttribute({ ...c.test, path: testPath });
+        return game.i18n.format(`${KEY}.Status.ActiveWithTest`, { status, test });
     }
 
     /** The display name of a core status effect, or its id if the system does not list it. */

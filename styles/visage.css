@@ -2749,6 +2749,11 @@ li.context-item .visage-icon-domino {
     color: var(--visage-text-main);
 }
 
+/* Inherit / On / Off for the Dynamic Ring and Light Source, under their settings header */
+.visage .visage-switch-state {
+    margin: 0 var(--visage-size-10);
+}
+
 .visage .visage-settings-note {
     display: flex;
     align-items: center;
@@ -3079,7 +3084,9 @@ li.context-item .visage-icon-domino {
     background: var(--visage-bg-panel);
 }
 
-.visage .visage-condition-card.visage-disabled .visage-condition-sentence {
+/* Direct child only: a status condition's test is a sentence nested inside the condition's own,
+   and would otherwise be faded twice */
+.visage .visage-condition-card.visage-disabled > .visage-condition-sentence {
     opacity: 0.5;
 }
 
@@ -3150,6 +3157,22 @@ li.context-item .visage-icon-domino {
 /* A field that needs a whole line, such as the scene darkness slider */
 .visage .visage-sentence-block {
     flex: 1 0 100%;
+}
+
+/* A status condition's test on its Active Effect: a second sentence on its own line, laid out as
+   the condition's own sentence is (it carries that class too) */
+.visage .visage-condition-test {
+    flex: 1 0 100%;
+}
+
+/* The status condition's "Add a test" control: a quiet text button at the end of the sentence */
+.visage .visage-condition-add-test {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--visage-size-4);
+    width: auto;
+    padding-inline: var(--visage-size-8);
+    font-size: var(--visage-size-12);
 }
 
 .visage .visage-condition-add {
@@ -3745,6 +3768,7 @@ li.context-item .visage-icon-domino {
 
 .visage-filter-bar {
     flex: 0 0 auto;
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: var(--visage-space-s);
@@ -3765,7 +3789,7 @@ li.context-item .visage-icon-domino {
     overflow-x: auto;
     align-items: center;
     gap: var(--visage-space-xs);
-    flex: 1;
+    flex: 1 1 8rem;
     scrollbar-width: none;
     padding-block-end: 2px;
 }
@@ -4319,6 +4343,11 @@ li.context-item .visage-icon-domino {
     padding-block-start: var(--visage-space-m);
 }
 
+.visage-filter-bar .sidebar-footer {
+    flex-shrink: 0;
+    margin-inline-start: auto;
+}
+
 .visage-token-panel {
     width: 0;
     opacity: 0;
@@ -4757,6 +4786,8 @@ button.visage-tool-icon {
     align-items: center;
     gap: var(--visage-space-s);
     overflow: hidden;
+    flex: 1 1 auto;
+    min-width: 0;
 }
 
 .visage-attribute-list .path {
@@ -4769,6 +4800,7 @@ button.visage-tool-icon {
 }
 
 .visage-attribute-list .type-badge {
+    flex-shrink: 0;
     font-size: 0.6rem;
     text-transform: uppercase;
     padding: 1px 4px;
@@ -4796,8 +4828,13 @@ button.visage-tool-icon {
     font-weight: bold;
     color: var(--visage-accent-main);
     font-size: var(--visage-font-size-xs);
-    flex: 0 0 auto;
     margin-inline-start: var(--visage-space-s);
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* ==========================================================================
@@ -4819,10 +4856,10 @@ button.visage-tool-icon {
 
 /* --- Ruler --- */
 .visage-timeline-ruler {
-    height: 30px;
+    height: var(--visage-size-32);
     background: var(--visage-bg-panel);
     position: relative;
-    padding-inline-start: 40px; /* Space for the track headers */
+    padding-inline-start: var(--visage-size-40); /* Space for the track headers */
 }
 
 .visage-ruler-ticks {
@@ -4868,11 +4905,11 @@ button.visage-tool-icon {
 }
 
 .visage-ruler-ticks .visage-tick-label.top {
-    bottom: 14px;
+    bottom: var(--visage-size-14);
 }
 
 .visage-ruler-ticks .visage-tick-label.bottom {
-    top: 14px;
+    top: var(--visage-size-14);
 }
 
 .visage-ruler-ticks .visage-tick.visage-zero-anchor .visage-tick-label {
@@ -5178,7 +5215,6 @@ button.visage-tool-icon {
     flex: 0 0 auto;
     color: var(--visage-color-warning);
 }
-
 
 /* --- Fitting Art to a Radius ---
    The "Fit the art to the radius" row (its checkbox with the "Measure again" button at the end),
