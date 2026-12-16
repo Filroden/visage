@@ -71,6 +71,8 @@
         ".visage-attribute-list .path",
         // The current value beside each path is data too, and long values are shortened the same way
         ".visage-attribute-list .current-value",
+        // Visage names on the Selector's tiles are the user's own labels, shortened with an ellipsis
+        ".visage-tile-name",
     ];
 
     /** Parts of a window that aren't interface text: the preview stage draws the Visage itself. */
@@ -480,82 +482,22 @@
         return waitForElement("#visage-gallery", "the library");
     }
 
-    /**
-     * Clicks the token HUD's Visage button once the HUD is showing it for the token.
-     *
-     * A token is drawn again when it changes (the fixture token is still settling after it is
-     * created), which replaces its placeable object and closes the HUD bound to the old one. The
-     * token is therefore looked up afresh on every try, and the HUD bound to it again whenever it is
-     * closed or showing an older object; the button is clicked as soon as it is found, before
-     * another redraw can replace it.
-     */
-    function clickHudButton(tokenId) {
-        const token = canvas.tokens.get(tokenId);
-        const hud = canvas.tokens.hud;
-        if (!token) return false;
-        const showsToken = hud.rendered && hud.object === token;
-        const button = showsToken ? document.querySelector("#token-hud .visage-button") : null;
-        if (button) {
-            button.click();
-            return true;
-        }
-        if (showsToken) return false;
-        // The HUD only opens on the active layer, and an earlier check (the library's token
-        // manager, for example) may have left another layer active
-        if (!canvas.tokens.active) canvas.tokens.activate();
-        if (!token.controlled) token.control({ releaseOthers: true });
-        try {
-            Promise.resolve(hud.bind(token)).catch((err) => {
-                hudBindError = err?.message ?? String(err);
-            });
-        } catch (err) {
-            hudBindError = err?.message ?? String(err);
-        }
-        return false;
-    }
-
-    /** The last error opening the token HUD threw, if any, for the failure message. */
-    let hudBindError = null;
-
-    /** What the token HUD is showing, for the failure message when its button never appears. */
-    function hudState(tokenId) {
-        const hud = canvas.tokens.hud;
-        const token = canvas.tokens.get(tokenId);
-        return {
-            tokenOnCanvas: Boolean(token),
-            controlled: token?.controlled ?? false,
-            hudRendered: hud.rendered,
-            hudShowsThisToken: Boolean(token) && hud.object === token,
-            visageButton: Boolean(document.querySelector("#token-hud .visage-button")),
-            tokensLayerActive: canvas.tokens.active,
-            hudElement: Boolean(document.getElementById("token-hud")),
-            bindError: hudBindError,
-        };
-    }
-
-    /** How long to try the token HUD's button before opening the Selector HUD directly. */
-    const HUD_BUTTON_TIMEOUT_MS = 5000;
-
-    /** Where the Selector HUD opens when it's opened through the API instead (in pixels). */
-    const DIRECT_SELECTOR_POSITION = { top: 80, left: 80 };
+    /** Where the Selector HUD opens in this suite (viewport pixels). */
+    const SELECTOR_POSITION = { top: 80, left: 80 };
 
     /**
-     * Opens the Selector HUD for a token, as a user does: through the Visage button on the token
-     * HUD. In the headless browser at the largest font scale, Foundry's token HUD sometimes doesn't
-     * render at all (no element and no error, while the token is selected and its layer active),
-     * though it works by hand at that scale; the Selector HUD is then opened through Visage's API,
-     * which the button also uses, since its layout is what this suite checks.
+     * Opens the Selector HUD for a token through Visage's API, which the token HUD's button also
+     * uses. The token HUD itself isn't used: in the headless browser it often doesn't render at large
+     * font scales or right to left (no element and no error), and the Selector's layout is what this
+     * suite checks. A Selector already open for the token is closed first, so the call opens it
+     * rather than toggling it closed.
      */
     async function openSelector(token) {
-        hudBindError = null;
-        const selectorSelector = `#visage-selector-${token.actor.id}-${token.id}`;
-        try {
-            await kit.expectEventually("the token HUD's Visage button to be clicked", () => clickHudButton(token.id), () => hudState(token.id), { timeout: HUD_BUTTON_TIMEOUT_MS });
-        } catch (err) {
-            console.warn(`${MODULE_ID} | layout suite: opening the Selector HUD through the API, as the token HUD didn't open:`, err.message);
-            kit.api().openSelector(token, { position: DIRECT_SELECTOR_POSITION });
-        }
-        return waitForElement(selectorSelector, "the Selector HUD");
+        const id = `visage-selector-${token.actor.id}-${token.id}`;
+        await foundry.applications.instances.get(id)?.close({ animate: false });
+        const opened = kit.api().openSelector(token, { position: SELECTOR_POSITION });
+        kit.check(Boolean(opened), `Expected openSelector to open the Selector HUD; it returned null (canOpen: ${kit.api().canOpen(token)}).`);
+        return waitForElement(`#${id}`, "the Selector HUD");
     }
 
     /** Opens Foundry's settings at Visage's tab. Skips when the tab can't be found. */
