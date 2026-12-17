@@ -11,26 +11,51 @@ import { VisageDataModel } from "./visage-data-model.js";
 import { MODULE_ID, DATA_NAMESPACE } from "../core/visage-constants.js";
 
 /**
+ * The migration steps, oldest first, each with the version that introduced it. A new step is added
+ * at the end with the version that introduces it; the version a world must have reached follows
+ * from the list. Every step is safe to repeat, and a migration runs them all, so data that has
+ * skipped several versions is still repaired.
+ * @type {ReadonlyArray<{version: string, run: function(string): Promise<void>}>}
+ */
+export const MIGRATION_STEPS = Object.freeze([
+    // Old image paths and baked scales
+    { version: "2.2.0", run: _migrateV2 },
+    // The mode field (identity or overlay)
+    { version: "3.0.0", run: _migrateV3 },
+    // Anchors left at their defaults are removed
+    { version: "5.3.0", run: _migrateV5_3 },
+    // Local Visages stored as dictionaries instead of arrays
+    { version: "5.10.0", run: _migrateV5_10 },
+    // Dynamic Ring and Light Source switches become states
+    { version: "5.15.0", run: _migrateV5_15 },
+]);
+
+/**
+ * The version of the newest migration step.
+ * @type {string}
+ */
+export const LATEST_MIGRATION_VERSION = MIGRATION_STEPS.at(-1).version;
+
+/**
+ * Whether a world last run on the given version needs the migration.
+ * @param {string} lastVersion - The Visage version the world last ran.
+ * @returns {boolean}
+ */
+export function needsMigration(lastVersion) {
+    return foundry.utils.isNewerVersion(LATEST_MIGRATION_VERSION, lastVersion);
+}
+
+/**
  * Main Migration Routine.
  * Scans the entire world (Actors, Scene Tokens, and World Settings) for legacy Visage data.
  * If found, it upgrades the data structure and forcefully deletes obsolete keys.
+ * Runs every step in MIGRATION_STEPS, in order.
  * @returns {Promise<void>}
  */
 export async function migrateWorldData() {
-    // Step 1: Run Legacy v2.2 Migrations (Cleanup old image paths, baked scales)
-    await _migrateV2(DATA_NAMESPACE);
-
-    // Step 2: Run v3.0 Migration (Add 'mode' field for Identity vs Overlay)
-    await _migrateV3(DATA_NAMESPACE);
-
-    // Step 3: Run v5.3 Migration (Anchor Default Scrubbing)
-    await _migrateV5_3(DATA_NAMESPACE);
-
-    // Step 4: Run v5.10.0 Migration (Array to Dictionary)
-    await _migrateV5_10(DATA_NAMESPACE);
-
-    // Step 5: Run v5.15 Migration (Dynamic Ring and Light Source switches to states)
-    await _migrateV5_15(DATA_NAMESPACE);
+    for (const step of MIGRATION_STEPS) {
+        await step.run(DATA_NAMESPACE);
+    }
 }
 
 /**

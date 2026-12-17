@@ -11,6 +11,7 @@
  * - an effect's size settings (scale or radius, and the radius's path) are kept on save;
  * - repairs are not written when the user does not own the actor;
  * - a sample pack limited to game systems is only offered in those systems;
+ * - the migration steps are in version order, and the newest decides which worlds migrate;
  * - an interrupted v5.10 migration is recovered from its backup;
  * - the changes the stack writer makes to a token's stack (VisageStackOps) give the right stack,
  *   leave the stack they were given alone, and are safe to repeat;
@@ -292,6 +293,23 @@
                     const expected = !pack.systems?.length || pack.systems.includes(game.system.id);
                     check(shipped.includes(pack) === expected, `Expected the ${pack.id} pack to be ${expected ? "offered" : "hidden"} in ${game.system.id}.`);
                 }
+            },
+        },
+        {
+            name: "Migration steps are in version order and the newest decides which worlds migrate",
+            async run() {
+                const { MIGRATION_STEPS, LATEST_MIGRATION_VERSION, needsMigration } = await import(foundry.utils.getRoute(MIGRATION_MODULE_PATH));
+                const versions = MIGRATION_STEPS.map((step) => step.version);
+                check(versions.length > 1, `Expected the migration steps to be listed; got ${kit.describe(versions)}.`);
+                check(MIGRATION_STEPS.every((step) => typeof step.run === "function"), "Every migration step should have a function to run.");
+                for (let i = 1; i < versions.length; i++) {
+                    check(foundry.utils.isNewerVersion(versions[i], versions[i - 1]), `Expected the migration steps in ascending version order; got ${versions.join(", ")}.`);
+                }
+                check(LATEST_MIGRATION_VERSION === versions.at(-1), `Expected the migration version to be the newest step's (${versions.at(-1)}); got ${LATEST_MIGRATION_VERSION}.`);
+
+                check(needsMigration(versions.at(-2)), `A world last run on ${versions.at(-2)} should migrate.`);
+                check(!needsMigration(LATEST_MIGRATION_VERSION), `A world last run on ${LATEST_MIGRATION_VERSION} should not migrate.`);
+                check(!needsMigration(game.modules.get(MODULE_ID).version), "A world last run on the installed version should not migrate.");
             },
         },
         {
