@@ -89,6 +89,17 @@ export class VisageSettings {
             restricted: true,
         });
 
+        // --- Players may show overlays on their tokens to only some tokens ---
+        game.settings.register(MODULE_ID, "playerAudiences", {
+            name: "VISAGE.Settings.PlayerAudiences.Name",
+            hint: "VISAGE.Settings.PlayerAudiences.Hint",
+            scope: "world",
+            config: true,
+            type: Boolean,
+            default: true,
+            restricted: true,
+        });
+
         // --- System Override Setting ---
         game.settings.register(MODULE_ID, "allowSystemOverrides", {
             name: "VISAGE.Settings.AllowSystemOverrides.Name",

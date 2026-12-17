@@ -728,5 +728,11 @@
     "VISAGE.Editor.Switch.OffHint": "Remove it, with all its settings",
     "VISAGE.Editor.Switch.InheritNote": "This Visage leaves it as it is. These settings are kept for when you choose On.",
     "VISAGE.Editor.Switch.OffNote": "This Visage removes it, with all its settings. These settings are kept for when you choose On.",
-    "VISAGE.Editor.Layers.Inherited": "Inherited"
+    "VISAGE.Editor.Layers.Inherited": "Inherited",
+    "_comment_V6_KEYS": "--- V6 KEYS ---",
+    "VISAGE.Settings.PlayerAudiences.Name": "Players can set audiences",
+    "VISAGE.Settings.PlayerAudiences.Hint": "Lets players show an overlay on a token they own to only some tokens, or to everyone except some.",
+    "VISAGE.Notifications.IdentityAudience": "Visage | Identities are seen by everyone. Use an overlay to show something to only some tokens.",
+    "VISAGE.Notifications.NothingToShow": "Visage | {label} only changes what every token shares, so it can't be shown to only some tokens.",
+    "VISAGE.Notifications.PlayerAudiencesOff": "Visage | The GM has turned off audiences for players."
 }

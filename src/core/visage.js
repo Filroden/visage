@@ -12,6 +12,7 @@ import { VisageVisibility } from "./visage-visibility.js";
 import { VisageStackWriter } from "./visage-stack-writer.js";
 import { VisageStackOps } from "./visage-stack-ops.js";
 import { VisageStack } from "./visage-stack.js";
+import { VisageAudience } from "./visage-audience.js";
 
 /** The effect types whose file Visage picks once per application (see Visage._resolveEffectFile). */
 const PICKED_EFFECT_TYPES = new Set(["visual", "audio"]);
@@ -91,6 +92,8 @@ export class Visage {
             resolvePath: VisageUtilities.resolvePath.bind(VisageUtilities),
             toggleLayer: this.toggleLayer.bind(this),
             reorderStack: this.reorderStack.bind(this),
+            setAudience: this.setAudience.bind(this),
+            getAudience: this.getAudience.bind(this),
             restoreMassEdit: VisageMassEdit.forceRestore.bind(VisageMassEdit),
         };
 
@@ -166,6 +169,9 @@ export class Visage {
      * @param {ActiveEffect[]} [options.triggeringEffects] - The active effects that made an
      *   automation apply this Visage. `@effect.` paths in its effect settings read from these;
      *   without them (a Visage applied by hand) such paths find nothing and the typed values are used.
+     * @param {Object|string|null} [options.audience] - Who sees the layer (see setAudience for the
+     *   forms). Left out, a Visage already applied keeps the audience it had, and a new one is
+     *   seen by everyone. Only an overlay can have an audience.
      * @returns {Promise<boolean>} True if application was successful, false otherwise.
      */
     static async apply(tokenOrId, maskId, options = {}) {
@@ -183,6 +189,14 @@ export class Visage {
         const switchIdentity = options.switchIdentity ?? mode === "identity";
         const clearStack = options.clearStack ?? false;
 
+        // Who sees the layer, if the caller says (undefined keeps what an applied layer has)
+        let audience;
+        if (options.audience !== undefined) {
+            audience = this._resolveAudience(token, options.audience);
+            if (audience === undefined) return false;
+            if (audience && !this._mayHaveAudience(data, mode === "identity" || switchIdentity || clearStack)) return false;
+        }
+
         // SECURITY: If switching identities, verify the player has permission to remove the outgoing identity.
         if (switchIdentity && !game.user.isGM) {
             const currentIdentity = token.document.getFlag(DATA_NAMESPACE, "identity");
@@ -199,6 +213,7 @@ export class Visage {
         return this._queueTask(token.id, async () => {
             const layer = await VisageData.toLayer(data, source);
             layer.changes.effects = await this._resolveLayerEffects(token, layer, options.triggeringEffects);
+            if (audience !== undefined) layer.audience = audience;
             const change = { layer, switchIdentity, clearStack };
             const isBase = switchIdentity || clearStack;
 
@@ -636,6 +651,145 @@ export class Visage {
         if (!token) return false;
         const stack = VisageStack.read(token);
         return stack.some((l) => l.id === maskId);
+    }
+
+    // ==========================================
+    // AUDIENCES
+    // ==========================================
+
+    /**
+     * Sets who sees a layer applied to a token. Only an overlay with something an audience can be
+     * shown (see VisageAudience.split) can have an audience; showing a layer to everyone is always
+     * possible. A player can set audiences on tokens they own, unless the GM has turned that off.
+     *
+     * The audience can be given as:
+     * - `null` or `"everyone"`: everyone;
+     * - `{ only: tokens }`: only these tokens;
+     * - `{ except: tokens }`: everyone except these tokens;
+     * - an audience as getAudience returns it (`{ kind, tokens }`).
+     *
+     * `tokens` is a list of token ids, TokenDocuments or tokens on the canvas, all on the scene of
+     * the token wearing the layer, or `"targets"` for this user's targeted tokens on that scene.
+     * @param {Token|string} tokenOrId - The token wearing the layer, or its id.
+     * @param {string} layerId - The layer (the applied Visage's id).
+     * @param {Object|string|null} audience
+     * @returns {Promise<boolean>} True if the token's stack now gives the layer that audience.
+     */
+    static async setAudience(tokenOrId, layerId, audience) {
+        if (!game.user.isGM && game.settings.get(MODULE_ID, "gmOnlyMode")) return false;
+
+        const token = typeof tokenOrId === "string" ? canvas.tokens.get(tokenOrId) : tokenOrId;
+        if (!token) return false;
+
+        if (!game.user.isGM && !this._getVisageData(token, layerId)) {
+            ui.notifications.warn(game.i18n.localize("VISAGE.Notifications.EnforcedVisage"));
+            return false;
+        }
+
+        const resolved = this._resolveAudience(token, audience);
+        if (resolved === undefined) return false;
+
+        return this._queueTask(token.id, async () => {
+            const layer = VisageStack.read(token).find((l) => l.id === layerId);
+            if (!layer) return false;
+
+            const identity = token.document.getFlag(DATA_NAMESPACE, "identity") ?? null;
+            if (resolved && !this._mayHaveAudience({ label: layer.label, mode: layer.mode, changes: layer.changes }, layer.id === identity)) return false;
+            if (!resolved && !this._playersMaySetAudiences()) return false;
+
+            const result = await VisageStackWriter.change(token.document, "setAudience", { layerId, audience: resolved });
+            return result.ok;
+        });
+    }
+
+    /**
+     * Who sees a layer applied to a token.
+     * @param {Token|string} tokenOrId - The token wearing the layer, or its id.
+     * @param {string} layerId - The layer (the applied Visage's id).
+     * @returns {{kind: "only"|"except", tokens: string[]}|null} The audience, or null when
+     *   everyone sees the layer (or the token has no such layer).
+     */
+    static getAudience(tokenOrId, layerId) {
+        const token = typeof tokenOrId === "string" ? canvas.tokens.get(tokenOrId) : tokenOrId;
+        const layer = token ? VisageStack.read(token).find((l) => l.id === layerId) : null;
+        return VisageAudience.normalise(layer?.audience);
+    }
+
+    /**
+     * Turns an audience given to the API into its stored shape (see setAudience for the forms).
+     * Warns in the console and returns undefined for anything else, including a token that isn't
+     * on the scene of the token wearing the layer.
+     * @param {Token} token - The token wearing the layer.
+     * @param {*} audience
+     * @returns {{kind: string, tokens: string[]}|null|undefined} Null for everyone.
+     * @private
+     */
+    static _resolveAudience(token, audience) {
+        const notUnderstood = (why) => {
+            console.warn(`Visage | Couldn't use the audience given for ${token.name}: ${why}.`, audience);
+            return undefined;
+        };
+        if (audience === null || audience === "everyone") return null;
+        if (!audience || typeof audience !== "object" || Array.isArray(audience)) return notUnderstood("it isn't an audience");
+
+        const { ONLY, EXCEPT } = VisageAudience.KINDS;
+        let kind;
+        let list;
+        if (Object.hasOwn(audience, "kind")) [kind, list] = [audience.kind, audience.tokens];
+        else if (Object.hasOwn(audience, ONLY) !== Object.hasOwn(audience, EXCEPT)) [kind, list] = Object.hasOwn(audience, ONLY) ? [ONLY, audience[ONLY]] : [EXCEPT, audience[EXCEPT]];
+        else return notUnderstood(`give either "${ONLY}" or "${EXCEPT}"`);
+
+        const scene = token.document.parent;
+        if (list === "targets") list = [...game.user.targets].filter((target) => target.document.parent === scene);
+        if (!Array.isArray(list)) return notUnderstood("its tokens aren't a list");
+
+        const ids = [];
+        for (const entry of list) {
+            const doc = typeof entry === "string" ? scene.tokens.get(entry) : entry instanceof foundry.abstract.Document ? entry : entry?.document;
+            if (!(doc instanceof foundry.abstract.Document) || doc.documentName !== "Token" || doc.parent !== scene || !scene.tokens.has(doc.id)) {
+                return notUnderstood(`${typeof entry === "string" ? entry : (entry?.name ?? entry)} isn't a token on ${scene.name}`);
+            }
+            ids.push(doc.id);
+        }
+
+        const resolved = { kind, tokens: ids };
+        const problem = VisageAudience.problem(resolved);
+        if (problem) return notUnderstood(problem);
+        return VisageAudience.normalise(resolved);
+    }
+
+    /**
+     * Whether this user may give a Visage an audience, telling them why not: players may be
+     * stopped by the GM, an identity is seen by everyone, and a Visage that only changes what
+     * every token shares has nothing to show.
+     * @param {{label: string, mode: string, changes: Object}} visage - The Visage, or its layer.
+     * @param {boolean} isIdentity - It is, or would become, the token's identity.
+     * @returns {boolean}
+     * @private
+     */
+    static _mayHaveAudience(visage, isIdentity) {
+        if (!this._playersMaySetAudiences()) return false;
+        if (isIdentity || visage.mode === "identity") {
+            ui.notifications.warn(game.i18n.localize("VISAGE.Notifications.IdentityAudience"));
+            return false;
+        }
+        if (!VisageAudience.canShow(visage.changes)) {
+            ui.notifications.warn(game.i18n.format("VISAGE.Notifications.NothingToShow", { label: visage.label }));
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether this user may set audiences: a GM always may, a player unless the GM has turned it
+     * off (telling them so).
+     * @returns {boolean}
+     * @private
+     */
+    static _playersMaySetAudiences() {
+        if (game.user.isGM || game.settings.get(MODULE_ID, "playerAudiences")) return true;
+        ui.notifications.warn(game.i18n.localize("VISAGE.Notifications.PlayerAudiencesOff"));
+        return false;
     }
 
     /**

@@ -693,5 +693,11 @@
     "VISAGE.Editor.Switch.InheritNote": "Ce Visage le laisse tel quel. Ces paramètres sont conservés pour le jour où vous choisirez Activé.",
     "VISAGE.Editor.Switch.OffNote": "Ce Visage le retire, avec tous ses paramètres. Ces paramètres sont conservés pour le jour où vous choisirez Activé.",
     "VISAGE.Editor.Layers.Inherited": "Hérité",
+    "_comment_V6_KEYS": "--- V6 KEYS ---",
+    "VISAGE.Settings.PlayerAudiences.Name": "Les joueurs peuvent choisir qui voit",
+    "VISAGE.Settings.PlayerAudiences.Hint": "Permet aux joueurs de montrer une superposition sur un pion qu'ils possèdent à certains pions seulement, ou à tous sauf certains.",
+    "VISAGE.Notifications.IdentityAudience": "Visage | Les identités sont vues par tous. Utilisez une superposition pour ne la montrer qu'à certains pions.",
+    "VISAGE.Notifications.NothingToShow": "Visage | {label} ne change que ce que tous les pions partagent, et ne peut donc pas être montré à certains pions seulement.",
+    "VISAGE.Notifications.PlayerAudiencesOff": "Visage | Le MJ a désactivé le choix de qui voit pour les joueurs.",
     "_comment": "Updated to v5.15.0"
 }

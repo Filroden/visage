@@ -12,6 +12,7 @@ import { VisageDAT } from "../integrations/visage-dat.js";
 import { VisageRMU } from "../integrations/visage-rmu.js";
 import { VisageStack } from "./visage-stack.js";
 import { VisageDataModel } from "../data/visage-data-model.js";
+import { VisageAudience } from "./visage-audience.js";
 
 /**
  * The VisageComposer class handles the mathematical composition of token data.
@@ -21,6 +22,9 @@ import { VisageDataModel } from "../data/visage-data-model.js";
 export class VisageComposer {
     /**
      * Composes the final appearance of a token by layering the active stack on top of its base state.
+     * The document shows the public stack (see VisageAudience): layers with an audience of "only
+     * these tokens" are stored in the stack but not composed, and a layer with any audience
+     * contributes only what an audience is shown. Every layer is still written to the stack.
      * Works from the token's document alone, so a GM's client can compose a token on a scene it
      * isn't viewing (the stack writer does this for players' changes).
      * @param {Token|TokenDocument} tokenOrDoc - The token (canvas placeable) or its document.
@@ -55,8 +59,8 @@ export class VisageComposer {
             }
         }
 
-        // 2. Calculate the single composite state
-        const state = this._calculateCompositeState(base, currentStack);
+        // 2. Calculate the single composite state, from the layers everyone sees
+        const state = this._calculateCompositeState(base, VisageAudience.publicComposition(currentStack));
 
         // 3. Reconstruct Final Data
         const finalData = this._reconstructFinalData(state);
@@ -220,10 +224,11 @@ export class VisageComposer {
     }
 
     /**
-     * Calculates the final texture orientation, scale, and anchor state.
+     * Calculates the final texture orientation, scale, and anchor state the token's document
+     * shows for a stack (its public stack, see VisageAudience).
      */
     static resolveTextureState(stack, originalState) {
-        const state = this._calculateCompositeState(originalState || {}, stack);
+        const state = this._calculateCompositeState(originalState || {}, VisageAudience.publicComposition(stack));
 
         return {
             anchorX: state.anchorX,
@@ -323,8 +328,10 @@ export class VisageComposer {
      */
     static resolvePortrait(stack, originalState, currentActorImage) {
         // 1. Search Stack from Top to Bottom
-        // The first layer (highest priority) with a portrait defined "wins".
+        // The first layer (highest priority) with a portrait defined "wins". A layer with an
+        // audience leaves its portrait out: the actor is shared by every user.
         for (let i = stack.length - 1; i >= 0; i--) {
+            if (!VisageAudience.isEveryone(stack[i])) continue;
             if (stack[i].changes?.portrait) {
                 return stack[i].changes.portrait;
             }
@@ -349,6 +356,9 @@ export class VisageComposer {
     static resolveScale(stack, originalState) {
         let width = null;
         let height = null;
+
+        // A layer with an audience leaves size out, for everyone
+        stack = VisageAudience.forComposing(stack);
 
         // Search top-down for the highest priority layer that overrides dimensions
         for (let i = stack.length - 1; i >= 0; i--) {

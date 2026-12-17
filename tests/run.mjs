@@ -1,9 +1,9 @@
 // Runs the Visage integration test suites in one or more Foundry worlds: token behaviour
 // (tests/visage-suite.js), appearance (tests/appearance-suite.js), automation
-// (tests/automation-suite.js), players and permissions (tests/players-suite.js), two GMs
-// (tests/gms-suite.js), effects (tests/effects-suite.js), then data and migration
-// (tests/data-suite.js). The players suite works through a second browser session joined as a
-// player, and the two-GM suite through another joined as a second GM; the runner opens each the
+// (tests/automation-suite.js), players and permissions (tests/players-suite.js), audiences
+// (tests/audiences-suite.js), two GMs (tests/gms-suite.js), effects (tests/effects-suite.js), then
+// data and migration (tests/data-suite.js). The players and audiences suites work through a second
+// browser session joined as a player, and the two-GM suite through another joined as a second GM; the runner opens each the
 // first time a suite asks for it. The layout suite (tests/layout-suite.js) runs only when named
 // with --suite: it checks that Visage's interface text fits, in several languages, font scales and
 // right to left, and saves a screenshot of each window it checks.
@@ -43,6 +43,7 @@ const SUITES = [
     { name: "appearance", file: "appearance-suite.js", global: "VisageAppearanceSuite" },
     { name: "automation", file: "automation-suite.js", global: "VisageAutomationSuite" },
     { name: "players", file: "players-suite.js", global: "VisagePlayersSuite" },
+    { name: "audiences", file: "audiences-suite.js", global: "VisageAudiencesSuite" },
     { name: "gms", file: "gms-suite.js", global: "VisageGmsSuite" },
     { name: "effects", file: "effects-suite.js", global: "VisageEffectsSuite" },
     { name: "data", file: "data-suite.js", global: "VisageDataSuite" },

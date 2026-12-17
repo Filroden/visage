@@ -18,6 +18,7 @@
  *   audience and keeping it when the layer is applied again;
  * - a layer's audience (VisageAudience) decides which layers the token's document shows and which
  *   each set of viewers sees, is stored in one shape, and is read as everyone when it isn't one;
+ *   and what a Visage shows to an audience and leaves out;
  * - the Dynamic Ring and Light Source switches saved before 5.15 (`ring.enabled`, `light.active`)
  *   become states when a Visage is loaded, the v5.15 migration saves them, and layers already on
  *   tokens (VisageStack) are read in the new shape without changing what's stored.
@@ -454,6 +455,39 @@
                 check(kit.describe(unsorted.audience) === kit.describe(only("a", "b")), `A stored audience should be read in its stored shape; got ${kit.describe(unsorted.audience)}.`);
                 const current = layer("current", { audience: only("a") });
                 check(VisageStack.normaliseLayer(current) === current, "A layer whose audience is already in its stored shape should be returned as it is.");
+            },
+        },
+        {
+            name: "Audiences: what a Visage shows to an audience and what it leaves out",
+            async run() {
+                const Audience = await audiences();
+                const visage = {
+                    texture: { src: "icons/svg/*.svg" },
+                    alpha: 0.5,
+                    ring: { state: "inherit" },
+                    light: { state: "on", dim: 10 },
+                    width: 1,
+                    portrait: "icons/svg/book.svg",
+                    effects: [
+                        { id: "e1", type: "visual", disabled: false },
+                        { id: "e2", type: "audio", disabled: true },
+                        { id: "e3", type: "tmfx", disabled: false },
+                        { id: "e4", type: "macro", disabled: false },
+                    ],
+                };
+                const split = Audience.split(visage);
+                check(kit.describe(split.shown) === kit.describe(["image", "opacity", "effects"]), `Expected image (a wildcard counts), opacity and effects to be shown, not an inherited ring or a switched-off sound; got ${kit.describe(split.shown)}.`);
+                check(kit.describe(split.leftOut) === kit.describe(["size", "light", "portrait", "filters"]), `Expected size, light, portrait and filters to be left out; got ${kit.describe(split.leftOut)}.`);
+                check(!Audience.canShow({ light: { state: "off" }, disposition: -1 }) && Audience.canShow({ ring: { state: "off" } }), "A Visage that only changes the light and disposition has nothing to show; switching the ring off does show.");
+                check(kit.describe(Audience.split(undefined)) === kit.describe({ shown: [], leftOut: [] }), "A Visage with no changes should show and leave out nothing.");
+
+                const kept = Audience.visualChanges(visage);
+                check(kit.describe(Object.keys(kept).sort()) === kit.describe(["alpha", "effects", "ring", "texture"]), `The visual changes should keep only what an audience is shown; got ${kit.describe(Object.keys(kept))}.`);
+
+                const stack = [layer("base", { changes: { width: 2 } }), layer("onlyA", { audience: only("A"), changes: { alpha: 0.5 } }), layer("exceptA", { audience: except("A"), changes: { alpha: 0.4, width: 1 } })];
+                const composed = Audience.publicComposition(stack);
+                check(layerIds(composed) === "base,exceptA" && composed[0] === stack[0], `The public composition should hold the base layer as it is and the "everyone except" layer; got ${kit.describe(composed)}.`);
+                check(kit.describe(composed[1].changes) === kit.describe({ alpha: 0.4 }) && stack[2].changes.width === 1, `An audience layer should be composed with its visual changes only, leaving the stored layer alone; got ${kit.describe(composed[1].changes)}.`);
             },
         },
         {

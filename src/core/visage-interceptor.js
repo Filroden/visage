@@ -2,6 +2,7 @@ import { MODULE_ID } from "./visage-constants.js";
 import { VisageComposer } from "./visage-composer.js";
 import { VisageDataModel } from "../data/visage-data-model.js";
 import { VisageStack } from "./visage-stack.js";
+import { VisageAudience } from "./visage-audience.js";
 
 /**
  * Token fields that core Foundry (v13+) treats as movement. Used only if the document class does not
@@ -149,14 +150,15 @@ export class VisageInterceptor {
     }
 
     /**
-     * Calculates the visual composite of the stack over the given snapshot, synchronously.
+     * Calculates the visual composite of the stack over the given snapshot, synchronously: what
+     * the token's document shows, which is the public stack (see VisageAudience).
      * @param {Object} snapshot - The background snapshot to compose over.
      * @param {Object[]} activeStack - The active Visage layers.
      * @returns {Object} The flattened values the token should display.
      * @private
      */
     static _computeFlatComposite(snapshot, activeStack) {
-        const compositeState = VisageComposer._calculateCompositeState(snapshot, activeStack);
+        const compositeState = VisageComposer._calculateCompositeState(snapshot, VisageAudience.publicComposition(activeStack));
         const finalData = VisageComposer._reconstructFinalData(compositeState);
         return foundry.utils.flattenObject(finalData);
     }

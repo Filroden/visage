@@ -3,6 +3,51 @@
  * @module visage
  */
 
+import { VisageDataModel } from "../data/visage-data-model.js";
+
+/**
+ * The parts of a Visage's changes that a layer with an audience shows, by group. Each group is
+ * named for what a user sees change (the Stage 10 interface lists them).
+ */
+const SHOWN = Object.freeze({
+    image: (c) => Boolean(c.texture?.src) || c.scale != null || c.mirrorX != null || c.mirrorY != null || c.texture?.anchorX != null || c.texture?.anchorY != null || c.texture?.fit != null,
+    opacity: (c) => c.alpha != null,
+    name: (c) => Boolean(c.name),
+    ring: (c) => isSwitched(c.ring),
+    effects: (c) => hasEffects(c, "visual"),
+    sounds: (c) => hasEffects(c, "audio"),
+});
+
+/**
+ * The parts a layer with an audience leaves out, for everyone: each is shared by every user
+ * (size and rotation lock decide movement and measurement, light and Token Magic FX filters are
+ * drawn for everyone, the portrait is the actor's), or can't yet follow an audience (Dylan's
+ * Animated Tokens sprite sheets).
+ */
+const LEFT_OUT = Object.freeze({
+    size: (c) => c.width != null || c.height != null || c.depth != null,
+    disposition: (c) => c.disposition != null,
+    light: (c) => isSwitched(c.light) || Object.values(c.flags?.["rmu-lighting-vision"] ?? {}).some((value) => value != null),
+    rotationLock: (c) => c.lockRotation != null,
+    portrait: (c) => Boolean(c.portrait),
+    filters: (c) => hasEffects(c, "tmfx"),
+    animation: (c) => c.flags?.["dylans-animated-tokens"]?.spritesheet === true,
+});
+
+/** The keys of a layer's changes kept for a layer with an audience (see visualChanges). */
+const VISUAL_KEYS = Object.freeze(["name", "alpha", "texture", "scale", "mirrorX", "mirrorY", "ring", "effects"]);
+
+/** Whether a ring or light is switched on or off (not inherited). */
+function isSwitched(part) {
+    const { ON, OFF } = VisageDataModel.SWITCH;
+    return part?.state === ON || part?.state === OFF;
+}
+
+/** Whether a Visage has an effect of a type that is switched on. */
+function hasEffects(changes, type) {
+    return (changes.effects ?? []).some((effect) => effect?.type === type && !effect.disabled);
+}
+
 /**
  * A layer's audience says which tokens it is shown to. What a client shows depends on the tokens
  * its user is looking through (the viewers): a layer is shown on that client if any viewer is in
@@ -22,6 +67,11 @@
  * Layers everyone sees, and "everyone except" layers (most users see those), make up the public
  * stack, which is what the token's document shows. "Only" layers are never part of it: each
  * client that should see one shows it itself.
+ *
+ * A layer with an audience shows only its visual changes (image, opacity, name, ring, effects and
+ * sounds); what it leaves out (see split) reaches nobody, including the public stack, so the
+ * tokens an "everyone except" layer is hidden from don't see it change size, say. The layer keeps
+ * those changes, so showing it to everyone again brings them back.
  *
  * Everything here is a pure function of its arguments.
  */
@@ -132,6 +182,62 @@ export class VisageAudience {
         const listed = new Set(audience.tokens);
         if (audience.kind === this.KINDS.ONLY) return viewers.some((id) => listed.has(id));
         return viewers.some((id) => !listed.has(id));
+    }
+
+    /**
+     * What a Visage would show to an audience, and what it would leave out, by group (see SHOWN
+     * and LEFT_OUT). Works on a Visage's `changes` as saved or on a layer's: an inherited ring or
+     * light is in neither list, and a wildcard image path counts as an image. Macros are in
+     * neither: they run once, for the user who applies the Visage.
+     * @param {Object|null|undefined} changes
+     * @returns {{shown: string[], leftOut: string[]}}
+     */
+    static split(changes) {
+        const c = changes ?? {};
+        const groups = (tests) => Object.entries(tests).filter(([, test]) => test(c)).map(([group]) => group);
+        return { shown: groups(SHOWN), leftOut: groups(LEFT_OUT) };
+    }
+
+    /**
+     * Whether a Visage has anything an audience can be shown. One that doesn't can't be given
+     * an audience.
+     * @param {Object|null|undefined} changes
+     * @returns {boolean}
+     */
+    static canShow(changes) {
+        return this.split(changes).shown.length > 0;
+    }
+
+    /**
+     * A copy of a layer's changes with only what an audience is shown (see split).
+     * @param {Object|null|undefined} changes
+     * @returns {Object}
+     */
+    static visualChanges(changes) {
+        const kept = {};
+        for (const key of VISUAL_KEYS) {
+            if (changes && Object.hasOwn(changes, key)) kept[key] = foundry.utils.deepClone(changes[key]);
+        }
+        return kept;
+    }
+
+    /**
+     * Layers ready to compose: a layer with an audience is replaced by a copy holding only its
+     * visual changes, so what it leaves out reaches nobody; other layers are passed as they are.
+     * @param {Object[]} layers
+     * @returns {Object[]}
+     */
+    static forComposing(layers) {
+        return (layers ?? []).map((layer) => (this.isEveryone(layer) ? layer : { ...layer, changes: this.visualChanges(layer.changes) }));
+    }
+
+    /**
+     * The public stack, ready to compose: what the token's document shows.
+     * @param {Object[]} stack
+     * @returns {Object[]}
+     */
+    static publicComposition(stack) {
+        return this.forComposing(this.publicLayers(stack));
     }
 
     /**

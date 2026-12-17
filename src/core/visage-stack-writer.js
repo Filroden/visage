@@ -36,6 +36,8 @@ const REFUSALS = {
     hiddenIdentity: "the token's identity is hidden from the sender",
     clearsHidden: "clearing the stack would remove Visages hidden from the sender",
     identityAudience: "an identity is seen by everyone, so it can't have an audience",
+    nothingToShow: "the Visage only changes what every token shares, so it can't have an audience",
+    playerAudiences: "players can't set audiences in this world",
 };
 
 /**
@@ -264,7 +266,7 @@ export class VisageStackWriter {
     static async _writeApply(tokenDoc, current, { layer, switchIdentity = false, clearStack = false }, user) {
         if (typeof layer?.id !== "string") return refused(REFUSALS.badPayload);
 
-        const audienceRefusal = this._audienceRefusal(layer, { switchIdentity, clearStack });
+        const audienceRefusal = this._audienceRefusal(layer, { switchIdentity, clearStack }, user);
         if (audienceRefusal) return refused(audienceRefusal);
 
         const refusal = this._applyRefusal(tokenDoc, current, layer.id, { switchIdentity, clearStack }, user);
@@ -312,13 +314,31 @@ export class VisageStackWriter {
      * `audience` key keeps the one it replaces (see VisageStackOps.apply); null is everyone.
      * @param {Object} layer
      * @param {{switchIdentity: boolean, clearStack: boolean}} options
+     * @param {User} user
      * @returns {string|null} One of REFUSALS.
      * @private
      */
-    static _audienceRefusal(layer, { switchIdentity, clearStack }) {
+    static _audienceRefusal(layer, { switchIdentity, clearStack }, user) {
         if (!Object.hasOwn(layer, "audience") || layer.audience === null) return null;
         if (VisageAudience.problem(layer.audience)) return REFUSALS.badPayload;
-        if (switchIdentity || clearStack || layer.mode === "identity") return REFUSALS.identityAudience;
+        if (!VisageAudience.normalise(layer.audience)) return null;
+        return this._newAudienceRefusal(layer, switchIdentity || clearStack, user);
+    }
+
+    /**
+     * Why a layer can't be given an audience (other than everyone), or null: an identity is seen
+     * by everyone, a Visage with nothing an audience can be shown would show nothing to anyone,
+     * and the world setting can stop players setting audiences.
+     * @param {Object} layer
+     * @param {boolean} isIdentity - The layer is, or is becoming, the token's identity.
+     * @param {User} user
+     * @returns {string|null} One of REFUSALS.
+     * @private
+     */
+    static _newAudienceRefusal(layer, isIdentity, user) {
+        if (!user.isGM && !game.settings.get(MODULE_ID, "playerAudiences")) return REFUSALS.playerAudiences;
+        if (isIdentity || layer.mode === "identity") return REFUSALS.identityAudience;
+        if (!VisageAudience.canShow(layer.changes)) return REFUSALS.nothingToShow;
         return null;
     }
 
@@ -369,9 +389,11 @@ export class VisageStackWriter {
     }
 
     /**
-     * Sets who sees a layer (see VisageStackOps.setAudience). Only an overlay can have an
-     * audience; showing any layer to everyone is always allowed. A layer the stack doesn't have
-     * changes nothing, as for setDisabled.
+     * Sets who sees a layer (see VisageStackOps.setAudience). Only an overlay with something an
+     * audience can be shown can have an audience, and only a GM when the world setting stops
+     * players. A layer the stack doesn't have changes nothing, as for setDisabled.
+     *
+     * A layer with an audience leaves the portrait out, so the portrait is worked out again.
      * @private
      */
     static async _writeSetAudience(tokenDoc, current, { layerId, audience }, user) {
@@ -380,14 +402,19 @@ export class VisageStackWriter {
 
         const layer = current.stack.find((l) => l.id === layerId);
         if (!layer) return unchanged(current);
-        const isIdentity = layerId === current.identity || layer.mode === "identity";
-        if (audience !== null && isIdentity) return refused(REFUSALS.identityAudience);
+        if (!user.isGM && !game.settings.get(MODULE_ID, "playerAudiences")) return refused(REFUSALS.playerAudiences);
+        if (VisageAudience.normalise(audience)) {
+            const refusal = this._newAudienceRefusal(layer, layerId === current.identity, user);
+            if (refusal) return refused(refusal);
+        }
 
         const { stack, changed } = VisageStackOps.setAudience(current.stack, layerId, audience);
         if (!changed) return unchanged(current);
 
+        const originalState = tokenDoc.getFlag(DATA_NAMESPACE, "originalState");
         const next = { stack, identity: current.identity };
         await this._writeStack(tokenDoc, next, current);
+        await this._updatePortrait(tokenDoc, VisageComposer.resolvePortrait(next.stack, originalState, originalState?.portrait ?? tokenDoc.actor?.img));
         return written(next, current, []);
     }
 
