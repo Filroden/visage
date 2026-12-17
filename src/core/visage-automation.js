@@ -249,7 +249,9 @@ export class VisageAutomation {
 
         if (!this._registry.has(tokenDoc.id)) return;
 
-        // 1. Throttle: Spatial changes, Visibility, AND Unlinked Token attribute changes
+        // 1. Throttle: Spatial changes, Visibility, region membership, AND Unlinked Token attribute
+        // changes. Core sends `_regions` to a token whenever its regions change, including when a
+        // region is created, moved, resized or deleted over a token that doesn't move.
         const keys = Object.keys(changes);
         const isRelevant = keys.some(
             (k) =>
@@ -259,6 +261,7 @@ export class VisageAutomation {
                 k === "-=elevation" ||
                 k === "rotation" ||
                 k === "hidden" ||
+                k === "_regions" ||
                 k === "delta" ||
                 k.startsWith("delta.") ||
                 k === "actorData" ||
