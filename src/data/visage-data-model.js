@@ -235,8 +235,8 @@ export class VisageDataModel extends foundry.abstract.DataModel {
 
                 // CUSTOM VISAGE PROPERTIES:
                 scale: new NumberField({ min: 0.01, required: false, nullable: true, label: "VISAGE.Config.List.Scale" }),
-                mirrorX: new BooleanField({ required: false, nullable: true, label: "VISAGE.Mirror.Label.Horizontal" }),
-                mirrorY: new BooleanField({ required: false, nullable: true, label: "VISAGE.Mirror.Label.Vertical" }),
+                mirrorX: new BooleanField({ required: false, nullable: true, initial: null, label: "VISAGE.Mirror.Label.Horizontal" }),
+                mirrorY: new BooleanField({ required: false, nullable: true, initial: null, label: "VISAGE.Mirror.Label.Vertical" }),
 
                 effects: new ArrayField(
                     new SchemaField({

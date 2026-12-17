@@ -491,6 +491,18 @@
             },
         },
         {
+            name: "A Visage saved without a mirroring, rotation lock or transition setting leaves it to the token",
+            async run() {
+                const { VisageDataModel } = await kit.importModuleFile(DATA_MODEL_MODULE_PATH);
+                const { changes } = new VisageDataModel({ label: "Test Inherit", mode: "overlay", changes: { alpha: 0.5 } }).toObject();
+                for (const key of ["mirrorX", "mirrorY", "lockRotation", "animateTransition"]) {
+                    check(changes[key] === null, `A Visage that doesn't set ${key} should store null (left to the token); it stores ${kit.describe(changes[key])}.`);
+                }
+                const set = new VisageDataModel({ label: "Test Set", mode: "overlay", changes: { mirrorX: false, mirrorY: true } }).toObject().changes;
+                check(set.mirrorX === false && set.mirrorY === true, `A Visage that sets its mirroring should keep it; it stores ${kit.describe({ mirrorX: set.mirrorX, mirrorY: set.mirrorY })}.`);
+            },
+        },
+        {
             name: "Stack changes: setting an audience, and applying a Visage again keeps it",
             async run() {
                 const Ops = await stackOps();

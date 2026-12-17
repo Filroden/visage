@@ -58,17 +58,11 @@
         identity: "VisageTestAuIdnt",
     };
 
-    /**
-     * Mirroring left to the token, as the Editor saves it. Without it, the data model fills in
-     * "not mirrored" (false), which is a change to the image.
-     */
-    const INHERIT_MIRRORING = { mirrorX: null, mirrorY: null };
-
     const FIXTURE_VISAGES = [
         { id: IDS.mark, scope: "local", label: "Test Audience Mark", mode: "overlay", changes: { alpha: MARK_ALPHA, name: MARK_NAME } },
         { id: IDS.sun, scope: "local", label: "Test Audience Sun", mode: "overlay", changes: { texture: { src: SUN_TEXTURE } } },
         { id: IDS.mixed, scope: "local", label: "Test Audience Mixed", mode: "overlay", changes: { alpha: MIXED_ALPHA, ...SIZE(SHRUNK_SIZE), portrait: PORTRAIT } },
-        { id: IDS.lightOnly, scope: "local", label: "Test Audience Light", mode: "overlay", changes: { light: { state: "on", dim: 10, bright: 5 }, ...INHERIT_MIRRORING } },
+        { id: IDS.lightOnly, scope: "local", label: "Test Audience Light", mode: "overlay", changes: { light: { state: "on", dim: 10, bright: 5 } } },
         { id: IDS.identity, scope: "local", label: "Test Audience Identity", mode: "identity", changes: { texture: { src: IDENTITY_TEXTURE } } },
     ];
 
