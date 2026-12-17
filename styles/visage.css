@@ -250,7 +250,7 @@ li.context-item .visage-icon-domino {
 
 .visage option {
     background: var(--visage-bg-panel);
-    color: var(--visage-text-primary);
+    color: var(--visage-text-main);
     padding: var(--visage-space-xs) var(--visage-space-s);
 }
 
@@ -263,7 +263,7 @@ li.context-item .visage-icon-domino {
 
 .visage optgroup {
     background-color: var(--visage-bg-base);
-    color: var(--visage-text-primary);
+    color: var(--visage-text-main);
     font-weight: bold;
     font-style: italic;
     padding-block: 3px 1px;
@@ -758,7 +758,7 @@ li.context-item .visage-icon-domino {
 }
 
 .visage.visage-selector-app .window-content {
-    background-color: var(--visage-bg-main) !important;
+    background-color: var(--visage-bg-panel) !important;
     padding: var(--visage-space-m);
     box-shadow: var(--visage-shadow-window);
     z-index: 20;
@@ -4971,7 +4971,7 @@ button.visage-tool-icon {
     height: 28px;
     min-width: 60px;
     margin-block-start: 3px;
-    border-radius: var(--visage-radius-s);
+    border-radius: var(--visage-radius-small);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -5237,7 +5237,7 @@ button.visage-tool-icon {
     top: 50%;
     inset-inline-start: 50%;
     transform: translate(-50%, -50%);
-    border: 0.125rem dashed var(--visage-text-primary);
+    border: 0.125rem dashed var(--visage-text-main);
     border-radius: 50%;
     pointer-events: none;
     z-index: 11;
