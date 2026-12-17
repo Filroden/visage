@@ -10,6 +10,7 @@ import { VisageStackOps } from "./visage-stack-ops.js";
 import { VisageVisibility } from "./visage-visibility.js";
 import { VisageUtilities } from "../utils/visage-utilities.js";
 import { VisageStack } from "./visage-stack.js";
+import { VisageAudience } from "./visage-audience.js";
 
 const MESSAGES = {
     request: "stack.request",
@@ -34,6 +35,7 @@ const REFUSALS = {
     hidden: "the Visage is hidden from the sender",
     hiddenIdentity: "the token's identity is hidden from the sender",
     clearsHidden: "clearing the stack would remove Visages hidden from the sender",
+    identityAudience: "an identity is seen by everyone, so it can't have an audience",
 };
 
 /**
@@ -90,6 +92,7 @@ export class VisageStackWriter {
         remove: "_writeRemove",
         setDisabled: "_writeSetDisabled",
         setEffectValues: "_writeSetEffectValues",
+        setAudience: "_writeSetAudience",
         reorder: "_writeReorder",
         revert: "_writeRevert",
     };
@@ -104,10 +107,11 @@ export class VisageStackWriter {
      * Makes a change to a token's stack: written here when this client is the writer, otherwise
      * sent to the active GM.
      * @param {TokenDocument} tokenDoc
-     * @param {"apply"|"remove"|"setDisabled"|"setEffectValues"|"reorder"|"revert"} change
+     * @param {"apply"|"remove"|"setDisabled"|"setEffectValues"|"setAudience"|"reorder"|"revert"} change
      * @param {Object} [payload] - apply: `{ layer, switchIdentity, clearStack }`; remove:
      *   `{ layerId }`; setDisabled: `{ layerId, disabled }`; setEffectValues: `{ layerId, values }`
-     *   (a radius for each effect, by effect id); reorder: `{ order }`; revert: none.
+     *   (a radius for each effect, by effect id); setAudience: `{ layerId, audience }` (null for
+     *   everyone); reorder: `{ order }`; revert: none.
      * @returns {Promise<StackResult>}
      */
     static async change(tokenDoc, change, payload = {}) {
@@ -260,6 +264,9 @@ export class VisageStackWriter {
     static async _writeApply(tokenDoc, current, { layer, switchIdentity = false, clearStack = false }, user) {
         if (typeof layer?.id !== "string") return refused(REFUSALS.badPayload);
 
+        const audienceRefusal = this._audienceRefusal(layer, { switchIdentity, clearStack });
+        if (audienceRefusal) return refused(audienceRefusal);
+
         const refusal = this._applyRefusal(tokenDoc, current, layer.id, { switchIdentity, clearStack }, user);
         if (refusal) return refused(refusal);
 
@@ -298,6 +305,21 @@ export class VisageStackWriter {
         if (!switchIdentity || !current.identity || current.identity === layerId) return null;
         const identity = VisageVisibility.find(tokenDoc.actor, current.identity);
         return !identity || VisageVisibility.isHiddenFrom(identity, user) ? REFUSALS.hiddenIdentity : null;
+    }
+
+    /**
+     * Why a layer being applied can't have the audience it carries, or null. A layer without an
+     * `audience` key keeps the one it replaces (see VisageStackOps.apply); null is everyone.
+     * @param {Object} layer
+     * @param {{switchIdentity: boolean, clearStack: boolean}} options
+     * @returns {string|null} One of REFUSALS.
+     * @private
+     */
+    static _audienceRefusal(layer, { switchIdentity, clearStack }) {
+        if (!Object.hasOwn(layer, "audience") || layer.audience === null) return null;
+        if (VisageAudience.problem(layer.audience)) return REFUSALS.badPayload;
+        if (switchIdentity || clearStack || layer.mode === "identity") return REFUSALS.identityAudience;
+        return null;
     }
 
     /** @private */
@@ -339,6 +361,29 @@ export class VisageStackWriter {
         if (this._isHiddenLayer(tokenDoc, layerId, user)) return refused(REFUSALS.hidden);
 
         const { stack, changed } = VisageStackOps.setEffectValues(current.stack, layerId, values);
+        if (!changed) return unchanged(current);
+
+        const next = { stack, identity: current.identity };
+        await this._writeStack(tokenDoc, next, current);
+        return written(next, current, []);
+    }
+
+    /**
+     * Sets who sees a layer (see VisageStackOps.setAudience). Only an overlay can have an
+     * audience; showing any layer to everyone is always allowed. A layer the stack doesn't have
+     * changes nothing, as for setDisabled.
+     * @private
+     */
+    static async _writeSetAudience(tokenDoc, current, { layerId, audience }, user) {
+        if (typeof layerId !== "string" || audience === undefined || VisageAudience.problem(audience)) return refused(REFUSALS.badPayload);
+        if (this._isHiddenLayer(tokenDoc, layerId, user)) return refused(REFUSALS.hidden);
+
+        const layer = current.stack.find((l) => l.id === layerId);
+        if (!layer) return unchanged(current);
+        const isIdentity = layerId === current.identity || layer.mode === "identity";
+        if (audience !== null && isIdentity) return refused(REFUSALS.identityAudience);
+
+        const { stack, changed } = VisageStackOps.setAudience(current.stack, layerId, audience);
         if (!changed) return unchanged(current);
 
         const next = { stack, identity: current.identity };

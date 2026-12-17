@@ -3,6 +3,8 @@
  * @module visage
  */
 
+import { VisageAudience } from "./visage-audience.js";
+
 /**
  * Each change takes the stack (and the token's identity) as they are when the change is written,
  * and returns new values without changing its arguments. None of them reads a token or writes
@@ -24,9 +26,15 @@ export class VisageStackOps {
     /**
      * Adds a layer. A layer with the same id is replaced, so applying a Visage again refreshes it
      * rather than adding a second copy.
+     *
+     * The replaced layer's audience is kept when the new layer doesn't say who sees it (has no
+     * `audience` key), so refreshing a layer (as the automation does) can't reveal it to tokens
+     * it was hidden from. `audience: null` shows the new layer to everyone. A layer that becomes
+     * the identity never keeps an audience: an identity is seen by everyone.
      * @param {{stack: Object[], identity: string|null}} current
      * @param {Object} change
-     * @param {Object} change.layer - The layer to add (it must have an `id`).
+     * @param {Object} change.layer - The layer to add (it must have an `id`). Its `audience`, if
+     *   given, is stored normalised (see VisageAudience.normalise).
      * @param {boolean} [change.switchIdentity=false] - The layer becomes the token's identity: the
      *   current identity's layer is removed, and the new layer goes to the bottom of the stack.
      * @param {boolean} [change.clearStack=false] - Every other layer is removed first, and the
@@ -34,15 +42,19 @@ export class VisageStackOps {
      * @returns {{stack: Object[], identity: string|null}}
      */
     static apply({ stack, identity }, { layer, switchIdentity = false, clearStack = false }) {
+        const becomesIdentity = switchIdentity || clearStack;
+        const replaced = (stack ?? []).find((l) => l.id === layer.id);
+
         let next = clearStack ? [] : copyOf(stack);
         if (switchIdentity && identity) next = next.filter((l) => l.id !== identity);
         next = next.filter((l) => l.id !== layer.id);
 
         const added = foundry.utils.deepClone(layer);
+        const audience = becomesIdentity ? null : Object.hasOwn(layer, "audience") ? layer.audience : replaced?.audience;
+        setAudienceOn(added, audience);
         if (switchIdentity) next.unshift(added);
         else next.push(added);
 
-        const becomesIdentity = switchIdentity || clearStack;
         return { stack: next, identity: becomesIdentity ? layer.id : (identity ?? null) };
     }
 
@@ -79,6 +91,27 @@ export class VisageStackOps {
         if (!layer || Boolean(layer.disabled) === disabled) return { stack: next, changed: false };
 
         layer.disabled = disabled;
+        return { stack: next, changed: true };
+    }
+
+    /**
+     * Sets who sees a layer. Like setDisabled, this sets the audience it is given rather than
+     * changing the current one, so it is safe to repeat.
+     *
+     * This doesn't check that the layer may have an audience (an identity may not); the stack
+     * writer does, as it knows which layer is the token's identity.
+     * @param {Object[]} stack
+     * @param {string} layerId
+     * @param {Object|null} audience - The audience (see VisageAudience), or null for everyone.
+     * @returns {{stack: Object[], changed: boolean}} `changed` is false when the stack has no such
+     *   layer or it already has that audience.
+     */
+    static setAudience(stack, layerId, audience) {
+        const next = copyOf(stack);
+        const layer = next.find((l) => l.id === layerId);
+        if (!layer || VisageAudience.same(layer.audience, audience)) return { stack: next, changed: false };
+
+        setAudienceOn(layer, audience);
         return { stack: next, changed: true };
     }
 
@@ -136,6 +169,16 @@ export class VisageStackOps {
         const keepsIdentity = identity && keepIds.includes(identity);
         return { stack: next, identity: keepsIdentity ? identity : null, removedIds };
     }
+}
+
+/**
+ * Stores an audience on a layer (a copy, never a stored layer), normalised. Everyone is stored as
+ * no `audience` key, as on layers that never had one.
+ */
+function setAudienceOn(layer, audience) {
+    const normal = VisageAudience.normalise(audience);
+    if (normal) layer.audience = normal;
+    else delete layer.audience;
 }
 
 /** A deep copy, so a change never alters the stack it was given (which may be the token's own data). */
