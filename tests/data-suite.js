@@ -19,6 +19,9 @@
  * - a layer's audience (VisageAudience) decides which layers the token's document shows and which
  *   each set of viewers sees, is stored in one shape, and is read as everyone when it isn't one;
  *   and what a Visage shows to an audience and leaves out;
+ * - a region rule (shown to the tokens inside a region attached to the bearer) is stored in one
+ *   shape, is never public, is shown to viewers inside the region the client reports, goes with
+ *   every layer made from its Visage, and isn't kept by a layer applied again without it;
  * - the Dynamic Ring and Light Source switches saved before 5.15 (`ring.enabled`, `light.active`)
  *   become states when a Visage is loaded, the v5.15 migration saves them, and layers already on
  *   tokens (VisageStack) are read in the new shape without changing what's stored.
@@ -84,6 +87,19 @@
 
     const only = (...tokens) => ({ kind: "only", tokens });
     const except = (...tokens) => ({ kind: "except", tokens });
+    const region = (name = null) => ({ kind: "region", region: name });
+
+    /** What a client would report for region rules: the tokens inside, by the rule's region (any: null). */
+    const regionsReporting = (insideByRegion) => {
+        const asked = [];
+        return {
+            asked,
+            tokensInside(rule) {
+                asked.push(rule.region);
+                return new Set(insideByRegion[rule.region ?? "any"] ?? []);
+            },
+        };
+    };
 
     /** Visage changes in the shape saved before 5.15: the ring and light switched on, or not. */
     const oldSwitches = (on) => ({
@@ -436,7 +452,7 @@
                 const Audience = await audiences();
                 check(kit.describe(Audience.normalise(only("b", "a", "b"))) === kit.describe(only("a", "b")), `Token ids should be sorted with no repeats; got ${kit.describe(Audience.normalise(only("b", "a", "b")))}.`);
                 check(kit.describe(Audience.normalise(only())) === kit.describe(only()), "An \"only\" audience with no tokens should be kept (a layer nobody sees for now).");
-                for (const everyone of [null, undefined, except(), { kind: "region" }, { kind: "only" }, "A", ["A"]]) {
+                for (const everyone of [null, undefined, except(), { kind: "nearby" }, { kind: "only" }, "A", ["A"]]) {
                     check(Audience.normalise(everyone) === null, `${kit.describe(everyone)} should be read as everyone; got ${kit.describe(Audience.normalise(everyone))}.`);
                 }
                 check(Audience.same(null, except()) && Audience.same(only("b", "a"), only("a", "b")) && !Audience.same(only("a"), except("a")), "Audiences should compare by meaning: everyone matches an empty exception list, and token order doesn't count.");
@@ -488,6 +504,85 @@
                 const composed = Audience.publicComposition(stack);
                 check(layerIds(composed) === "base,exceptA" && composed[0] === stack[0], `The public composition should hold the base layer as it is and the "everyone except" layer; got ${kit.describe(composed)}.`);
                 check(kit.describe(composed[1].changes) === kit.describe({ alpha: 0.4 }) && stack[2].changes.width === 1, `An audience layer should be composed with its visual changes only, leaving the stored layer alone; got ${kit.describe(composed[1].changes)}.`);
+            },
+        },
+        {
+            name: "Audiences: a region rule is stored in one shape and shown to the viewers inside its region",
+            async run() {
+                const Audience = await audiences();
+                check(kit.describe(Audience.normalise({ kind: "region", region: "  Fear Aura " })) === kit.describe(region("Fear Aura")), `A region's name should be stored trimmed; got ${kit.describe(Audience.normalise({ kind: "region", region: "  Fear Aura " }))}.`);
+                for (const any of [{ kind: "region" }, { kind: "region", region: "" }, { kind: "region", region: "   " }, { kind: "region", region: null, tokens: ["A"] }]) {
+                    check(kit.describe(Audience.normalise(any)) === kit.describe(region()), `${kit.describe(any)} should be a rule for any region; got ${kit.describe(Audience.normalise(any))}.`);
+                }
+                check(Audience.isNormal(region("Aura")) && !Audience.isNormal({ kind: "region", region: " Aura" }) && !Audience.isNormal({ region: "Aura", kind: "region", tokens: [] }), "Only a region rule in its stored shape should be read without a copy.");
+                check(Audience.same(region("Aura"), { kind: "region", region: " Aura " }) && Audience.same(region(), { kind: "region", region: "" }), "Region rules should compare by meaning.");
+                check(!Audience.same(region("Aura"), region()) && !Audience.same(region(), null) && !Audience.same(region(), only()), "A named region, any region, everyone and an empty \"only\" list are all different.");
+                check(Audience.problem(region("Aura")) === null && Audience.problem(region()) === null && Audience.problem({ kind: "region" }) === null, "The stack writer should accept a region rule with a name, or with none.");
+                for (const bad of [{ kind: "region", region: 5 }, { kind: "region", region: ["Aura"] }]) {
+                    check(Audience.problem(bad) !== null, `The stack writer should refuse ${kit.describe(bad)}.`);
+                }
+
+                const aura = layer("aura", { audience: region("Fear Aura") });
+                check(Audience.isRegion(aura) && !Audience.isRegion(layer("x", { audience: only("A") })) && !Audience.isRegion(layer("y")), "isRegion should tell region layers apart.");
+                check(!Audience.isPublic(aura) && !Audience.isEveryone(aura), "A region layer should never be part of the public stack.");
+
+                const regions = regionsReporting({ "Fear Aura": ["A"], any: ["A", "B"] });
+                check(Audience.isShownTo(aura, ["A"], regions) && !Audience.isShownTo(aura, ["B"], regions), "A region layer should be shown to a viewer inside its region and not to one outside it.");
+                check(kit.describe(regions.asked) === kit.describe(["Fear Aura", "Fear Aura"]), `The client should be asked about the rule's own region; it was asked about ${kit.describe(regions.asked)}.`);
+                check(Audience.isShownTo(layer("any", { audience: region() }), ["C", "B"], regions), "A rule for any region should be shown when any viewer is inside one of the bearer's regions.");
+                check(!Audience.isShownTo(aura, ["A"]) && !Audience.isShownTo(aura, ["A"], { tokensInside: () => null }), "Without a client's report of who is inside, a region layer should be shown to nobody.");
+                check(!Audience.isShownTo(aura, [], regions), "With no viewers, a region layer should not be shown (it isn't public).");
+
+                const stack = [layer("base"), aura, layer("onlyB", { audience: only("B") })];
+                check(layerIds(Audience.visibleLayers(stack, ["A"], regions)) === "base,aura" && layerIds(Audience.visibleLayers(stack, ["A"])) === "base", "visibleLayers should pass the client's report on to each region layer.");
+                check(layerIds(Audience.publicLayers(stack)) === "base", `The public stack should leave region layers out; got ${layerIds(Audience.publicLayers(stack))}.`);
+
+                const fear = { id: "RegionId00000001", name: "Fear Aura" };
+                check(Audience.matchesRegion(region("Fear Aura"), fear) && Audience.matchesRegion(region("RegionId00000001"), fear) && Audience.matchesRegion(region(), fear), "A region should match a rule by name, by id, or a rule for any region.");
+                check(!Audience.matchesRegion(region("fear aura"), fear) && !Audience.matchesRegion(region("Fear Aura"), null), "A region should match by its exact name only, and no region matches nothing.");
+
+                const { VisageStack } = await kit.importModuleFile(STACK_MODULE_PATH);
+                const stored = layer("stored", { audience: region("Aura") });
+                check(VisageStack.normaliseLayer(stored) === stored, "A layer with a region rule in its stored shape should be read as it is.");
+                check(kit.describe(VisageStack.normaliseLayer(layer("odd", { audience: { kind: "region", region: " Aura " } })).audience) === kit.describe(region("Aura")), "A region rule not in its stored shape should be read in it.");
+            },
+        },
+        {
+            name: "Stack changes: a region rule isn't kept when a Visage is applied again without one",
+            async run() {
+                const Ops = await stackOps();
+                const start = { stack: [layer("base"), layer("aura", { audience: region("Aura") }), layer("illusion", { audience: only("t1") })], identity: "base" };
+                const untouched = kit.describe(start);
+                const audienceOf = (stack, id) => stack.find((entry) => entry.id === id)?.audience;
+
+                const withoutRule = Ops.apply(start, { layer: layer("aura") });
+                check(!("audience" in withoutRule.stack.at(-1)), `A layer applied again without a region rule should lose it; got ${kit.describe(withoutRule.stack.at(-1))}.`);
+                const withRule = Ops.apply(start, { layer: layer("aura", { audience: region(" Aura ") }) });
+                check(kit.describe(audienceOf(withRule.stack, "aura")) === kit.describe(region("Aura")), `A layer applied again with its rule should store it normalised; got ${kit.describe(audienceOf(withRule.stack, "aura"))}.`);
+                const illusion = Ops.apply(start, { layer: layer("illusion") });
+                check(kit.describe(audienceOf(illusion.stack, "illusion")) === kit.describe(only("t1")), "A token audience should still be kept when a layer is applied again without one.");
+
+                const set = Ops.setAudience(start.stack, "illusion", region());
+                check(set.changed && kit.describe(audienceOf(set.stack, "illusion")) === kit.describe(region()), `Setting a region rule gave ${kit.describe(set)}.`);
+                check(!Ops.setAudience(set.stack, "illusion", { kind: "region", region: "" }).changed, "Setting the same region rule again should change nothing.");
+                check(kit.describe(start) === untouched, `A change altered the stack it was given: ${kit.describe(start)}.`);
+            },
+        },
+        {
+            name: "A Visage's audience rule is saved with it and goes with every layer made from it",
+            async run() {
+                const { VisageDataModel } = await kit.importModuleFile(DATA_MODEL_MODULE_PATH);
+                const saved = new VisageDataModel({ label: "Test Aura", mode: "overlay", audience: { kind: "region", region: "Fear Aura" }, changes: { alpha: 0.5 } }).toObject();
+                check(kit.describe(saved.audience) === kit.describe(region("Fear Aura")), `A Visage's region rule should be saved; got ${kit.describe(saved.audience)}.`);
+                const anyRegion = new VisageDataModel({ label: "Test Aura", mode: "overlay", audience: { kind: "region" }, changes: {} }).toObject();
+                check(kit.describe(anyRegion.audience) === kit.describe(region()), `A rule with no region named should be saved as any region; got ${kit.describe(anyRegion.audience)}.`);
+                const none = new VisageDataModel({ label: "Test Plain", mode: "overlay", changes: {} }).toObject();
+                check(none.audience === null, `A Visage without a rule should save none; got ${kit.describe(none.audience)}.`);
+
+                const layered = await Data().toLayer({ id: "VisageTestAura01", label: "Test Aura", mode: "overlay", audience: { kind: "region", region: " Fear Aura " }, changes: { alpha: 0.5 } }, "global");
+                check(kit.describe(layered.audience) === kit.describe(region("Fear Aura")), `A layer made from a Visage with a rule should carry it; got ${kit.describe(layered.audience)}.`);
+                const plain = await Data().toLayer({ id: "VisageTestPlain1", label: "Test Plain", mode: "overlay", changes: { alpha: 0.5 } }, "global");
+                check(!("audience" in plain), `A layer made from a Visage without a rule should have no audience key (so an applied layer keeps its own); got ${kit.describe(plain.audience)}.`);
             },
         },
         {

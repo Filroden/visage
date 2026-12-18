@@ -414,6 +414,9 @@
     /** A player's canvas draws the scene after it's activated, which takes as long as the GM's. */
     const DRAW_TIMEOUT_MS = SCENE_READY_TIMEOUT_MS;
 
+    /** How long showScene waits for a view to draw the scene before asking for it again. */
+    const SCENE_RETRY_MS = 10000;
+
     /**
      * Runs a function as the player, in the second browser session the automated runner opens,
      * and returns its result. The function is sent as source text, so it can only use its one
@@ -520,11 +523,23 @@
     /**
      * Shows the scene on this client and waits until it's drawn. A client that is already
      * connected isn't always moved to a newly activated scene (for example, when it was moved
-     * back to the previously active scene a moment before), so it is asked to view it.
+     * back to the previously active scene a moment before), so it is asked to view it. The scene
+     * may not have reached this client yet, so that is waited for first; and a view that hasn't
+     * drawn the scene within SCENE_RETRY_MS is asked for once more.
      */
     async function showScene(sceneId) {
-        if (canvas.scene?.id !== sceneId) await game.scenes.get(sceneId)?.view();
-        await waitForScene(sceneId);
+        await expectEventually(`scene ${sceneId} to reach this client`, () => game.scenes.has(sceneId), () => game.scenes.map((scene) => scene.id), { timeout: DRAW_TIMEOUT_MS });
+        const reading = () => ({ drawn: canvas.scene?.id ?? null, ready: canvas.ready, loading: canvas.loading ?? null, active: game.scenes.active?.id ?? null });
+        for (const timeout of [SCENE_RETRY_MS, DRAW_TIMEOUT_MS]) {
+            if (canvas.scene?.id !== sceneId) await game.scenes.get(sceneId).view();
+            try {
+                await expectEventually("the scene to be drawn", () => canvas.ready && canvas.scene?.id === sceneId, reading, { timeout });
+                return;
+            } catch (err) {
+                if (timeout === DRAW_TIMEOUT_MS) throw err;
+                console.warn(`Visage Tests | Scene ${sceneId} wasn't drawn after ${timeout}ms (${describe(reading())}); viewing it again.`);
+            }
+        }
     }
 
     /** Waits until this client has drawn the token, and returns it. */
