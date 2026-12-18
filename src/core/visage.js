@@ -144,7 +144,7 @@ export class Visage {
 
         // Terminate all audio gracefully when the scene unloads
         Hooks.on("canvasTearDown", () => {
-            VisageSequencer.stopAllAudio();
+            VisageSequencer.clearCanvas();
         });
     }
 
@@ -159,6 +159,7 @@ export class Visage {
     static _restoreAll() {
         if (!canvas.ready) return;
         if (game.modules.get("sequencer")?.active && !Visage.sequencerReady) return;
+        VisageSequencer.canvasReady();
         canvas.tokens.placeables.forEach((token) => VisageSequencer.restore(token));
     }
 
@@ -235,10 +236,13 @@ export class Visage {
             const minDelaySeconds = activeEffects.length ? Math.min(0, ...activeEffects.map((e) => e.delay)) : 0;
             const offsetMS = Math.abs(minDelaySeconds) * 1000;
 
-            // 4. Orchestrate Subsystems
-            this._runVisualFX(token, layer, stack, matrixChanged, anticipatedState, isBase);
+            // 4. Orchestrate Subsystems. The layer is played as the stack will hold it: applying a
+            // Visage again keeps the audience it had unless told otherwise.
+            const played = stack.find((l) => l.id === layer.id) ?? layer;
+            this._runVisualFX(token, played, stack, matrixChanged, anticipatedState, isBase);
             this._runMacros(token, data, offsetMS, activeEffects);
-            this._runTMFX(token, layer.id, offsetMS, activeEffects);
+            if (VisageAudience.isEveryone(played)) this._runTMFX(token, layer.id, offsetMS, activeEffects);
+            else this._noteFiltersLeftOut(token, played);
 
             if (offsetMS > 0) {
                 // Pause the queue so the pre-effect can play before the stack is written
@@ -514,6 +518,20 @@ export class Visage {
         }
     }
 
+    /**
+     * Says in the console, for a GM, that a layer's Token Magic FX filters aren't applied because
+     * it has an audience: filters are drawn for everyone, so a layer with an audience leaves them
+     * out (see VisageAudience.split).
+     * @param {Token} token
+     * @param {Object} layer
+     * @private
+     */
+    static _noteFiltersLeftOut(token, layer) {
+        if (!game.user.isGM || !VisageTokenMagic.isActive) return;
+        if (!(layer.changes?.effects ?? []).some((e) => e.type === "tmfx" && !e.disabled)) return;
+        console.info(`Visage | "${layer.label}" on ${token.name} has an audience, so its Token Magic FX filters aren't applied (they are drawn for everyone).`);
+    }
+
     static _runTMFX(token, layerId, offsetMS, activeFX) {
         if (!VisageTokenMagic.isActive) return;
 
@@ -672,6 +690,10 @@ export class Visage {
      *
      * `tokens` is a list of token ids, TokenDocuments or tokens on the canvas, all on the scene of
      * the token wearing the layer, or `"targets"` for this user's targeted tokens on that scene.
+     *
+     * The layer's effects follow (see _followAudienceChange): given an audience, its shared copies
+     * end and each client plays its own where the layer is shown; shown to everyone again, each
+     * client ends its own and this client plays the shared copies of its looping effects.
      * @param {Token|string} tokenOrId - The token wearing the layer, or its id.
      * @param {string} layerId - The layer (the applied Visage's id).
      * @param {Object|string|null} audience
@@ -692,7 +714,8 @@ export class Visage {
         if (resolved === undefined) return false;
 
         return this._queueTask(token.id, async () => {
-            const layer = VisageStack.read(token).find((l) => l.id === layerId);
+            const currentStack = VisageStack.read(token);
+            const layer = currentStack.find((l) => l.id === layerId);
             if (!layer) return false;
 
             const identity = token.document.getFlag(DATA_NAMESPACE, "identity") ?? null;
@@ -700,8 +723,52 @@ export class Visage {
             if (!resolved && !this._playersMaySetAudiences()) return false;
 
             const result = await VisageStackWriter.change(token.document, "setAudience", { layerId, audience: resolved });
-            return result.ok;
+            if (!result.ok) return false;
+
+            // Unchanged on the token: another client already made this change, and its effects
+            const written = result.stack?.find((l) => l.id === layerId);
+            if (result.changed && written) await this._followAudienceChange(token, layer, written, currentStack, result.stack);
+            return true;
         });
+    }
+
+    /**
+     * After the writer has changed who sees a layer: moves its effects between the shared copies
+     * every client sees and each client's own copies (see VisageSequencer), and adds or removes
+     * its Token Magic FX filters, which only a layer shown to everyone has. Each client starts or
+     * ends its own copies as it follows its view, so only the shared copies are handled here.
+     *
+     * Who sees the layer can also change what the token's document shows (an "everyone except"
+     * layer is composed, an "only" layer isn't), so the shared copies of the other layers are
+     * realigned if the token's frame moved.
+     * @param {Token} token
+     * @param {Object} before - The layer as this client had it.
+     * @param {Object} after - The layer as written.
+     * @param {Object[]} currentStack - This client's stack before the change.
+     * @param {Object[]} writtenStack - The stack as written.
+     * @private
+     */
+    static async _followAudienceChange(token, before, after, currentStack, writtenStack) {
+        const { anticipatedState, matrixChanged } = this._evaluateMatrixDiff(token.document, currentStack, writtenStack);
+        if (matrixChanged) {
+            for (const layer of writtenStack) {
+                if (layer.id !== after.id && !layer.disabled) VisageSequencer.refreshMatrix(token, layer.id, anticipatedState);
+            }
+        }
+
+        const wasEveryone = VisageAudience.isEveryone(before);
+        const isEveryone = VisageAudience.isEveryone(after);
+        if (wasEveryone === isEveryone || after.disabled) return;
+
+        if (isEveryone) {
+            VisageSequencer.playShared(token, after, anticipatedState);
+            if (VisageTokenMagic.isActive) await VisageTokenMagic.applyLayer(token, after);
+            return;
+        }
+
+        await VisageSequencer.endShared(token, after.id);
+        if (VisageTokenMagic.isActive) await VisageTokenMagic.removeLayer(token, after);
+        this._noteFiltersLeftOut(token, after);
     }
 
     /**
@@ -945,14 +1012,16 @@ export class Visage {
     }
 
     /**
-     * Handles applying or removing Token Magic FX for a toggled layer.
+     * Handles applying or removing Token Magic FX for a toggled layer. A layer with an audience
+     * has no filters (they are drawn for everyone).
      * @private
      */
     static async _toggleTMFX(token, layer, isVisible) {
         if (!VisageTokenMagic.isActive) return;
 
-        if (isVisible) await VisageTokenMagic.applyLayer(token, layer);
-        else await VisageTokenMagic.removeLayer(token, layer);
+        if (!isVisible) await VisageTokenMagic.removeLayer(token, layer);
+        else if (VisageAudience.isEveryone(layer)) await VisageTokenMagic.applyLayer(token, layer);
+        else this._noteFiltersLeftOut(token, layer);
     }
 
     /**

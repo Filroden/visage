@@ -3,6 +3,8 @@ import { VisageComposer } from "../core/visage-composer.js";
 import { VisageSocket } from "../core/visage-socket.js";
 import { VisageDataPaths } from "../core/visage-data-paths.js";
 import { VisageStack } from "../core/visage-stack.js";
+import { VisageAudience } from "../core/visage-audience.js";
+import { VisageView } from "../core/visage-view.js";
 
 /**
  * The messages this file sends on Visage's socket channel, so the other clients keep a token's
@@ -23,6 +25,14 @@ const BASE_TAG = "visage-base";
 const MASK_TAG_PREFIX = "visage-mask-";
 
 /**
+ * The tag prefix of a client's own copies of an overlay's effects when the overlay has an
+ * audience, followed by the overlay's id. These copies are named and found apart from the shared
+ * ones (their tag is also their origin), so nothing that ends or realigns shared copies touches
+ * them, and the reverse.
+ */
+const LOCAL_TAG_PREFIX = "visage-local-";
+
+/**
  * Handles interactions with the Sequencer module to play and stop visual/audio effects on tokens.
  * Acts as a bridge between Visage data layers and the Sequencer/AudioHelper APIs.
  * @module visage
@@ -39,6 +49,12 @@ const MASK_TAG_PREFIX = "visage-mask-";
  * - Sounds aren't sent anywhere by Foundry's audio, so every client plays and stops each layer's
  *   sounds itself, told by the same messages, and only if its user can see the token.
  * - Restores (see restore) happen on one client, for that client only.
+ * - An overlay with an audience is never played for everyone. Each client plays its own copies
+ *   of its effects and sounds (named with LOCAL_TAG_PREFIX, on that client only) while the layer
+ *   is shown to the tokens its user is looking through (see VisageView), and ends them when it
+ *   stops being shown. Applying such a layer sends the same message as any other, and each client
+ *   decides for itself; after that, each client keeps its copies in step with its view (see
+ *   followView). Its copies are placed from that client's view of the token, not the public one.
  */
 export class VisageSequencer {
     /**
@@ -68,18 +84,64 @@ export class VisageSequencer {
      */
     static _pendingRadii = new Map();
 
-    /** Listens for the other clients' messages about effects. Called once, at start-up. */
+    /**
+     * The overlays with an audience whose own copies this client is playing, by token id, then by
+     * layer id. `frame` is the view frame the copies were placed in (see _frameKey), so a change of
+     * view can realign them. `pending` marks a layer started from an apply whose write hasn't
+     * reached this client yet (its pre-effect can hold the write back), so following the view
+     * doesn't end it for not being on the token.
+     * @type {Map<string, Map<string, {frame: string, pending: boolean}>>}
+     * @private
+     */
+    static _localLayers = new Map();
+
+    /**
+     * Whether effects can be played on this client's canvas. Set once Sequencer has set up a newly
+     * drawn canvas (see Visage._restoreAll), which destroys any effect played before; cleared when
+     * the canvas is torn down.
+     * @type {boolean}
+     * @private
+     */
+    static _canvasReady = false;
+
+    /**
+     * Listens for the other clients' messages about effects, and for changes to this client's
+     * view (see followView). Called once, at start-up.
+     */
     static registerMessages() {
         VisageSocket.on(MESSAGES.layerStarted, (message) => this._onLayerStarted(message));
         VisageSocket.on(MESSAGES.layerStopped, (message) => this._onLayerStopped(message));
         VisageSocket.on(MESSAGES.allStopped, (message) => this._onAllStopped(message));
         VisageSocket.on(MESSAGES.realigned, (message) => this._onRealigned(message));
         VisageSocket.on(MESSAGES.resized, (message) => this._onResized(message));
+        VisageView.afterRecompute((view) => this.followView(view));
     }
 
     /** The effect name prefix for a layer's effects. */
     static _tagFor(layerId, isBaseLayer) {
         return isBaseLayer ? BASE_TAG : `${MASK_TAG_PREFIX}${layerId}`;
+    }
+
+    /** The effect name prefix, and origin, of this client's own copies of an overlay's effects. */
+    static _localTagFor(layerId) {
+        return `${LOCAL_TAG_PREFIX}${layerId}`;
+    }
+
+    /** Whether a layer is played as each client's own copies: an overlay with an audience. */
+    static _hasAudience(layer, isBaseLayer = false) {
+        return !isBaseLayer && !VisageAudience.isEveryone(layer);
+    }
+
+    /** Effects can be played on this canvas again (see _canvasReady). */
+    static canvasReady() {
+        this._canvasReady = true;
+    }
+
+    /** The canvas is being torn down: stops every sound and forgets this client's own copies. */
+    static clearCanvas() {
+        this._canvasReady = false;
+        this._localLayers.clear();
+        this.stopAllAudio();
     }
 
     /**
@@ -90,54 +152,109 @@ export class VisageSequencer {
      * @param {boolean} isBaseLayer
      * @param {boolean} isRestore - If true, non-looping (one-shot) effects are skipped, and the
      *   effects are played on this client only (see restore).
+     *
+     * An overlay with an audience isn't played for everyone (see _startForAudience), and isn't
+     * restored here (see restore).
      */
     static async apply(token, layer, isBaseLayer = false, isRestore = false, anticipatedState = null) {
-        const effects = layer.changes?.effects || [];
-        const tag = this._tagFor(layer.id, isBaseLayer);
+        if (this._hasAudience(layer, isBaseLayer)) {
+            if (!isRestore) await this._startForAudience(token, layer);
+            return;
+        }
 
         // 1. Clean Slate. A restore has already cleared this client's playback, and must not end
         // the layer's effects on other clients (remove ends them everywhere).
         if (!isRestore) await this.remove(token, layer.id, isBaseLayer);
 
-        if (layer.disabled || !effects.length) return;
+        if (layer.disabled || !layer.changes?.effects?.length) return;
 
-        // 2 and 3. Which effects play, and the Zero Anchor offset
-        const { visuals, audios, offsetMS } = this._layerPlayback(layer, isRestore);
+        this._playShared(token, layer, isBaseLayer, { loopsOnly: isRestore, onThisClientOnly: isRestore, anticipatedState });
+    }
 
-        // 4. Anticipated State Resolution
+    /**
+     * Plays the shared copies of a layer's looping effects, for a layer that has just been shown
+     * to everyone again (see Visage.setAudience). One-shot effects aren't played again: the layer
+     * was already applied, and only who sees it changed. Every client ends its own copies of the
+     * layer as it follows its view, so nothing is ended here.
+     * @param {Token} token
+     * @param {Object} layer - The layer, now without an audience.
+     * @param {Object} [anticipatedState] - The token's texture state with the layer shown to everyone.
+     */
+    static playShared(token, layer, anticipatedState = null) {
+        if (this._hasAudience(layer) || layer.disabled || !layer.changes?.effects?.length) return;
+        this._playShared(token, layer, false, { loopsOnly: true, anticipatedState });
+    }
+
+    /**
+     * Plays a layer's effects through Sequencer and its sounds on this client, and (unless on this
+     * client only) tells the other clients to play the layer's sounds.
+     * @param {Token} token
+     * @param {Object} layer
+     * @param {boolean} isBaseLayer
+     * @param {Object} options
+     * @param {boolean} [options.loopsOnly=false] - Play only the looping effects.
+     * @param {boolean} [options.onThisClientOnly=false] - Play on this client only (a restore).
+     * @param {Object} [options.anticipatedState] - The token's texture state the effects line up with.
+     * @private
+     */
+    static _playShared(token, layer, isBaseLayer, { loopsOnly = false, onThisClientOnly = false, anticipatedState = null } = {}) {
+        const tag = this._tagFor(layer.id, isBaseLayer);
+
+        // Which effects play, and the Zero Anchor offset
+        const { visuals, audios, offsetMS } = this._layerPlayback(layer, loopsOnly);
+
         if (!anticipatedState) {
             const stack = VisageStack.read(token);
             const originalState = token.document?.getFlag("visage", "originalState") || {};
             anticipatedState = VisageComposer.resolveTextureState(stack, originalState);
         }
 
-        // 5. Fire Subsystems
         if (VisageUtilities.hasSequencer) {
-            this._playVisualEffects(token, visuals, tag, offsetMS, anticipatedState, layer.id, isRestore);
+            this._playVisualEffects(token, visuals, tag, offsetMS, anticipatedState, { origin: layer.id, onThisClientOnly });
         }
 
         if (audios.length > 0) this._playAudioEffects(token, audios, tag, offsetMS);
 
         // The visual effects reach the other clients through Sequencer; their sounds don't
-        if (!isRestore) VisageSocket.emit(MESSAGES.layerStarted, { tokenId: token.id, layer, isBaseLayer });
+        if (!onThisClientOnly) VisageSocket.emit(MESSAGES.layerStarted, { tokenId: token.id, layer, isBaseLayer, loopsOnly });
+    }
+
+    /**
+     * Applies an overlay with an audience: ends its earlier copies everywhere (shared and each
+     * client's own), then tells every client to play its own copies if the layer is shown to it,
+     * and does so here. Nothing is played for everyone.
+     *
+     * This runs before the layer is written, so each client works out its copies from its stack
+     * with the layer added, and marks the layer pending until the write arrives (see _localLayers).
+     * @param {Token} token
+     * @param {Object} layer
+     * @private
+     */
+    static async _startForAudience(token, layer) {
+        await this.remove(token, layer.id, false);
+        if (layer.disabled || !layer.changes?.effects?.length) return;
+
+        VisageSocket.emit(MESSAGES.layerStarted, { tokenId: token.id, layer, isBaseLayer: false, loopsOnly: false });
+        this._startLocalFor(token, layer, { loopsOnly: false });
     }
 
     /**
      * Which of a layer's effects play, and the "Zero Anchor" offset: a negative delay starts an
      * effect before the layer's change lands, so every delay is shifted by the most negative one.
      * @param {Object} layer
-     * @param {boolean} isRestore - Only looping effects are restored (one-shots have played).
+     * @param {boolean} loopsOnly - Only looping effects (a restore, or a change of who sees the
+     *   layer: its one-shots have played).
      * @returns {{visuals: Object[], audios: Object[], offsetMS: number}}
      * @private
      */
-    static _layerPlayback(layer, isRestore) {
+    static _layerPlayback(layer, loopsOnly) {
         const effects = layer.changes?.effects || [];
         const isLooping = (e) => (e.loop ?? true) === true;
 
         let visuals = effects.filter((e) => e.type === "visual" && !e.disabled);
         let audios = effects.filter((e) => e.type === "audio" && !e.disabled);
 
-        if (isRestore) {
+        if (loopsOnly) {
             visuals = visuals.filter(isLooping);
             audios = audios.filter(isLooping);
         }
@@ -148,10 +265,13 @@ export class VisageSequencer {
 
     /**
      * Builds and plays the visual Sequence for a layer using native timeouts.
-     * @param {boolean} [isRestore=false] - Play on this client only.
+     * @param {Object} options
+     * @param {string} options.origin - The origin the effects are given: the layer's id for shared
+     *   copies, the local tag for this client's own (see _localTagFor).
+     * @param {boolean} [options.onThisClientOnly=false] - Play on this client only.
      * @private
      */
-    static _playVisualEffects(token, visuals, tag, offsetMS, anticipatedState, layerId, isRestore = false) {
+    static _playVisualEffects(token, visuals, tag, offsetMS, anticipatedState, { origin, onThisClientOnly = false }) {
         if (visuals.length === 0) return;
 
         const tokenId = typeof token === "string" ? token : token?.id;
@@ -235,14 +355,14 @@ export class VisageSequencer {
                         .spriteRotation(effect.rotation ?? 0)
                         .belowTokens(effect.zOrder === "below")
                         .name(effectName)
-                        .origin(layerId);
+                        .origin(origin);
 
                     // A radius is a fixed distance on the scene, so the token's size and image scale
                     // don't change it; a scale is relative to the token
                     if (isRadius) seqEffect.size(diameter, { gridUnits: true });
                     else seqEffect.scaleToObject(effectScale, { considerTokenScale: true });
 
-                    if (isRestore) this._playOnThisClientOnly(seqEffect);
+                    if (onThisClientOnly) this._playOnThisClientOnly(seqEffect);
 
                     if (effect.tint) {
                         seqEffect.tint(effect.tint);
@@ -330,6 +450,9 @@ export class VisageSequencer {
      * The values travel in the message rather than being read from the token's stack on the other
      * clients, because the message can arrive before the stack update does. A delayed effect still
      * waiting on this client gets the new values too (see _pendingRadii).
+     *
+     * This client's own copies of an overlay with an audience are resized too: a radius is a
+     * distance on the scene, the same in every view.
      * @param {Token} token
      * @param {string} layerId
      * @param {Array<{id: string, resolvedRadius: number, resolvedFill: number|undefined}>} effects -
@@ -344,7 +467,10 @@ export class VisageSequencer {
         const byId = new Map(effects.map((effect) => [effect.id, effect]));
         for (const effect of effects) this._resizePending(token.id, effect);
 
-        const running = Sequencer.EffectManager.getEffects({ object: token, origin: layerId }).filter((effect) => effect.userCanUpdate !== false && this._mayActOn(effect));
+        const running = [
+            ...Sequencer.EffectManager.getEffects({ object: token, origin: layerId }).filter((effect) => effect.userCanUpdate !== false && this._mayActOn(effect)),
+            ...Sequencer.EffectManager.getEffects({ object: token, origin: this._localTagFor(layerId) }),
+        ];
         for (const seqEffect of running) {
             const effect = byId.get(effectIdOf(seqEffect));
             const diameter = effect ? this._radiusDiameter(effect) : null;
@@ -382,14 +508,19 @@ export class VisageSequencer {
      * freshly drawn canvas or a newly created token, where there is no live copy, and straight
      * after a redraw Sequencer still lists effects attached to the token's discarded sprite; a
      * check would mistake those for a live copy and skip the effect, which Sequencer then clears.
+     *
+     * Overlays with an audience are left to followView, which plays only the ones shown to this
+     * client: the view is worked out again once the current task ends.
      * @param {Token} token
      */
     static async restore(token) {
         this._clearVisualTimeouts(token.id);
         this._revertAudio(token.id);
+        this._localLayers.delete(token.id);
 
         const stack = VisageStack.read(token);
         const identityId = token.document.getFlag("visage", "identity");
+        if (stack.some((layer) => layer.id !== identityId && this._hasAudience(layer))) VisageView.schedule();
 
         const baseLayer = stack.find((l) => l.id === identityId);
         if (baseLayer) {
@@ -400,7 +531,7 @@ export class VisageSequencer {
             }
         }
 
-        const masks = stack.filter((l) => l.id !== identityId);
+        const masks = stack.filter((l) => l.id !== identityId && !this._hasAudience(l));
         for (const mask of masks) {
             try {
                 await this.apply(token, mask, false, true);
@@ -408,6 +539,183 @@ export class VisageSequencer {
                 console.warn("Visage | Restore Mask Failed:", err);
             }
         }
+    }
+
+    // ==========================================
+    // THIS CLIENT'S OWN COPIES (LAYERS WITH AN AUDIENCE)
+    // ==========================================
+
+    /**
+     * Keeps this client's own copies of overlays with an audience in step with its view: plays the
+     * looping effects and sounds of each such layer now shown to the tokens its user is looking
+     * through, ends those of each layer no longer shown (or switched off, removed, or shown to
+     * everyone again), and realigns the ones still shown if the token's frame in this client's view
+     * changed. Called after every recompute of the view (see VisageView.afterRecompute), which
+     * follows control changes and every change to a token with layers that have an audience.
+     * Safe to repeat: a layer already playing isn't played again.
+     * @param {Object} view
+     * @param {Set<string>} view.viewers - The tokens this client's user is looking through.
+     * @param {Set<string>} view.bearers - The viewed scene's tokens with layers that have an audience.
+     */
+    static followView({ viewers, bearers }) {
+        if (!this._canvasReady) return;
+        const ids = new Set([...bearers, ...this._localLayers.keys()]);
+        for (const id of ids) {
+            const token = canvas.tokens.get(id);
+            if (token) this._followToken(token, viewers);
+            else this._localLayers.delete(id);
+        }
+    }
+
+    /**
+     * Brings one token's own copies in step with this client's view (see followView).
+     * @param {Token} token
+     * @param {Set<string>} viewers
+     * @private
+     */
+    static _followToken(token, viewers) {
+        const stack = VisageStack.read(token);
+        const wanted = stack.filter((layer) => !layer.disabled && this._hasAudience(layer) && VisageAudience.isShownTo(layer, viewers));
+        const wantedIds = new Set(wanted.map((layer) => layer.id));
+
+        for (const [layerId, entry] of [...(this._localLayers.get(token.id) ?? [])]) {
+            if (wantedIds.has(layerId)) continue;
+            // Started by an apply whose write hasn't arrived yet
+            if (entry.pending && !stack.some((layer) => layer.id === layerId)) continue;
+            this._stopLocalHere(token, layerId);
+        }
+        if (wanted.length === 0) return;
+
+        const frame = this._viewFrame(token, stack, viewers);
+        const frameKey = this._frameKey(frame);
+        for (const layer of wanted) {
+            const entry = this._localLayers.get(token.id)?.get(layer.id);
+            if (!entry) {
+                this._playLocal(token, layer, { loopsOnly: true, frame });
+                continue;
+            }
+            entry.pending = false;
+            if (entry.frame !== frameKey) {
+                entry.frame = frameKey;
+                this._realignLocal(token, layer, frame);
+            }
+        }
+    }
+
+    /**
+     * Plays this client's own copies of an overlay with an audience if the layer is shown here,
+     * for an apply (here or on another client) that hasn't been written yet. The copies are placed
+     * from this client's stack with the layer added, and the layer is marked pending.
+     * @param {Token} token
+     * @param {Object} layer
+     * @param {Object} options
+     * @param {boolean} options.loopsOnly - Only the looping effects.
+     * @private
+     */
+    static _startLocalFor(token, layer, { loopsOnly }) {
+        if (!this._canvasReady || !VisageView.isViewing(token.document)) return;
+        if (!VisageAudience.isShownTo(layer, VisageView.viewers)) return;
+        this._playLocal(token, layer, { loopsOnly, pending: true, stack: withLayer(VisageStack.read(token), layer) });
+    }
+
+    /**
+     * Plays this client's own copies of a layer's effects (on this client only) and its sounds,
+     * placed from this client's view of the token, and records the layer as playing here. Any
+     * copies of the layer already playing here are ended first.
+     * @param {Token} token
+     * @param {Object} layer
+     * @param {Object} options
+     * @param {boolean} options.loopsOnly - Only the looping effects.
+     * @param {boolean} [options.pending=false] - The layer hasn't been written yet (see _localLayers).
+     * @param {Object} [options.frame] - The token's frame in this client's view; worked out from
+     *   `stack` (or the token's stack) when not given.
+     * @param {Object[]} [options.stack]
+     * @private
+     */
+    static _playLocal(token, layer, { loopsOnly, pending = false, frame = null, stack = null }) {
+        this._stopLocalHere(token, layer.id);
+
+        const tag = this._localTagFor(layer.id);
+        frame ??= this._viewFrame(token, stack ?? VisageStack.read(token), VisageView.viewers);
+
+        let layers = this._localLayers.get(token.id);
+        if (!layers) this._localLayers.set(token.id, (layers = new Map()));
+        layers.set(layer.id, { frame: this._frameKey(frame), pending });
+
+        const { visuals, audios, offsetMS } = this._layerPlayback(layer, loopsOnly);
+        if (VisageUtilities.hasSequencer) this._playVisualEffects(token, visuals, tag, offsetMS, frame, { origin: tag, onThisClientOnly: true });
+        if (audios.length > 0) this._playAudioEffects(token, audios, tag, offsetMS);
+    }
+
+    /**
+     * Ends this client's own copies of a layer's effects and stops its sounds, here only. The
+     * copies are found and their ids taken before anything waits, so copies played straight after
+     * (a stop and a start for the same layer can arrive together) aren't ended with them.
+     * @param {Token|string} token
+     * @param {string} layerId
+     * @returns {Promise<void>}
+     * @private
+     */
+    static async _stopLocalHere(token, layerId) {
+        const tokenId = typeof token === "string" ? token : token?.id;
+        if (!tokenId) return;
+        const tag = this._localTagFor(layerId);
+
+        this._cancelVisualTimeouts(tokenId, tag);
+        this._stopLayerAudio(tokenId, tag);
+
+        const layers = this._localLayers.get(tokenId);
+        layers?.delete(layerId);
+        if (layers?.size === 0) this._localLayers.delete(tokenId);
+
+        const tokenOnCanvas = canvas.tokens.get(tokenId);
+        if (!tokenOnCanvas || !VisageUtilities.hasSequencer) return;
+        await this._endOwnCopies(Sequencer.EffectManager.getEffects({ object: tokenOnCanvas, origin: tag }));
+    }
+
+    /**
+     * Ends effects that only this client has (its own copies), by their ids.
+     * @param {Object[]} effects - Sequencer CanvasEffects.
+     * @private
+     */
+    static async _endOwnCopies(effects) {
+        const ids = effects.map((effect) => effect.id);
+        if (ids.length === 0) return;
+        try {
+            await Sequencer.EffectManager.endEffects({ effects: ids });
+        } catch (err) {
+            console.debug("Visage | Silently ignoring error ending this client's own effects.", err);
+        }
+    }
+
+    /**
+     * Realigns this client's own copies of a layer's effects to the token's frame in this
+     * client's view.
+     * @private
+     */
+    static _realignLocal(token, layer, frame) {
+        if (!VisageUtilities.hasSequencer) return;
+        const copies = Sequencer.EffectManager.getEffects({ object: token, origin: this._localTagFor(layer.id) });
+        this._realign(token, copies, layer.changes?.effects ?? [], frame);
+    }
+
+    /**
+     * The token's frame (texture anchors, scale and mirroring, and size) as this client shows it:
+     * composed from the layers shown to the viewers, not from the public stack.
+     * @param {Token} token
+     * @param {Object[]} stack
+     * @param {Set<string>|string[]} viewers
+     * @returns {Object}
+     * @private
+     */
+    static _viewFrame(token, stack, viewers) {
+        const originalState = token.document?.getFlag("visage", "originalState") || {};
+        return { ...VisageComposer.resolveTextureState(stack, originalState, viewers), ...VisageComposer.resolveScale(stack, originalState) };
+    }
+
+    /** A frame as a string, to tell whether it changed. @private */
+    static _frameKey({ anchorX, anchorY, scaleX, scaleY, mirrorX, mirrorY, width, height }) {
+        return JSON.stringify([anchorX, anchorY, scaleX, scaleY, mirrorX, mirrorY, width, height]);
     }
 
     /**
@@ -428,22 +736,38 @@ export class VisageSequencer {
     }
 
     /**
+     * Ends the shared copies of an overlay's effects and its shared sounds, on this client and
+     * every other, and leaves each client's own copies alone. Used when an overlay shown to
+     * everyone is given an audience (see Visage.setAudience): each client then plays its own
+     * copies as it follows its view, whichever arrives first.
+     * @param {Token} token
+     * @param {string} layerId
+     */
+    static async endShared(token, layerId) {
+        await this._stopLayerHere(token, layerId, false, { sharedOnly: true });
+        VisageSocket.emit(MESSAGES.layerStopped, { tokenId: token.id, layerId, isBaseLayer: false, sharedOnly: true });
+    }
+
+    /**
      * Stops a layer's effects and sounds on this client: cancels its delayed effects, ends the
      * copies of its visual effects this client may end (Sequencer passes those endings on to the
-     * other clients), and stops its sounds.
+     * other clients), and stops its sounds. For an overlay, this client's own copies (see
+     * _stopLocalHere) are stopped too, unless only the shared ones are asked for.
+     * @param {Token|string} token
+     * @param {string} layerId
+     * @param {boolean} isBaseLayer
+     * @param {Object} [options]
+     * @param {boolean} [options.sharedOnly=false] - Leave this client's own copies alone.
      * @private
      */
-    static async _stopLayerHere(token, layerId, isBaseLayer) {
+    static async _stopLayerHere(token, layerId, isBaseLayer, { sharedOnly = false } = {}) {
         const tag = this._tagFor(layerId, isBaseLayer);
         const tokenId = typeof token === "string" ? token : token?.id;
 
-        if (tokenId) {
-            const visualKey = `${tokenId}-${tag}`;
-            if (this._activeVisualTimeouts.has(visualKey)) {
-                this._activeVisualTimeouts.get(visualKey).forEach(clearTimeout);
-                this._activeVisualTimeouts.delete(visualKey);
-            }
-        }
+        // Started first, so its copies are found before anything here waits
+        const stoppingLocal = !isBaseLayer && !sharedOnly ? this._stopLocalHere(token, layerId) : null;
+
+        if (tokenId) this._cancelVisualTimeouts(tokenId, tag);
 
         const tokenOnCanvas = token && canvas.tokens.get(tokenId);
 
@@ -459,6 +783,20 @@ export class VisageSequencer {
         }
 
         if (tokenId) this._stopLayerAudio(tokenId, tag);
+        await stoppingLocal;
+    }
+
+    /**
+     * Cancels this client's delayed effects for one layer of a token that haven't started yet.
+     * @param {string} tokenId
+     * @param {string} tag
+     * @private
+     */
+    static _cancelVisualTimeouts(tokenId, tag) {
+        const visualKey = `${tokenId}-${tag}`;
+        if (!this._activeVisualTimeouts.has(visualKey)) return;
+        this._activeVisualTimeouts.get(visualKey).forEach(clearTimeout);
+        this._activeVisualTimeouts.delete(visualKey);
     }
 
     /**
@@ -510,6 +848,7 @@ export class VisageSequencer {
         const token = typeof tokenOrId === "string" ? canvas.tokens.get(tokenOrId) : tokenOrId;
         const tokenId = typeof tokenOrId === "string" ? tokenOrId : tokenOrId?.id;
 
+        this._localLayers.delete(tokenId);
         if (VisageUtilities.hasSequencer) {
             await this._revertVisuals(token);
         }
@@ -525,23 +864,31 @@ export class VisageSequencer {
     /**
      * Another client started a layer. Its visual effects arrive through Sequencer; this client
      * plays the layer's sounds itself (any it was still playing for the layer are stopped first).
+     * For an overlay with an audience, nothing arrives through Sequencer: this client plays its
+     * own copies of the effects and sounds if the layer is shown here (see _startLocalFor).
      * @private
      */
-    static _onLayerStarted({ tokenId, layer, isBaseLayer }) {
+    static _onLayerStarted({ tokenId, layer, isBaseLayer, loopsOnly }) {
         const token = canvas.tokens.get(tokenId);
         if (!token || !layer) return;
+
+        if (this._hasAudience(layer, isBaseLayer)) {
+            this._stopLocalHere(token, layer.id);
+            if (!layer.disabled) this._startLocalFor(token, layer, { loopsOnly: loopsOnly === true });
+            return;
+        }
 
         const tag = this._tagFor(layer.id, isBaseLayer);
         this._stopLayerAudio(tokenId, tag);
         if (layer.disabled) return;
 
-        const { audios, offsetMS } = this._layerPlayback(layer, false);
+        const { audios, offsetMS } = this._layerPlayback(layer, loopsOnly === true);
         if (audios.length > 0) this._playAudioEffects(token, audios, tag, offsetMS);
     }
 
     /** Another client stopped a layer: this client stops its part (see _stopLayerHere). @private */
-    static async _onLayerStopped({ tokenId, layerId, isBaseLayer }) {
-        await this._stopLayerHere(canvas.tokens.get(tokenId) ?? tokenId, layerId, isBaseLayer);
+    static async _onLayerStopped({ tokenId, layerId, isBaseLayer, sharedOnly }) {
+        await this._stopLayerHere(canvas.tokens.get(tokenId) ?? tokenId, layerId, isBaseLayer, { sharedOnly: sharedOnly === true });
     }
 
     /**
@@ -550,6 +897,7 @@ export class VisageSequencer {
      * @private
      */
     static async _onAllStopped({ tokenId }) {
+        this._localLayers.delete(tokenId);
         const token = canvas.tokens.get(tokenId);
         if (token && VisageUtilities.hasSequencer) await this._revertVisuals(token);
         this._revertAudio(tokenId);
@@ -566,10 +914,15 @@ export class VisageSequencer {
         const tokenId = token.id;
 
         this._clearVisualTimeouts(tokenId);
+        this._localLayers.delete(tokenId);
 
         if (!canvas.tokens.get(tokenId)) return;
 
         try {
+            // This client's own copies, found before anything here waits (see _stopLocalHere)
+            const ownCopies = Sequencer.EffectManager.getEffects({ object: token }).filter((e) => e.data?.name?.startsWith(LOCAL_TAG_PREFIX));
+            const endingOwn = this._endOwnCopies(ownCopies);
+
             await this._endEffectsHere({ object: token, name: `${BASE_TAG}*` });
             const effects = Sequencer.EffectManager.getEffects({ object: token });
             const targets = effects.filter((e) => e.data.name?.startsWith(MASK_TAG_PREFIX));
@@ -577,6 +930,7 @@ export class VisageSequencer {
             for (const effect of targets) {
                 await this._endEffectsHere({ object: token, name: effect.data.name });
             }
+            await endingOwn;
         } catch (err) {
             console.debug("Visage | Silently ignoring error during full Sequencer revert.", err);
         }
@@ -878,7 +1232,19 @@ export class VisageSequencer {
         const visuals = layer?.changes?.effects || [];
 
         const activeEffects = Sequencer.EffectManager.getEffects({ object: token, origin: layerId }).filter((effect) => effect.userCanUpdate !== false && this._mayActOn(effect));
+        this._realign(token, activeEffects, visuals, anticipatedState);
+    }
 
+    /**
+     * Moves running copies of a layer's effects to a texture frame (anchor, scale and mirroring),
+     * as they were placed when played (see _playVisualEffects).
+     * @param {Token} token
+     * @param {Object[]} activeEffects - The Sequencer CanvasEffects to move.
+     * @param {Object[]} visuals - The layer's effects, for each copy's own settings.
+     * @param {Object} anticipatedState - The frame.
+     * @private
+     */
+    static _realign(token, activeEffects, visuals, anticipatedState) {
         const { anchorX, anchorY, scaleX, scaleY, mirrorX: flipX, mirrorY: flipY, width, height } = anticipatedState;
         const tWidth = width ?? token.document?.width ?? 1;
         const tHeight = height ?? token.document?.height ?? 1;
@@ -932,6 +1298,18 @@ export class VisageSequencer {
 function effectIdOf(seqEffect) {
     const nameParts = (seqEffect.data?.name || seqEffect.name || "").split("|");
     return nameParts.length === 2 ? nameParts[1] : null;
+}
+
+/**
+ * A stack with an overlay added on top, or put in place of the layer with its id.
+ * @param {Object[]} stack
+ * @param {Object} layer
+ * @returns {Object[]}
+ */
+function withLayer(stack, layer) {
+    const index = stack.findIndex((l) => l.id === layer.id);
+    if (index === -1) return [...stack, layer];
+    return stack.map((l, i) => (i === index ? layer : l));
 }
 
 /** The fields of a radius effect that decide its size (see VisageSequencer._radiusDiameter), copied. */

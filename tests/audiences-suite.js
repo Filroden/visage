@@ -22,7 +22,17 @@
  *   public appearance until controlling a token, and changing control writes nothing;
  * - that the canvas nameplate and the combat tracker agree with the view;
  * - that no write from the player's client saves what only the player sees, while a real change
- *   from that client is still saved.
+ *   from that client is still saved;
+ * - that a layer's effects and sounds with an audience are played by each client as its own
+ *   copies, only while the layer is shown there (following control, and switching the layer off
+ *   and on), with none for the GM when it isn't shown to them, also when a player applies it;
+ * - that after a canvas reload a client plays only the layers with an audience shown to it;
+ * - that giving an applied layer an audience ends its shared copies and each client plays its
+ *   own where it's shown, and that showing it to everyone again does the reverse.
+ *
+ * Effects are counted with Sequencer (each kind of copy by its origin), and sounds through Visage's
+ * own record of what it is playing, so a browser that hasn't allowed audio still counts. Without
+ * Sequencer, only the sounds are checked.
  *
  * Token Config doesn't open in the player's headless session, so saving it with a layer showing,
  * and its preview showing the stored appearance, are checked by hand, as is the dynamic ring.
@@ -65,7 +75,24 @@
         mixed: "VisageTestAuMixd",
         lightOnly: "VisageTestAuLght",
         identity: "VisageTestAuIdnt",
+        glow: "VisageTestAuGlow",
+        hum: "VisageTestAuHum1",
     };
+
+    /** Core images and sounds that Sequencer and Foundry's audio can play. */
+    const GLOW_IMAGE = "icons/svg/aura.svg";
+    const HUM_IMAGE = "icons/svg/light.svg";
+    const GLOW_SOUND = "sounds/notify.wav";
+    const HUM_SOUND = "sounds/dice.wav";
+
+    /** Sequencer and sounds start asynchronously (textures and files have to load). */
+    const EFFECT_TIMEOUT_MS = 8000;
+
+    /** A looping visual effect and a looping sound, as a Visage's effects list holds them. */
+    const effectsOf = (key, image, sound) => [
+        { id: `${key}Visual`, type: "visual", label: `Test ${key} visual`, path: image, loop: true, disabled: false, delay: 0 },
+        { id: `${key}Sound`, type: "audio", label: `Test ${key} sound`, path: sound, loop: true, opacity: 0.6, disabled: false, delay: 0 },
+    ];
 
     const FIXTURE_VISAGES = [
         { id: IDS.mark, scope: "local", label: "Test Audience Mark", mode: "overlay", changes: { alpha: MARK_ALPHA, name: MARK_NAME } },
@@ -73,6 +100,8 @@
         { id: IDS.mixed, scope: "local", label: "Test Audience Mixed", mode: "overlay", changes: { alpha: MIXED_ALPHA, ...SIZE(SHRUNK_SIZE), portrait: PORTRAIT } },
         { id: IDS.lightOnly, scope: "local", label: "Test Audience Light", mode: "overlay", changes: { light: { state: "on", dim: 10, bright: 5 } } },
         { id: IDS.identity, scope: "local", label: "Test Audience Identity", mode: "identity", changes: { texture: { src: IDENTITY_TEXTURE } } },
+        { id: IDS.glow, scope: "local", label: "Test Audience Glow", mode: "overlay", changes: { effects: effectsOf("glow", GLOW_IMAGE, GLOW_SOUND) } },
+        { id: IDS.hum, scope: "local", label: "Test Audience Hum", mode: "overlay", changes: { effects: effectsOf("hum", HUM_IMAGE, HUM_SOUND) } },
     ];
 
     const fixtures = kit.tokenSuiteFixtures({
@@ -290,6 +319,86 @@
 
     function requirePlayer(context) {
         if (!context.player) kit.skip("Player tests need the test runner (npm test), which joins a second session as the player.");
+    }
+
+    // ======================================================================
+    // Effects and sounds
+    // ======================================================================
+
+    /**
+     * On one client (this one, or the player's): how it plays a layer's effects and sounds. `own`
+     * counts its own copies of the layer's effects (origin `visage-local-<layer>`, played on that
+     * client only) and `shared` the copies played for everyone (origin `<layer>`); both are null
+     * without Sequencer. `ownSound` and `sharedSound` say whether Visage is playing the layer's
+     * sounds there, under each kind of copy (read from Visage's own record, so a browser that
+     * hasn't allowed audio still counts). Written to run as player code too.
+     */
+    async function playbackHere({ bearerId, layerId }) {
+        const k = globalThis.VisageTestKit;
+        const token = await k.drawnToken(bearerId);
+        const { VisageSequencer } = await k.importModuleFile("src/integrations/visage-sequencer.js");
+        if (VisageSequencer._canvasReady !== true) throw new Error("The test imported a second copy of Visage's Sequencer module, not the one this browser is running.");
+        const ownTag = `visage-local-${layerId}`;
+        const count = (origin) => (game.modules.get("sequencer")?.active ? Sequencer.EffectManager.getEffects({ object: token, origin }).length : null);
+        return {
+            own: count(ownTag),
+            shared: count(layerId),
+            ownSound: VisageSequencer._activeSounds.has(`${bearerId}-${ownTag}`),
+            sharedSound: VisageSequencer._activeSounds.has(`${bearerId}-visage-mask-${layerId}`),
+        };
+    }
+
+    /**
+     * Waits until a client plays a layer as expected, then checks it still does after a quiet
+     * period (so a copy that only shows for a moment, or a second copy, doesn't pass). Counts are
+     * left out of the check without Sequencer.
+     * @param {"GM"|"player"} who
+     * @param {Token} bearer
+     * @param {string} layerId
+     * @param {{own?: number, shared?: number, ownSound?: boolean, sharedSound?: boolean}} expected
+     * @param {string} when
+     */
+    async function expectPlayback(who, bearer, layerId, expected, when) {
+        const args = { bearerId: bearer.id, layerId };
+        const read = () => (who === "player" ? kit.runAsPlayer(playbackHere, args) : playbackHere(args));
+        const matches = (now) => Object.entries(expected).every(([key, value]) => now[key] === null || now[key] === value);
+
+        const deadline = performance.now() + EFFECT_TIMEOUT_MS;
+        let now = await read();
+        while (!matches(now) && performance.now() < deadline) {
+            await kit.sleep(250);
+            now = await read();
+        }
+        kit.check(matches(now), `Expected the ${who}'s client to play ${layerId} as ${kit.describe(expected)} ${when}; it plays ${kit.describe(now)}.`);
+        await kit.sleep(QUIET_PERIOD_MS);
+        now = await read();
+        kit.check(matches(now), `Expected the ${who}'s client to keep playing ${layerId} as ${kit.describe(expected)} ${when}; it now plays ${kit.describe(now)}.`);
+    }
+
+    const PLAYS_OWN = { own: 1, shared: 0, ownSound: true, sharedSound: false };
+    const PLAYS_SHARED = { own: 0, shared: 1, ownSound: false, sharedSound: true };
+    const PLAYS_NOTHING = { own: 0, shared: 0, ownSound: false, sharedSound: false };
+
+    /** The player controls exactly these tokens (none releases them all). */
+    const playerControls = (ids) =>
+        kit.runAsPlayer(
+            async ({ control }) => {
+                const k = globalThis.VisageTestKit;
+                canvas.tokens.releaseAll();
+                for (const id of control) (await k.drawnToken(id)).control({ releaseOthers: false });
+                return canvas.tokens.controlled.map((token) => token.id);
+            },
+            { control: ids },
+        );
+
+    /**
+     * Sight for the effects scenarios: with nothing controlled, the player looks through the other
+     * token only (the bearer and any character have no sight).
+     */
+    async function lookThroughOther(token, other) {
+        await token.document.update({ "sight.enabled": false });
+        await other.document.update({ "sight.enabled": true });
+        canvas.tokens.releaseAll();
     }
 
     // ======================================================================
@@ -513,6 +622,104 @@
                 await kit.runAsPlayer(async ({ bearerId }) => canvas.scene.tokens.get(bearerId).update({ alpha: 0.9, name: "Visage Test Renamed" }), { bearerId: token.id });
                 await kit.expectEventually("the player's real change to be saved", () => kit.closeTo(token.document._source.alpha, 0.9) && token.document._source.name === "Visage Test Renamed", () => ({ alpha: token.document._source.alpha, name: token.document._source.name }));
                 await playerView(token, { shown: true });
+            },
+        },
+        {
+            name: "A layer's effects and sounds with an audience play only where it's shown, and follow the player's control",
+            async run({ token, other }, context) {
+                requirePlayer(context);
+                await lookThroughOther(token, other);
+                const character = await createViewer(context, `${FIXTURE_TOKEN_NAME} Character`, false);
+                await playerControls([]);
+                kit.check((await api().apply(token.id, IDS.glow, { audience: { only: [other.id] } })) === true, "Expected the GM's apply to succeed.");
+
+                await expectPlayback("player", token, IDS.glow, PLAYS_OWN, "looking through the other token");
+                await expectPlayback("GM", token, IDS.glow, PLAYS_NOTHING, "with nothing controlled");
+
+                await playerControls([character.id]);
+                await expectPlayback("player", token, IDS.glow, PLAYS_NOTHING, "controlling a token outside the audience");
+                await playerControls([other.id]);
+                await expectPlayback("player", token, IDS.glow, PLAYS_OWN, "controlling the other token");
+
+                other.control({ releaseOthers: true });
+                await expectPlayback("GM", token, IDS.glow, PLAYS_OWN, "controlling the other token");
+                canvas.tokens.releaseAll();
+                await expectPlayback("GM", token, IDS.glow, PLAYS_NOTHING, "with nothing controlled again");
+
+                await api().toggleLayer(token.id, IDS.glow);
+                await expectPlayback("player", token, IDS.glow, PLAYS_NOTHING, "with the layer switched off");
+                await api().toggleLayer(token.id, IDS.glow);
+                await expectPlayback("player", token, IDS.glow, PLAYS_OWN, "with the layer switched on again");
+
+                await kit.removeVisage(token, IDS.glow);
+                await expectPlayback("player", token, IDS.glow, PLAYS_NOTHING, "after the GM removed the layer");
+            },
+        },
+        {
+            name: "After its canvas reloads, a client plays only the layers with an audience shown to it",
+            async run({ token, other }, context) {
+                requirePlayer(context);
+                await lookThroughOther(token, other);
+                const character = await createViewer(context, `${FIXTURE_TOKEN_NAME} Character`, false);
+                await playerControls([]);
+                kit.check((await api().apply(token.id, IDS.glow, { audience: { only: [other.id] } })) === true, "Expected the first apply to succeed.");
+                kit.check((await api().apply(token.id, IDS.hum, { audience: { only: [character.id] } })) === true, "Expected the second apply to succeed.");
+                await expectPlayback("player", token, IDS.glow, PLAYS_OWN, "before the reload");
+                await expectPlayback("player", token, IDS.hum, PLAYS_NOTHING, "before the reload");
+
+                // A player joining or changing scene redraws their canvas, which restores Visage's effects
+                await kit.runAsPlayer(
+                    async ({ sceneId }) => {
+                        await canvas.draw();
+                        await globalThis.VisageTestKit.showScene(sceneId);
+                        await globalThis.VisageTestKit.waitForCanvasSettled();
+                    },
+                    { sceneId: context.scene.id },
+                );
+                await expectPlayback("player", token, IDS.glow, PLAYS_OWN, "after the player's canvas reloaded");
+                await expectPlayback("player", token, IDS.hum, PLAYS_NOTHING, "after the player's canvas reloaded");
+
+                await canvas.draw();
+                await kit.waitForScene(context.scene.id);
+                await kit.waitForCanvasSettled();
+                const redrawn = await kit.drawnToken(token.id);
+                await expectPlayback("GM", redrawn, IDS.glow, PLAYS_NOTHING, "after the GM's canvas reloaded");
+                await expectPlayback("GM", redrawn, IDS.hum, PLAYS_NOTHING, "after the GM's canvas reloaded");
+            },
+        },
+        {
+            name: "Giving an applied layer an audience moves its effects to each client's own copies, and showing it to everyone moves them back",
+            async run({ token, other }, context) {
+                requirePlayer(context);
+                await lookThroughOther(token, other);
+                await playerControls([]);
+                await kit.applyVisage(token, IDS.glow);
+                await expectPlayback("player", token, IDS.glow, PLAYS_SHARED, "with the layer shown to everyone");
+                await expectPlayback("GM", token, IDS.glow, PLAYS_SHARED, "with the layer shown to everyone");
+
+                kit.check((await api().setAudience(token.id, IDS.glow, { only: [other.id] })) === true, "Expected giving the layer an audience to succeed.");
+                await expectPlayback("player", token, IDS.glow, PLAYS_OWN, "once the layer is shown only to the other token");
+                await expectPlayback("GM", token, IDS.glow, PLAYS_NOTHING, "once the layer is shown only to the other token");
+
+                kit.check((await api().setAudience(token.id, IDS.glow, null)) === true, "Expected showing the layer to everyone again to succeed.");
+                await expectPlayback("player", token, IDS.glow, PLAYS_SHARED, "once the layer is shown to everyone again");
+                await expectPlayback("GM", token, IDS.glow, PLAYS_SHARED, "once the layer is shown to everyone again");
+            },
+        },
+        {
+            name: "A player's apply with an audience plays the player's own copies, and none for the GM",
+            async run({ token, other }, context) {
+                requireActiveGM();
+                requirePlayer(context);
+                await lookThroughOther(token, other);
+                await playerControls([]);
+                kit.check((await playerCalls(token, "apply", IDS.glow, { audience: { only: [other.id] } })) === true, "Expected the player's apply with an audience to succeed.");
+                await expectAudience(token, IDS.glow, only(other), "after the player's apply");
+                await expectPlayback("player", token, IDS.glow, PLAYS_OWN, "after the player's apply");
+                await expectPlayback("GM", token, IDS.glow, PLAYS_NOTHING, "after the player's apply");
+
+                kit.check((await playerCalls(token, "remove", IDS.glow)) === true, "Expected the player's remove to succeed.");
+                await expectPlayback("player", token, IDS.glow, PLAYS_NOTHING, "after the player's remove");
             },
         },
     ];

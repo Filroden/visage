@@ -225,10 +225,16 @@ export class VisageComposer {
 
     /**
      * Calculates the final texture orientation, scale, and anchor state the token's document
-     * shows for a stack (its public stack, see VisageAudience).
+     * shows for a stack (its public stack, see VisageAudience), or, given viewers, the state a
+     * client looking through those tokens shows (the layers shown to them).
+     * @param {Object[]} stack
+     * @param {Object} [originalState]
+     * @param {Set<string>|string[]|null} [viewers=null] - The tokens a client's user is looking
+     *   through (see VisageView), for that client's view rather than the public one.
      */
-    static resolveTextureState(stack, originalState) {
-        const state = this._calculateCompositeState(originalState || {}, VisageAudience.publicComposition(stack));
+    static resolveTextureState(stack, originalState, viewers = null) {
+        const layers = viewers ? VisageAudience.forComposing(VisageAudience.visibleLayers(stack, viewers)) : VisageAudience.publicComposition(stack);
+        const state = this._calculateCompositeState(originalState || {}, layers);
 
         return {
             anchorX: state.anchorX,

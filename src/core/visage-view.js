@@ -106,6 +106,9 @@ export class VisageView {
 
     static _installed = false;
 
+    /** Functions called after every recompute (see afterRecompute). */
+    static _listeners = [];
+
     /**
      * Wraps token data preparation and starts listening for changes to the view. Called once, at
      * `setup`, when every module has set its token document class.
@@ -220,7 +223,26 @@ export class VisageView {
             if (game.combat) ui.combat?.render();
             Hooks.callAll("visageViewChanged", changed);
         }
+
+        for (const listener of this._listeners) {
+            try {
+                listener({ viewers: this._viewers, bearers: this._bearers });
+            } catch (err) {
+                console.error("Visage | Failed to follow a change of view.", err);
+            }
+        }
         return changed;
+    }
+
+    /**
+     * Calls a function after every recompute of the view, whether or not any token's appearance
+     * changed: a layer with an audience can have effects and sounds and nothing else, so the
+     * layers shown can change when no appearance does. The function is given the viewers and the
+     * viewed scene's tokens with layers that have an audience (ids, as Sets it mustn't change).
+     * @param {(view: {viewers: Set<string>, bearers: Set<string>}) => void} listener
+     */
+    static afterRecompute(listener) {
+        if (!this._listeners.includes(listener)) this._listeners.push(listener);
     }
 
     /**
@@ -368,6 +390,16 @@ export class VisageView {
      */
     static get viewers() {
         return [...this._viewers];
+    }
+
+    /**
+     * Whether this client's view has been worked out for a token's scene (it is the scene this
+     * client has drawn), so the viewers apply to it.
+     * @param {TokenDocument} doc
+     * @returns {boolean}
+     */
+    static isViewing(doc) {
+        return this._sceneId !== null && doc?.parent?.id === this._sceneId;
     }
 
     /**
