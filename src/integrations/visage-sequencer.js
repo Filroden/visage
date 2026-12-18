@@ -28,9 +28,18 @@ const MASK_TAG_PREFIX = "visage-mask-";
  * The tag prefix of a client's own copies of an overlay's effects when the overlay has an
  * audience, followed by the overlay's id. These copies are named and found apart from the shared
  * ones (their tag is also their origin), so nothing that ends or realigns shared copies touches
- * them, and the reverse.
+ * them, and the reverse. Each time a layer's copies are played, their names also carry a number
+ * for that play (`visage-local-<layer>~<play>|<effect>`), so copies from a play that has since
+ * been stopped can be told apart from the current ones (see _endIfStale).
  */
 const LOCAL_TAG_PREFIX = "visage-local-";
+
+/**
+ * How long after a play this client looks again for its copies if the play has been stopped
+ * meanwhile: Sequencer registers an effect a moment after it is played, so a stop that comes
+ * first can't find it.
+ */
+const STALE_CHECKS_MS = Object.freeze([0, 250, 1000, 3000]);
 
 /**
  * Handles interactions with the Sequencer module to play and stop visual/audio effects on tokens.
@@ -89,11 +98,15 @@ export class VisageSequencer {
      * layer id. `frame` is the view frame the copies were placed in (see _frameKey), so a change of
      * view can realign them. `pending` marks a layer started from an apply whose write hasn't
      * reached this client yet (its pre-effect can hold the write back), so following the view
-     * doesn't end it for not being on the token.
-     * @type {Map<string, Map<string, {frame: string, pending: boolean}>>}
+     * doesn't end it for not being on the token. `play` is the number of the play the copies came
+     * from (see LOCAL_TAG_PREFIX).
+     * @type {Map<string, Map<string, {frame: string, pending: boolean, play: number}>>}
      * @private
      */
     static _localLayers = new Map();
+
+    /** The number of the last play of this client's own copies (see LOCAL_TAG_PREFIX). @private */
+    static _lastLocalPlay = 0;
 
     /**
      * Whether effects can be played on this client's canvas. Set once Sequencer has set up a newly
@@ -269,9 +282,12 @@ export class VisageSequencer {
      * @param {string} options.origin - The origin the effects are given: the layer's id for shared
      *   copies, the local tag for this client's own (see _localTagFor).
      * @param {boolean} [options.onThisClientOnly=false] - Play on this client only.
+     * @param {string} [options.namePrefix] - What each effect's name starts with, before
+     *   `|<effect id>`: the tag unless given.
+     * @param {Function} [options.afterPlay] - Called once each effect's Sequence has been played.
      * @private
      */
-    static _playVisualEffects(token, visuals, tag, offsetMS, anticipatedState, { origin, onThisClientOnly = false }) {
+    static _playVisualEffects(token, visuals, tag, offsetMS, anticipatedState, { origin, onThisClientOnly = false, namePrefix = tag, afterPlay = null }) {
         if (visuals.length === 0) return;
 
         const tokenId = typeof token === "string" ? token : token?.id;
@@ -293,7 +309,7 @@ export class VisageSequencer {
             const trueDelayMS = (effect.delay || 0) * 1000 + offsetMS;
             const effectScale = effect.scale ?? 1;
 
-            const effectName = `${tag}|${effect.id}`;
+            const effectName = `${namePrefix}|${effect.id}`;
 
             // A delayed radius effect takes its size when it starts, so a resize while it waits counts
             const pendingKey = `${tokenId}|${effect.id}`;
@@ -385,7 +401,8 @@ export class VisageSequencer {
                     if (isLoop) seqEffect.duration(31536000000);
                     else seqEffect.missed(false);
 
-                    sequence.play();
+                    const playing = sequence.play();
+                    if (afterPlay) Promise.resolve(playing).then(afterPlay, () => {});
                 } catch (err) {
                     console.error("Visage | Visual Effect Error:", err);
                 }
@@ -638,12 +655,20 @@ export class VisageSequencer {
         const tag = this._localTagFor(layer.id);
         frame ??= this._viewFrame(token, stack ?? VisageStack.read(token), VisageView.viewers);
 
+        const play = ++this._lastLocalPlay;
         let layers = this._localLayers.get(token.id);
         if (!layers) this._localLayers.set(token.id, (layers = new Map()));
-        layers.set(layer.id, { frame: this._frameKey(frame), pending });
+        layers.set(layer.id, { frame: this._frameKey(frame), pending, play });
 
         const { visuals, audios, offsetMS } = this._layerPlayback(layer, loopsOnly);
-        if (VisageUtilities.hasSequencer) this._playVisualEffects(token, visuals, tag, offsetMS, frame, { origin: tag, onThisClientOnly: true });
+        if (VisageUtilities.hasSequencer) {
+            this._playVisualEffects(token, visuals, tag, offsetMS, frame, {
+                origin: tag,
+                onThisClientOnly: true,
+                namePrefix: `${tag}~${play}`,
+                afterPlay: () => this._endIfStale(token, layer.id, play),
+            });
+        }
         if (audios.length > 0) this._playAudioEffects(token, audios, tag, offsetMS);
     }
 
@@ -671,6 +696,31 @@ export class VisageSequencer {
         const tokenOnCanvas = canvas.tokens.get(tokenId);
         if (!tokenOnCanvas || !VisageUtilities.hasSequencer) return;
         await this._endOwnCopies(Sequencer.EffectManager.getEffects({ object: tokenOnCanvas, origin: tag }));
+    }
+
+    /**
+     * Ends this client's copies from one play of a layer if that play has been stopped (or
+     * replaced) by the time they appear. Sequencer registers an effect a moment after it is
+     * played, so a stop can come before the copies exist and miss them; this looks again a few
+     * times over the next seconds (see STALE_CHECKS_MS). A play that is still current is left
+     * alone, and nothing is looked up for it.
+     * @param {Token} token
+     * @param {string} layerId
+     * @param {number} play
+     * @private
+     */
+    static _endIfStale(token, layerId, play) {
+        const tag = this._localTagFor(layerId);
+        const prefix = `${tag}~${play}|`;
+        for (const ms of STALE_CHECKS_MS) {
+            setTimeout(() => {
+                if (this._localLayers.get(token.id)?.get(layerId)?.play === play) return;
+                const tokenOnCanvas = canvas.tokens?.get(token.id);
+                if (!tokenOnCanvas) return;
+                const copies = Sequencer.EffectManager.getEffects({ object: tokenOnCanvas, origin: tag });
+                this._endOwnCopies(copies.filter((effect) => effect.data?.name?.startsWith(prefix)));
+            }, ms);
+        }
     }
 
     /**

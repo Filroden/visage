@@ -31,6 +31,9 @@ export class VisageStackOps {
      * `audience` key), so refreshing a layer (as the automation does) can't reveal it to tokens
      * it was hidden from. `audience: null` shows the new layer to everyone. A layer that becomes
      * the identity never keeps an audience: an identity is seen by everyone.
+     *
+     * A region rule isn't kept: it comes from the Visage each time it is applied (see
+     * VisageData.toLayer), so a Visage whose rule has been removed loses it on its next apply.
      * @param {{stack: Object[], identity: string|null}} current
      * @param {Object} change
      * @param {Object} change.layer - The layer to add (it must have an `id`). Its `audience`, if
@@ -50,7 +53,8 @@ export class VisageStackOps {
         next = next.filter((l) => l.id !== layer.id);
 
         const added = foundry.utils.deepClone(layer);
-        const audience = becomesIdentity ? null : Object.hasOwn(layer, "audience") ? layer.audience : replaced?.audience;
+        const kept = VisageAudience.isRegion(replaced) ? null : replaced?.audience;
+        const audience = becomesIdentity ? null : Object.hasOwn(layer, "audience") ? layer.audience : kept;
         setAudienceOn(added, audience);
         if (switchIdentity) next.unshift(added);
         else next.push(added);

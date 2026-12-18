@@ -3,6 +3,7 @@ import { VisageDataModel } from "./visage-data-model.js";
 import { MODULE_ID, DATA_NAMESPACE } from "../core/visage-constants.js";
 import { VisageAutomationText } from "../core/visage-automation-text.js";
 import { VisageStack } from "../core/visage-stack.js";
+import { VisageAudience } from "../core/visage-audience.js";
 
 /**
  * The primary data controller class for Visage.
@@ -455,6 +456,12 @@ export class VisageData {
             automation: cleanData.automation,
             updated: cleanData.updated,
         };
+
+        // The Visage's own audience rule goes with every layer made from it. A Visage without one
+        // gives the layer no `audience` key, so a layer applied again keeps the audience it had
+        // (see VisageStackOps.apply).
+        const audience = VisageAudience.normalise(cleanData.audience);
+        if (audience) layer.audience = audience;
 
         // 2. Resolve Wildcard Paths
         if (layer.changes.texture.src) {

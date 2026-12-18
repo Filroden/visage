@@ -174,6 +174,18 @@ export class VisageDataModel extends foundry.abstract.DataModel {
                 { required: false, nullable: true, label: "VISAGE.Editor.Tabs.Triggers" },
             ),
 
+            // Who sees the Visage once applied, however it is applied (see VisageAudience). Null
+            // is no rule: everyone, or whatever audience an apply chooses. A region rule shows it
+            // to the tokens inside a region attached to the token wearing it, named by name or id,
+            // or any such region when the name is blank or null.
+            audience: new SchemaField(
+                {
+                    kind: new StringField({ required: true, blank: false, initial: "region", choices: ["region"] }),
+                    region: new StringField({ required: false, nullable: true, initial: null }),
+                },
+                { required: false, nullable: true, initial: null },
+            ),
+
             // ==========================================
             // 2. THE VISUAL PAYLOAD (The Token/Actor Changes)
             // ==========================================

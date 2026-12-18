@@ -37,6 +37,13 @@ const LEFT_OUT = Object.freeze({
 /** The keys of a layer's changes kept for a layer with an audience (see visualChanges). */
 const VISUAL_KEYS = Object.freeze(["name", "alpha", "texture", "scale", "mirrorX", "mirrorY", "ring", "effects"]);
 
+/** A region rule's region: a name or id with its spaces trimmed, or null for any region. */
+function regionKey(value) {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+}
+
 /** Whether a ring or light is switched on or off (not inherited). */
 function isSwitched(part) {
     const { ON, OFF } = VisageDataModel.SWITCH;
@@ -56,7 +63,11 @@ function hasEffects(changes, type) {
  * An audience is stored on the layer (`layer.audience`) as one of:
  * - nothing (no `audience` key): everyone, as every layer without an audience;
  * - `{ kind: "only", tokens: [ids] }`: only these tokens;
- * - `{ kind: "except", tokens: [ids] }`: everyone except these tokens.
+ * - `{ kind: "except", tokens: [ids] }`: everyone except these tokens;
+ * - `{ kind: "region", region: name | null }`: the tokens inside a region attached to the token
+ *   wearing the layer (the bearer), found by name or id among the bearer's own regions, or inside
+ *   any of them (null). A region that doesn't exist yet, or no longer does, has no tokens inside.
+ *   Which tokens are inside isn't known here: it comes from the client asking (see isShownTo).
  *
  * Tokens are listed by id, on the scene of the token wearing the layer. Several tokens of one
  * actor (guards, say) are separate tokens, so the actor can't be the key. An id for a token that
@@ -65,8 +76,8 @@ function hasEffects(changes, type) {
  * Only an overlay can have an audience: an identity is who the token is, so everyone sees it.
  *
  * Layers everyone sees, and "everyone except" layers (most users see those), make up the public
- * stack, which is what the token's document shows. "Only" layers are never part of it: each
- * client that should see one shows it itself.
+ * stack, which is what the token's document shows. "Only" and region layers are never part of
+ * it: each client that should see one shows it itself.
  *
  * A layer with an audience shows only its visual changes (image, opacity, name, ring, effects and
  * sounds); what it leaves out (see split) reaches nobody, including the public stack, so the
@@ -80,21 +91,24 @@ export class VisageAudience {
     static KINDS = Object.freeze({
         ONLY: "only",
         EXCEPT: "except",
+        REGION: "region",
     });
 
     /** The most tokens an audience may list. */
     static MAX_TOKENS = 200;
 
     /**
-     * An audience in its stored shape: the kind, and the token ids sorted with no repeats. Null
-     * stands for everyone: no audience, an "everyone except" list with no tokens, or anything that
-     * isn't an audience. An "only" list with no tokens is kept (a layer nobody sees for now).
+     * An audience in its stored shape: the kind, and the token ids sorted with no repeats (or, for
+     * a region rule, the region's name or id trimmed, or null for any region). Null stands for
+     * everyone: no audience, an "everyone except" list with no tokens, or anything that isn't an
+     * audience. An "only" list with no tokens is kept (a layer nobody sees for now).
      * @param {Object|null|undefined} audience
-     * @returns {{kind: string, tokens: string[]}|null}
+     * @returns {{kind: string, tokens: string[]}|{kind: string, region: string|null}|null}
      */
     static normalise(audience) {
         if (!audience || typeof audience !== "object") return null;
         const { kind, tokens } = audience;
+        if (kind === this.KINDS.REGION) return { kind, region: regionKey(audience.region) };
         if (!Object.values(this.KINDS).includes(kind) || !Array.isArray(tokens)) return null;
 
         const ids = [...new Set(tokens.filter((id) => typeof id === "string" && id.length > 0))].sort();
@@ -110,8 +124,7 @@ export class VisageAudience {
     static isNormal(audience) {
         if (audience === undefined || audience === null) return true;
         const normal = this.normalise(audience);
-        if (!normal || Object.keys(audience).length !== 2) return false;
-        return normal.kind === audience.kind && normal.tokens.length === audience.tokens.length && normal.tokens.every((id, i) => id === audience.tokens[i]);
+        return normal !== null && JSON.stringify(normal) === JSON.stringify(audience);
     }
 
     /**
@@ -125,6 +138,9 @@ export class VisageAudience {
         if (audience === null) return null;
         if (!audience || typeof audience !== "object" || Array.isArray(audience)) return "it isn't an audience";
         if (!Object.values(this.KINDS).includes(audience.kind)) return `"${audience.kind}" isn't a kind of audience`;
+        if (audience.kind === this.KINDS.REGION) {
+            return audience.region === null || audience.region === undefined || typeof audience.region === "string" ? null : "its region isn't a name or an id";
+        }
         if (!Array.isArray(audience.tokens)) return "its tokens aren't a list";
         if (!audience.tokens.every((id) => typeof id === "string" && id.length > 0)) return "its tokens aren't all token ids";
         if (audience.tokens.length > this.MAX_TOKENS) return `it lists more than ${this.MAX_TOKENS} tokens`;
@@ -139,10 +155,29 @@ export class VisageAudience {
      * @returns {boolean}
      */
     static same(a, b) {
-        const x = this.normalise(a);
-        const y = this.normalise(b);
-        if (!x || !y) return x === y;
-        return x.kind === y.kind && x.tokens.length === y.tokens.length && x.tokens.every((id, i) => id === y.tokens[i]);
+        return JSON.stringify(this.normalise(a)) === JSON.stringify(this.normalise(b));
+    }
+
+    /**
+     * Whether a layer's audience is a region rule (see the class description).
+     * @param {Object} layer
+     * @returns {boolean}
+     */
+    static isRegion(layer) {
+        return this.normalise(layer?.audience)?.kind === this.KINDS.REGION;
+    }
+
+    /**
+     * Whether a region is one a region rule names: any region for a rule without a name, or one
+     * whose name or id is the rule's (as the automation's region condition matches). Whether the
+     * region is attached to the bearer is for the caller to check.
+     * @param {{kind: string, region: string|null}} rule - A region rule, normalised.
+     * @param {{id: string, name: string}} region - A region (a RegionDocument, say).
+     * @returns {boolean}
+     */
+    static matchesRegion(rule, region) {
+        if (!region) return false;
+        return rule.region === null || region.id === rule.region || region.name === rule.region;
     }
 
     /**
@@ -168,16 +203,26 @@ export class VisageAudience {
     /**
      * Whether a layer is shown to a set of viewers (the tokens a user is looking through). With
      * no viewers, the user sees the public stack.
+     *
+     * A region layer is shown when a viewer is inside one of the bearer's regions the rule names.
+     * Those tokens come from `regions.tokensInside(rule)`, which the client asking provides for
+     * the bearer (a Set of token ids); without it, a region layer is shown to nobody.
      * @param {Object} layer
      * @param {Set<string>|string[]} viewerIds
+     * @param {{tokensInside: (rule: Object) => Set<string>}|null} [regions=null]
      * @returns {boolean}
      */
-    static isShownTo(layer, viewerIds) {
+    static isShownTo(layer, viewerIds, regions = null) {
         const audience = this.normalise(layer?.audience);
         if (audience === null) return true;
 
         const viewers = [...viewerIds];
         if (viewers.length === 0) return audience.kind === this.KINDS.EXCEPT;
+
+        if (audience.kind === this.KINDS.REGION) {
+            const inside = regions?.tokensInside?.(audience);
+            return Boolean(inside) && viewers.some((id) => inside.has(id));
+        }
 
         const listed = new Set(audience.tokens);
         if (audience.kind === this.KINDS.ONLY) return viewers.some((id) => listed.has(id));
@@ -250,12 +295,13 @@ export class VisageAudience {
     }
 
     /**
-     * The layers shown to a set of viewers, in the stack's order.
+     * The layers shown to a set of viewers, in the stack's order (see isShownTo).
      * @param {Object[]} stack
      * @param {Set<string>|string[]} viewerIds
+     * @param {{tokensInside: (rule: Object) => Set<string>}|null} [regions=null] - For region layers.
      * @returns {Object[]}
      */
-    static visibleLayers(stack, viewerIds) {
-        return (stack ?? []).filter((layer) => this.isShownTo(layer, viewerIds));
+    static visibleLayers(stack, viewerIds, regions = null) {
+        return (stack ?? []).filter((layer) => this.isShownTo(layer, viewerIds, regions));
     }
 }

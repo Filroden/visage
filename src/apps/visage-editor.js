@@ -202,6 +202,10 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         // Automation Trackers
         this._automationData = null;
 
+        // The Visage's audience rule (see VisageAudience), kept as loaded: the Editor has no
+        // setting for it yet, and saving must not drop it. Undefined until the Visage is read.
+        this._audienceData = undefined;
+
         // Sub-Data Containers for hidden UI components
         this._lightData = null;
         this._ringData = null;
@@ -746,6 +750,10 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         // Automation Sync
         if (this._automationData === null) {
             this._automationData = data.automation ? foundry.utils.deepClone(data.automation) : VisageData.getDefaultAutomation();
+        }
+
+        if (this._audienceData === undefined) {
+            this._audienceData = data.audience ? foundry.utils.deepClone(data.audience) : null;
         }
     }
 
@@ -1386,6 +1394,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             public: formData.public === "true",
             playerVisibility: formData.playerVisibility || fallbackVisibility,
             automation: this._automationData,
+            audience: this._audienceData ?? null,
             changes: {
                 ...formData,
                 name: formData.nameOverride_active && formData.nameOverride !== "" ? formData.nameOverride : null,

@@ -317,7 +317,7 @@ export class VisageStackWriter {
     static async _writeApply(tokenDoc, current, { layer, switchIdentity = false, clearStack = false }, user) {
         if (typeof layer?.id !== "string") return refused(REFUSALS.badPayload);
 
-        const audienceRefusal = this._audienceRefusal(layer, { switchIdentity, clearStack }, user);
+        const audienceRefusal = this._audienceRefusal(tokenDoc, layer, { switchIdentity, clearStack }, user);
         if (audienceRefusal) return refused(audienceRefusal);
 
         const refusal = this._applyRefusal(tokenDoc, current, layer.id, { switchIdentity, clearStack }, user);
@@ -363,34 +363,58 @@ export class VisageStackWriter {
     /**
      * Why a layer being applied can't have the audience it carries, or null. A layer without an
      * `audience` key keeps the one it replaces (see VisageStackOps.apply); null is everyone.
+     * @param {TokenDocument} tokenDoc
      * @param {Object} layer
      * @param {{switchIdentity: boolean, clearStack: boolean}} options
      * @param {User} user
      * @returns {string|null} One of REFUSALS.
      * @private
      */
-    static _audienceRefusal(layer, { switchIdentity, clearStack }, user) {
+    static _audienceRefusal(tokenDoc, layer, { switchIdentity, clearStack }, user) {
         if (!Object.hasOwn(layer, "audience") || layer.audience === null) return null;
         if (VisageAudience.problem(layer.audience)) return REFUSALS.badPayload;
         if (!VisageAudience.normalise(layer.audience)) return null;
-        return this._newAudienceRefusal(layer, switchIdentity || clearStack, user);
+        return this._newAudienceRefusal(tokenDoc, layer, layer.audience, switchIdentity || clearStack, user);
     }
 
     /**
      * Why a layer can't be given an audience (other than everyone), or null: an identity is seen
      * by everyone, a Visage with nothing an audience can be shown would show nothing to anyone,
-     * and the world setting can stop players setting audiences.
-     * @param {Object} layer
+     * and the world setting can stop players setting audiences (see _playerMaySet).
+     *
+     * A Visage's own region rule is refused like any other audience on an identity or a Visage
+     * with nothing to show, so a hidden aura is never shown to everyone instead.
+     * @param {TokenDocument} tokenDoc
+     * @param {Object} layer - The layer as it is (for its mode and changes).
+     * @param {Object} audience - The audience it would have.
      * @param {boolean} isIdentity - The layer is, or is becoming, the token's identity.
      * @param {User} user
      * @returns {string|null} One of REFUSALS.
      * @private
      */
-    static _newAudienceRefusal(layer, isIdentity, user) {
-        if (!user.isGM && !game.settings.get(MODULE_ID, "playerAudiences")) return REFUSALS.playerAudiences;
+    static _newAudienceRefusal(tokenDoc, layer, audience, isIdentity, user) {
+        if (!this._playerMaySet(tokenDoc, layer.id, audience, user)) return REFUSALS.playerAudiences;
         if (isIdentity || layer.mode === "identity") return REFUSALS.identityAudience;
         if (!VisageAudience.canShow(layer.changes)) return REFUSALS.nothingToShow;
         return null;
+    }
+
+    /**
+     * Whether a user may give a layer this audience as far as the world setting goes: a GM
+     * always may, and a player when the setting allows it. A Visage's own region rule is part of
+     * the Visage, not a choice, so a player may apply it (or set it back) with the setting off.
+     * @param {TokenDocument} tokenDoc
+     * @param {string} visageId - The layer's id (its Visage's).
+     * @param {Object|null} audience
+     * @param {User} user
+     * @returns {boolean}
+     * @private
+     */
+    static _playerMaySet(tokenDoc, visageId, audience, user) {
+        if (user.isGM || game.settings.get(MODULE_ID, "playerAudiences")) return true;
+        if (!VisageAudience.isRegion({ audience })) return false;
+        const found = VisageVisibility.find(tokenDoc.actor, visageId);
+        return Boolean(found) && VisageAudience.same(found.data?.audience, audience);
     }
 
     /** @private */
@@ -442,7 +466,8 @@ export class VisageStackWriter {
     /**
      * Sets who sees a layer (see VisageStackOps.setAudience). Only an overlay with something an
      * audience can be shown can have an audience, and only a GM when the world setting stops
-     * players. A layer the stack doesn't have changes nothing, as for setDisabled.
+     * players (except the Visage's own region rule, see _playerMaySet). A layer the stack doesn't
+     * have changes nothing, as for setDisabled.
      *
      * A layer with an audience leaves the portrait out, so the portrait is worked out again.
      * @private
@@ -453,9 +478,9 @@ export class VisageStackWriter {
 
         const layer = current.stack.find((l) => l.id === layerId);
         if (!layer) return unchanged(current);
-        if (!user.isGM && !game.settings.get(MODULE_ID, "playerAudiences")) return refused(REFUSALS.playerAudiences);
+        if (!this._playerMaySet(tokenDoc, layerId, audience, user)) return refused(REFUSALS.playerAudiences);
         if (VisageAudience.normalise(audience)) {
-            const refusal = this._newAudienceRefusal(layer, layerId === current.identity, user);
+            const refusal = this._newAudienceRefusal(tokenDoc, layer, audience, layerId === current.identity, user);
             if (refusal) return refused(refusal);
         }
 
