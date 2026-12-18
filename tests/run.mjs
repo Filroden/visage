@@ -18,8 +18,9 @@
 //   npm test -- --describe                     print system facts for writing a system profile
 //
 // Worlds can also be listed in VISAGE_TEST_WORLDS (comma-separated). Each run writes a JSON report
-// to design/test-results/. The process exits with code 1 if any test fails or a world cannot be
-// tested, so it can gate a release script. See tests/README.md for setup and connection settings.
+// to design/test-results/, and the end of the log lists every failed test and error. The process
+// exits with code 1 if any test fails, a suite stops or a world cannot be tested, so it can gate a
+// release script. See tests/README.md for setup and connection settings.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -449,10 +450,13 @@ async function describeWorld(page) {
 
 const countStatus = (results, status) => results.filter((result) => result.status === status).length;
 
-/** Known failures are only mentioned when there are some, to keep the usual line short. */
-const formatCounts = ({ passed, failed, skipped, known }) => {
+const emptyCounts = () => ({ passed: 0, failed: 0, errors: 0, skipped: 0, known: 0 });
+
+/** Errors and known failures are only mentioned when there are some, to keep the usual line short. */
+const formatCounts = ({ passed, failed, errors, skipped, known }) => {
+    const errorText = errors ? `, ${errors} ${errors === 1 ? "error" : "errors"}` : "";
     const knownText = known ? `, ${known} known ${known === 1 ? "failure" : "failures"}` : "";
-    return `${passed} passed, ${failed} failed, ${skipped} skipped${knownText}`;
+    return `${passed} passed, ${failed} failed${errorText}, ${skipped} skipped${knownText}`;
 };
 
 /** Prints one suite's results and returns its counts. */
@@ -467,7 +471,8 @@ function printSuite({ title, error, results }) {
     if (error) console.log(`    ERROR ${error}`);
     const counts = {
         passed: countStatus(results, "passed"),
-        failed: countStatus(results, "failed") + (error ? 1 : 0),
+        failed: countStatus(results, "failed"),
+        errors: error ? 1 : 0,
         skipped: countStatus(results, "skipped"),
         known: countStatus(results, "known"),
     };
@@ -484,14 +489,14 @@ function printHeading(report) {
 /** Prints one world's report and returns its counts. */
 function printWorld(report) {
     printHeading(report);
-    const totals = { passed: 0, failed: 0, skipped: 0, known: 0 };
+    const totals = emptyCounts();
     for (const suite of report.suites ?? []) {
         const counts = printSuite(suite);
         for (const key of Object.keys(totals)) totals[key] += counts[key];
     }
     if (report.error) {
         console.log(`  ERROR ${report.error}`);
-        totals.failed++;
+        totals.errors++;
     }
     if (report.consoleErrors.length) {
         console.log("  Console errors mentioning Visage:");
@@ -500,27 +505,73 @@ function printWorld(report) {
     return totals;
 }
 
+/** The first line of a message, without terminal colour codes. */
+const firstLine = (message) =>
+    String(message ?? "")
+        .replace(/\u001b\[[0-9;]*m/g, "")
+        .split("\n")[0]
+        .trim();
+
+/**
+ * Every failed test and every error in one world's report, so the end of a run can list them:
+ * a suite that stopped (before its tests, or part way through) or a world that didn't run (or
+ * stopped) counts as failed without a test of its own to report it.
+ * @param {Object} report
+ * @returns {Array<{world: string, suite: string|null, status: "failed"|"error", test: string|null, what: string|null, message: string}>}
+ */
+function problemsIn(report) {
+    const world = report.world ?? report.environment?.world ?? "(launched world)";
+    const problems = [];
+    for (const suite of report.suites ?? []) {
+        for (const result of suite.results.filter((r) => r.status === "failed")) {
+            problems.push({ world, suite: suite.title, status: "failed", test: result.name, what: null, message: firstLine(result.error) });
+        }
+        if (suite.error) {
+            const what = suite.results.length ? "the suite stopped part way through" : "the suite stopped before its tests";
+            problems.push({ world, suite: suite.title, status: "error", test: null, what, message: firstLine(suite.error) });
+        }
+    }
+    if (report.error) {
+        const what = report.suites?.length ? "the run stopped in this world" : "the world didn't run";
+        problems.push({ world, suite: null, status: "error", test: null, what, message: firstLine(report.error) });
+    }
+    return problems;
+}
+
+/** Prints the run's failed tests and errors together, so they can be found without reading the whole log. */
+function printProblems(problems) {
+    if (problems.length === 0) return;
+    console.log("\nFailures and errors:");
+    for (const { world, suite, status, test, what, message } of problems) {
+        const where = suite ? `${world} | ${suite}` : world;
+        console.log(status === "failed" ? `  ${where} | FAIL ${test}` : `  ${where} | ERROR (${what})`);
+        console.log(`        ${message}`);
+    }
+}
+
 /** Writes the run's full report to design/test-results/, named by the time the run started. */
-function writeResults(startedAt, worlds) {
+function writeResults(startedAt, worlds, problems) {
     mkdirSync(RESULTS_DIR, { recursive: true });
     const file = join(RESULTS_DIR, `${startedAt.toISOString().replaceAll(":", "-")}.json`);
-    writeFileSync(file, JSON.stringify({ startedAt: startedAt.toISOString(), finishedAt: new Date().toISOString(), foundryUrl: FOUNDRY_URL, worlds }, null, 2));
+    writeFileSync(file, JSON.stringify({ startedAt: startedAt.toISOString(), finishedAt: new Date().toISOString(), foundryUrl: FOUNDRY_URL, problems, worlds }, null, 2));
     return file;
 }
 
 async function runTests(browser, options, targets) {
     const startedAt = new Date();
     const worlds = [];
-    const totals = { passed: 0, failed: 0, skipped: 0, known: 0 };
+    const totals = emptyCounts();
     for (const worldId of targets) {
         const report = await inWorld(browser, worldId, (page, shots, id) => testWorld(page, options, shots, id));
         worlds.push(report);
         const counts = printWorld(report);
         for (const key of Object.keys(totals)) totals[key] += counts[key];
     }
-    const file = writeResults(startedAt, worlds);
+    const problems = worlds.flatMap(problemsIn);
+    const file = writeResults(startedAt, worlds, problems);
+    printProblems(problems);
     console.log(`\n${formatCounts(totals)}. Report: ${file}`);
-    return totals.failed;
+    return totals.failed + totals.errors;
 }
 
 async function runDescribe(browser, targets) {

@@ -24,6 +24,12 @@ const MESSAGES = {
  */
 const REPLY_TIMEOUT_MS = 5000;
 
+/**
+ * What a waiting request resolves to when this client has become the writer while it waited (it
+ * is now the active GM, or no GM is left), so the change is written here without a warning.
+ */
+const WRITE_HERE = Symbol("write here");
+
 /** Why the writer refused a request. Shown in the writer's console only. */
 const REFUSALS = {
     unknownUser: "the sender isn't a connected user",
@@ -65,7 +71,9 @@ const REFUSALS = {
  *
  * With no GM connected, each client writes its own changes, as a player can only change tokens
  * they own. If the GM doesn't reply in time, the requesting client writes the change itself
- * (each change is safe to repeat, so it doesn't matter if the GM wrote it too).
+ * (each change is safe to repeat, so it doesn't matter if the GM wrote it too). If the GM it asked
+ * leaves, or reloads, while the request waits, the request is sent again at once to whichever GM
+ * is now active, or written here if that is this client (see _onUserConnected).
  *
  * The GM's client checks every request against the user who sent it, as Foundry's server
  * reports them (never an id in the message): the user must own the token, GM-only mode must
@@ -82,8 +90,9 @@ export class VisageStackWriter {
     static _queues = new Map();
 
     /**
-     * This client's requests still waiting for a reply, keyed by request id.
-     * @type {Map<string, (result: StackResult) => void>}
+     * This client's requests still waiting for a reply, keyed by request id: the message sent, the
+     * GM it was last sent to, the timer for its wait, and the function that ends the wait.
+     * @type {Map<string, {message: Object, gmId: string|null, timer: number|null, resolve: (result: StackResult|null|symbol) => void}>}
      * @private
      */
     static _pending = new Map();
@@ -99,10 +108,14 @@ export class VisageStackWriter {
         revert: "_writeRevert",
     };
 
-    /** Listens for requests and replies on Visage's socket channel. */
+    /**
+     * Listens for requests and replies on Visage's socket channel, and for GMs connecting and
+     * disconnecting while this client's requests wait (see _onUserConnected).
+     */
     static registerMessages() {
         VisageSocket.on(MESSAGES.request, (message, senderId) => this._onRequest(message, senderId), { anyScene: true });
         VisageSocket.on(MESSAGES.reply, (message) => this._onReply(message), { anyScene: true });
+        Hooks.on("userConnected", (user, connected) => this._onUserConnected(user, connected));
     }
 
     /**
@@ -119,8 +132,8 @@ export class VisageStackWriter {
     static async change(tokenDoc, change, payload = {}) {
         if (!this._isWriter()) {
             const result = await this._send(tokenDoc, change, payload);
-            if (result) return result;
-            console.warn(`Visage | No reply from the GM for a "${change}" change to ${tokenDoc.name}. Writing it here instead.`);
+            if (result && result !== WRITE_HERE) return result;
+            if (!result) console.warn(`Visage | No reply from the GM for a "${change}" change to ${tokenDoc.name}. Writing it here instead.`);
         }
         return this._queue(tokenDoc.uuid, () => this._write(tokenDoc, change, payload, game.user));
     }
@@ -137,34 +150,72 @@ export class VisageStackWriter {
 
     /**
      * Sends a change to the active GM and waits for the reply.
-     * @returns {Promise<StackResult|null>} Null if no reply came in time.
+     * @returns {Promise<StackResult|null|symbol>} Null if no reply came in time; WRITE_HERE if
+     *   this client became the writer while it waited.
      * @private
      */
     static _send(tokenDoc, change, payload) {
-        const requestId = foundry.utils.randomID();
+        const message = { requestId: foundry.utils.randomID(), change, tokenSceneId: tokenDoc.parent?.id, tokenId: tokenDoc.id, payload };
         return new Promise((resolve) => {
-            const timer = setTimeout(() => {
-                this._pending.delete(requestId);
-                resolve(null);
-            }, REPLY_TIMEOUT_MS);
-
-            this._pending.set(requestId, (result) => {
-                clearTimeout(timer);
-                resolve(result);
-            });
-
-            VisageSocket.emit(MESSAGES.request, { requestId, change, tokenSceneId: tokenDoc.parent?.id, tokenId: tokenDoc.id, payload });
+            const entry = {
+                message,
+                gmId: null,
+                timer: null,
+                resolve: (result) => {
+                    clearTimeout(entry.timer);
+                    this._pending.delete(message.requestId);
+                    resolve(result);
+                },
+            };
+            this._pending.set(message.requestId, entry);
+            this._dispatch(entry);
         });
+    }
+
+    /**
+     * Sends a waiting request to the active GM, and starts its wait for the reply again.
+     * @param {{message: Object, gmId: string|null, timer: number|null, resolve: Function}} entry
+     * @private
+     */
+    static _dispatch(entry) {
+        clearTimeout(entry.timer);
+        entry.gmId = game.users.activeGM?.id ?? null;
+        entry.timer = setTimeout(() => entry.resolve(null), REPLY_TIMEOUT_MS);
+        VisageSocket.emit(MESSAGES.request, entry.message);
     }
 
     /** A reply from the GM: hands it to the request waiting for it. Replies to other users are ignored. @private */
     static _onReply({ requestId, toUserId, result }) {
         if (toUserId !== game.user.id) return;
 
-        const resolve = this._pending.get(requestId);
-        if (!resolve) return; // Already timed out and written here
-        this._pending.delete(requestId);
-        resolve(result);
+        // Gone if it already timed out and was written here, or a GM it was sent to before replied first
+        this._pending.get(requestId)?.resolve(result);
+    }
+
+    /**
+     * A GM connected or disconnected. A request still waiting for a GM who is no longer the
+     * active GM (it left, or another GM took over), or for a GM who has just connected again (a
+     * reload, so its new session never saw the request), would otherwise wait out the timeout:
+     * it is sent again at once to the GM who is active now. If that is this client, or no GM is
+     * left, the change is written here.
+     *
+     * A request can so reach two GMs (the one it was first sent to may have written it just
+     * before leaving, or reply just after another took over). Every change is safe to repeat, and
+     * only the first reply is used.
+     * @param {User} user
+     * @param {boolean} connected
+     * @private
+     */
+    static _onUserConnected(user, connected) {
+        if (!user?.isGM || this._pending.size === 0) return;
+        const activeId = game.users.activeGM?.id ?? null;
+
+        for (const entry of [...this._pending.values()]) {
+            const reconnected = connected && user.id === entry.gmId;
+            if (entry.gmId === activeId && !reconnected) continue;
+            if (this._isWriter()) entry.resolve(WRITE_HERE);
+            else this._dispatch(entry);
+        }
     }
 
     // ==========================================
