@@ -13,6 +13,7 @@ import { VisageStackWriter } from "./visage-stack-writer.js";
 import { VisageStackOps } from "./visage-stack-ops.js";
 import { VisageStack } from "./visage-stack.js";
 import { VisageAudience } from "./visage-audience.js";
+import { VisageView } from "./visage-view.js";
 
 /** The effect types whose file Visage picks once per application (see Visage._resolveEffectFile). */
 const PICKED_EFFECT_TYPES = new Set(["visual", "audio"]);
@@ -94,6 +95,7 @@ export class Visage {
             reorderStack: this.reorderStack.bind(this),
             setAudience: this.setAudience.bind(this),
             getAudience: this.getAudience.bind(this),
+            isVisibleHere: this.isVisibleHere.bind(this),
             restoreMassEdit: VisageMassEdit.forceRestore.bind(VisageMassEdit),
         };
 
@@ -713,6 +715,19 @@ export class Visage {
         const token = typeof tokenOrId === "string" ? canvas.tokens.get(tokenOrId) : tokenOrId;
         const layer = token ? VisageStack.read(token).find((l) => l.id === layerId) : null;
         return VisageAudience.normalise(layer?.audience);
+    }
+
+    /**
+     * Whether this client shows a layer applied to a token now: to everyone, or to a token this
+     * user is looking through (the tokens they control; with none, for a player, the tokens their
+     * vision uses, and for a GM, the public view).
+     * @param {Token|string} tokenOrId - The token wearing the layer, or its id.
+     * @param {string} layerId - The layer (the applied Visage's id).
+     * @returns {boolean} False if the token has no such layer.
+     */
+    static isVisibleHere(tokenOrId, layerId) {
+        const token = typeof tokenOrId === "string" ? canvas.tokens.get(tokenOrId) : tokenOrId;
+        return token ? VisageView.isShownHere(token.document ?? token, layerId) : false;
     }
 
     /**

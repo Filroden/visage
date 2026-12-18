@@ -16,6 +16,7 @@ import { VisageAutomation } from "./src/core/visage-automation.js";
 import { VisageMassEdit } from "./src/integrations/visage-mass-edit.js";
 import { VisageSettings } from "./src/core/visage-settings.js";
 import { VisageInterceptor } from "./src/core/visage-interceptor.js";
+import { VisageView } from "./src/core/visage-view.js";
 import { VisageRangeDisplay } from "./src/utils/visage-range-display.js";
 
 /**
@@ -319,6 +320,12 @@ Hooks.on("getSceneControlButtons", (controls) => {
  * Ready hook.
  * Performs environment checks, garbage collection, and data migration if necessary.
  */
+// Each client's own view of layers with an audience. Set up once every module has set its token
+// document class, and before the canvas is drawn.
+Hooks.once("setup", () => {
+    VisageView.initialize();
+});
+
 Hooks.once("ready", async () => {
     // Enforce Active GM strictly to prevent database write race conditions
     const isActiveGM = game.user.isGM && game.users.activeGM?.id === game.user.id;

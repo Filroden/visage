@@ -406,8 +406,10 @@
                 await expectClose(token, "the vertical scale", (d) => d.texture.scaleY, scaleY);
                 await kit.applyVisage(token, IDS.mirrorY);
                 await expectClose(token, "the vertical scale", (d) => d.texture.scaleY, -Math.abs(scaleY));
+                // A Visage that doesn't set an axis leaves it as the token has it (the RMU world's
+                // tokens are mirrored horizontally)
                 await kit.removeVisage(token, IDS.mirrorX);
-                await expectClose(token, "the horizontal scale", (d) => d.texture.scaleX, Math.abs(scaleX));
+                await expectClose(token, "the horizontal scale", (d) => d.texture.scaleX, scaleX);
                 await revertAndExpect(token, original);
             },
         },
@@ -428,13 +430,16 @@
             name: "Anchor offsets apply, and mirroring inverts them",
             async run(token) {
                 const original = kit.appearanceOf(doc(token));
+                // A mirrored texture keeps its anchor inside the token by inverting it on that axis.
+                // The anchor Visage leaves mirroring as the token has it (the RMU world's tokens are
+                // mirrored horizontally).
+                const onAxis = (anchor, scale) => (scale < 0 ? 1 - anchor : anchor);
                 await kit.applyVisage(token, IDS.anchor);
-                await expectClose(token, "the horizontal anchor", (d) => d.texture.anchorX, ANCHOR.anchorX);
-                await expectClose(token, "the vertical anchor", (d) => d.texture.anchorY, ANCHOR.anchorY);
-                // A mirrored texture keeps its anchor inside the token by inverting it on that axis
+                await expectClose(token, "the horizontal anchor", (d) => d.texture.anchorX, onAxis(ANCHOR.anchorX, original.texture.scaleX));
+                await expectClose(token, "the vertical anchor", (d) => d.texture.anchorY, onAxis(ANCHOR.anchorY, original.texture.scaleY));
                 await kit.applyVisage(token, IDS.mirrorX);
                 await expectClose(token, "the horizontal anchor", (d) => d.texture.anchorX, 1 - ANCHOR.anchorX);
-                await expectClose(token, "the vertical anchor", (d) => d.texture.anchorY, ANCHOR.anchorY);
+                await expectClose(token, "the vertical anchor", (d) => d.texture.anchorY, onAxis(ANCHOR.anchorY, original.texture.scaleY));
                 await revertAndExpect(token, original);
             },
         },

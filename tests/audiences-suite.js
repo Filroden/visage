@@ -16,7 +16,16 @@
  * - the forms the API takes an audience in (ids, documents, canvas tokens, the user's targets),
  *   and that applying a Visage again keeps its audience unless told otherwise;
  * - that a player can set audiences on tokens they own, not on others, and not when the GM has
- *   turned that off (on the player's client and on the GM's, which writes the change).
+ *   turned that off (on the player's client and on the GM's, which writes the change);
+ * - that each client shows the layers its user's tokens can see: the player's view follows the
+ *   tokens they control (or, with none, the tokens with sight they observe), the GM sees the
+ *   public appearance until controlling a token, and changing control writes nothing;
+ * - that the canvas nameplate and the combat tracker agree with the view;
+ * - that no write from the player's client saves what only the player sees, while a real change
+ *   from that client is still saved.
+ *
+ * Token Config doesn't open in the player's headless session, so saving it with a layer showing,
+ * and its preview showing the stored appearance, are checked by hand, as is the dynamic ring.
  *
  * The fixture actor is owned by the player, so they own every scenario's token. A second token of
  * the same actor (the "other" token) is the token audiences name. The test scene is activated for
@@ -208,6 +217,82 @@
     }
 
     // ======================================================================
+    // Each client's view
+    // ======================================================================
+
+    /** A third token of the fixture actor, with sight, for the player to look through. */
+    async function createViewer(context, name, sight) {
+        const viewer = await kit.createToken(context.scene, context.actor, { base: { name, "sight.enabled": sight } });
+        restorers.push(() => kit.deleteToken(context.scene, viewer));
+        return viewer;
+    }
+
+    /** Puts the bearer in an active combat, so the tracker's row can be checked. */
+    async function startCombat(context, bearer) {
+        const combat = await Combat.implementation.create({ scene: context.scene.id, active: true });
+        restorers.push(() => combat.delete());
+        await combat.createEmbeddedDocuments("Combatant", [{ tokenId: bearer.id, sceneId: context.scene.id, actorId: bearer.actor?.id }]);
+        return combat;
+    }
+
+    /**
+     * On one client (this one, or the player's): optionally controls exactly the given tokens
+     * (an empty list releases them all), then waits until the bearer's prepared data, nameplate,
+     * combatant and isVisibleHere agree that the mark is shown or hidden on that client.
+     * @returns {Promise<Object>} What that client shows.
+     */
+    async function viewOnThisClient({ bearerId, control, shown, layerId, shownAlpha, shownName }) {
+        const k = globalThis.VisageTestKit;
+        const token = await k.drawnToken(bearerId);
+        if (control) {
+            canvas.tokens.releaseAll();
+            for (const id of control) (await k.drawnToken(id)).control({ releaseOthers: false });
+        }
+        const doc = token.document;
+        const combatantName = () => game.combat?.combatants.find((c) => c.tokenId === bearerId)?.name ?? null;
+        const state = () => ({
+            alpha: doc.alpha,
+            name: doc.name,
+            nameplate: token.nameplate?.text ?? null,
+            combatant: combatantName(),
+            shownHere: k.api().isVisibleHere(bearerId, layerId),
+            controlled: canvas.tokens.controlled.map((t) => t.id),
+        });
+        const agrees = () => {
+            const now = state();
+            const appearance = shown ? k.closeTo(now.alpha, shownAlpha) && now.name === shownName : k.closeTo(now.alpha, doc._source.alpha) && now.name === doc._source.name;
+            return appearance && now.shownHere === shown && (now.nameplate === null || now.nameplate === now.name) && (now.combatant === null || now.combatant === now.name);
+        };
+        await k.expectEventually(`${game.user.name}'s view to ${shown ? "show" : "hide"} the layer`, agrees, state);
+        return state();
+    }
+
+    /** As viewOnThisClient, run as the player. */
+    const playerView = (bearer, options) => kit.runAsPlayer(viewOnThisClient, { bearerId: bearer.id, layerId: IDS.mark, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, ...options });
+
+    /** As viewOnThisClient, on the GM's client. */
+    const gmView = (bearer, options) => viewOnThisClient({ bearerId: bearer.id, layerId: IDS.mark, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, ...options });
+
+    /** Counts this (GM) client's updateToken hooks for a token while a function runs. */
+    async function countUpdates(token, run) {
+        let updates = 0;
+        const id = Hooks.on("updateToken", (doc) => {
+            if (doc.id === token.id) updates++;
+        });
+        try {
+            await run();
+            await kit.sleep(QUIET_PERIOD_MS);
+        } finally {
+            Hooks.off("updateToken", id);
+        }
+        return updates;
+    }
+
+    function requirePlayer(context) {
+        if (!context.player) kit.skip("Player tests need the test runner (npm test), which joins a second session as the player.");
+    }
+
+    // ======================================================================
     // Scenarios
     // ======================================================================
 
@@ -337,6 +422,97 @@
                     expectRefusedByGM(await playerSendsChange(token, "setAudience", { layerId: IDS.mark, audience: only(other) }), "the player's audience sent straight to the writer, with audiences turned off");
                     await expectUnchanged(token, before, "with audiences turned off for players");
                 });
+            },
+        },
+        {
+            name: "The player's view follows the tokens they control, or with none, the tokens with sight they observe, and writes nothing",
+            async run({ token, other }, context) {
+                requirePlayer(context);
+                await token.document.update({ "sight.enabled": false });
+                await other.document.update({ "sight.enabled": true });
+                const character = await createViewer(context, `${FIXTURE_TOKEN_NAME} Character`, true);
+                await startCombat(context, token);
+                kit.check((await api().apply(token.id, IDS.mark, { audience: { only: [other.id] } })) === true, "Expected the GM's apply to succeed.");
+
+                const updates = await countUpdates(token, async () => {
+                    await playerView(token, { control: [], shown: true });
+                    await playerView(token, { control: [character.id], shown: false });
+                    await playerView(token, { control: [other.id], shown: true });
+                    await playerView(token, { control: [character.id, other.id], shown: true });
+                    await playerView(token, { control: [character.id], shown: false });
+                    await playerView(token, { control: [], shown: true });
+                });
+                kit.check(updates === 0, `Changing which tokens the player controls should write nothing; the GM's client saw ${updates} updates of the token.`);
+
+                await other.document.update({ "sight.enabled": false });
+                await playerView(token, { shown: false });
+                await gmView(token, { control: [], shown: false });
+                kit.check(kit.closeTo(token.document._source.alpha, 1) && token.document._source.name === FIXTURE_TOKEN_NAME, "The token's stored appearance should be the public one.");
+            },
+        },
+        {
+            name: "The GM sees the public appearance until controlling a token, and then sees through it",
+            async run({ token, other }, context) {
+                const character = await createViewer(context, `${FIXTURE_TOKEN_NAME} Character`, true);
+                kit.check((await api().apply(token.id, IDS.mark, { audience: { only: [other.id] } })) === true, "Expected the apply to succeed.");
+                kit.check((await api().apply(token.id, IDS.sun, { audience: { except: [character.id] } })) === true, "Expected the second apply to succeed.");
+
+                // The image is written in a second update, once it has loaded
+                await gmView(token, { control: [], shown: false });
+                await kit.expectTexture(token, SUN_TEXTURE);
+                await gmView(token, { control: [other.id], shown: true });
+                await gmView(token, { control: [character.id], shown: false });
+                await kit.expectEventually("the excluded token's view to drop the \"everyone except\" layer", () => kit.showsTexture(token.document.texture.src, BASE_TEXTURE), () => token.document.texture.src);
+                kit.check(kit.showsTexture(token.document._source.texture.src, SUN_TEXTURE), `The stored image should stay the public one; it is ${token.document._source.texture.src}.`);
+                await gmView(token, { control: [], shown: false });
+                await kit.expectTexture(token, SUN_TEXTURE);
+            },
+        },
+        {
+            name: "Nothing the player's client writes saves what only the player sees, and a real change is still saved",
+            async run({ token, other }, context) {
+                requirePlayer(context);
+                kit.check((await api().apply(token.id, IDS.mark, { audience: { only: [other.id] } })) === true, "Expected the GM's apply to succeed.");
+                await playerView(token, { control: [other.id], shown: true });
+
+                const writes = await kit.runAsPlayer(
+                    async ({ bearerId, sunId }) => {
+                        const k = globalThis.VisageTestKit;
+                        const token = await k.drawnToken(bearerId);
+                        const doc = token.document;
+                        const done = [];
+                        const step = async (name, act) => {
+                            await act();
+                            done.push(name);
+                        };
+                        await step("an echo of what the player sees", () => doc.update({ name: doc.name, alpha: doc.alpha, "texture.src": doc.texture.src }));
+                        await step("a nested echo", () => doc.update({ texture: { src: doc.texture.src }, ring: { subject: { texture: doc.ring.subject.texture } } }));
+                        await step("toObject() written back", () => doc.update(doc.toObject(), { diff: false }));
+                        await step("a flag", () => doc.setFlag("world", "visageAudienceTest", 1));
+                        await step("a move", () => doc.update({ x: doc._source.x + canvas.grid.size }));
+                        await step("a rotation", () => doc.update({ rotation: 90 }));
+                        await step("a Visage applied and removed", async () => {
+                            await k.api().apply(bearerId, sunId);
+                            await k.api().remove(bearerId, sunId);
+                        });
+                        await step("Visage's compose on the player's client", async () => {
+                            const { VisageComposer } = await k.importModuleFile("src/core/visage-composer.js");
+                            await VisageComposer.compose(doc);
+                        });
+                        return { done, prepared: { name: doc.name, alpha: doc.alpha } };
+                    },
+                    { bearerId: token.id, sunId: IDS.sun },
+                );
+                await kit.sleep(QUIET_PERIOD_MS);
+                const stored = token.document._source;
+                kit.check(stored.name === FIXTURE_TOKEN_NAME && kit.closeTo(stored.alpha, 1), `After ${writes.done.join(", ")}, the stored token should still have its own name and opacity; it has ${kit.describe({ name: stored.name, alpha: stored.alpha })}.`);
+                kit.check(writes.prepared.name === MARK_NAME && kit.closeTo(writes.prepared.alpha, MARK_ALPHA), `The player should still see the layer; they see ${kit.describe(writes.prepared)}.`);
+                const originalState = token.document.getFlag(MODULE_ID, "originalState");
+                kit.check(originalState?.name === FIXTURE_TOKEN_NAME && kit.closeTo(originalState?.alpha ?? 1, 1), `Visage's record of the token's own appearance should be untouched; it is ${kit.describe({ name: originalState?.name, alpha: originalState?.alpha })}.`);
+
+                await kit.runAsPlayer(async ({ bearerId }) => canvas.scene.tokens.get(bearerId).update({ alpha: 0.9, name: "Visage Test Renamed" }), { bearerId: token.id });
+                await kit.expectEventually("the player's real change to be saved", () => kit.closeTo(token.document._source.alpha, 0.9) && token.document._source.name === "Visage Test Renamed", () => ({ alpha: token.document._source.alpha, name: token.document._source.name }));
+                await playerView(token, { shown: true });
             },
         },
     ];
