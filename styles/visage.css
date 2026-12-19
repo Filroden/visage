@@ -647,6 +647,10 @@ li.context-item .visage-icon-domino {
     border: 1px solid var(--visage-border-selected);
 }
 
+.visage .visage-chip .visage-icon.check-circle {
+    color: var(--visage-accent-secondary);
+}
+
 .visage .visage-default-indicator {
     top: -8px;
     inset-inline-start: -8px;
