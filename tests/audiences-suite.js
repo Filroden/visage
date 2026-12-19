@@ -295,9 +295,11 @@
      * combatant and isVisibleHere agree that the mark is shown or hidden on that client.
      * @returns {Promise<Object>} What that client shows.
      */
-    async function viewOnThisClient({ bearerId, control, shown, layerId, shownAlpha, shownName }) {
+    async function viewOnThisClient({ bearerId, control, shown, layerId, shownAlpha, shownName, drawn = [] }) {
         const k = globalThis.VisageTestKit;
         const token = await k.drawnToken(bearerId);
+        // A token can be given to its owner's control as it is drawn, so control is changed after
+        for (const id of drawn) await k.drawnToken(id);
         if (control) {
             canvas.tokens.releaseAll();
             for (const id of control) (await k.drawnToken(id)).control({ releaseOthers: false });
@@ -321,6 +323,13 @@
         await k.expectEventually(`${game.user.name}'s view to ${shown ? "show" : "hide"} the layer`, agrees, state);
         return state();
     }
+
+    /**
+     * The ids of the test scene's tokens, for a player's client to wait until it has drawn them
+     * before changing control: Foundry or a system can give a token to its owner's control as it
+     * is drawn, which would undo a release made before.
+     */
+    const sceneTokenIds = () => canvas.scene.tokens.map((doc) => doc.id);
 
     // ======================================================================
     // Regions
@@ -352,13 +361,13 @@
      * player looks through the tokens with sight they observe (see lookThroughOther). Control is
      * released at every check: a system can give a player control of a token on its own.
      */
-    const playerAuraView = (bearer, options) => kit.runAsPlayer(viewOnThisClient, { bearerId: bearer.id, layerId: IDS.aura, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, control: [], ...options });
+    const playerAuraView = (bearer, options) => kit.runAsPlayer(viewOnThisClient, { bearerId: bearer.id, layerId: IDS.aura, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, control: [], drawn: sceneTokenIds(), ...options });
 
     /** As viewOnThisClient for the aura layer, on the GM's client. */
     const gmAuraView = (bearer, options) => viewOnThisClient({ bearerId: bearer.id, layerId: IDS.aura, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, ...options });
 
     /** As viewOnThisClient, run as the player. */
-    const playerView = (bearer, options) => kit.runAsPlayer(viewOnThisClient, { bearerId: bearer.id, layerId: IDS.mark, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, ...options });
+    const playerView = (bearer, options) => kit.runAsPlayer(viewOnThisClient, { bearerId: bearer.id, layerId: IDS.mark, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, drawn: sceneTokenIds(), ...options });
 
     /** As viewOnThisClient, on the GM's client. */
     const gmView = (bearer, options) => viewOnThisClient({ bearerId: bearer.id, layerId: IDS.mark, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, ...options });
@@ -445,13 +454,14 @@
     /** The player controls exactly these tokens (none releases them all). */
     const playerControls = (ids) =>
         kit.runAsPlayer(
-            async ({ control }) => {
+            async ({ control, drawn }) => {
                 const k = globalThis.VisageTestKit;
+                for (const id of drawn) await k.drawnToken(id);
                 canvas.tokens.releaseAll();
                 for (const id of control) (await k.drawnToken(id)).control({ releaseOthers: false });
                 return canvas.tokens.controlled.map((token) => token.id);
             },
-            { control: ids },
+            { control: ids, drawn: sceneTokenIds() },
         );
 
     /**
