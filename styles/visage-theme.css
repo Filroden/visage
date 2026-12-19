@@ -54,6 +54,11 @@
     --visage-neutral: #ffff00;
     --visage-hostile: #ff0000;
     --visage-secret: #ff00ff;
+
+    /* Text and its backdrop over the art on the preview stage: the same in every theme, because
+       the art behind them doesn't change with the theme */
+    --visage-stage-text: #f1efea;
+    --visage-stage-scrim: rgba(0, 0, 0, 0.5);
 }
 
 /* --- COLOUR THEMES ---

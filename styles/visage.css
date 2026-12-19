@@ -2156,7 +2156,7 @@ li.context-item .visage-icon-domino {
     inset-inline-start: 0;
     inset-inline-end: 0;
     text-align: center;
-    color: var(--visage-text-primary);
+    color: var(--visage-stage-text);
     font-weight: bold;
     font-size: var(--visage-size-20);
     text-shadow: 0 2px 4px rgba(0, 0, 0, 0.8);
@@ -2172,7 +2172,7 @@ li.context-item .visage-icon-domino {
     inset-inline-end: var(--visage-size-10);
     display: flex;
     gap: var(--visage-size-4);
-    background: rgba(0, 0, 0, 0.5);
+    background: var(--visage-stage-scrim);
     padding: var(--visage-size-4);
     border-radius: var(--visage-radius-small);
     border: 1px solid rgba(255, 255, 255, 0.1);
@@ -2186,7 +2186,7 @@ li.context-item .visage-icon-domino {
     height: var(--visage-size-32);
     background: transparent;
     border: 1px solid transparent;
-    color: var(--visage-text-primary);
+    color: var(--visage-stage-text);
     padding: 0;
     display: flex;
     align-items: center;
@@ -2203,9 +2203,9 @@ li.context-item .visage-icon-domino {
     position: absolute;
     top: var(--visage-size-10);
     inset-inline-start: var(--visage-size-10);
-    color: var(--visage-text-primary);
+    color: var(--visage-stage-text);
     font-size: var(--visage-size-12);
-    background: rgba(0, 0, 0, 0.5);
+    background: var(--visage-stage-scrim);
     padding: var(--visage-size-2) var(--visage-size-8);
     border-radius: var(--visage-radius-small);
     pointer-events: none;
@@ -3820,19 +3820,18 @@ li.context-item .visage-icon-domino {
 }
 
 .visage-pill.active {
-    background: var(--visage-accent-main);
-    color: var(--visage-text-inverse);
-    border: 1px solid var(--visage-accent-main);
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
+    border: 1px solid var(--visage-fill-accent-edge);
 }
 .visage-pill.active i {
     opacity: 0.6;
     transition: opacity 0.2s;
 }
-.visage-pill.active:hover {
-    background: var(--visage-accent-main);
-    color: var(--visage-text-inverse);
-    border: 1px solid var(--visage-accent-main);
-    filter: brightness(1.1);
+.visage .visage-pill.active:not(:disabled):hover {
+    background: var(--visage-fill-accent-hover);
+    color: var(--visage-text-on-accent);
+    border-color: var(--visage-fill-accent-edge);
     box-shadow: var(--visage-shadow-focus);
 }
 .visage-pill.active:hover i {
@@ -3872,6 +3871,10 @@ li.context-item .visage-icon-domino {
 .visage .clear-filters.active {
     background: var(--visage-fill-accent);
     color: var(--visage-text-on-accent);
+}
+
+.visage .clear-filters.active:not(:disabled):hover {
+    background: var(--visage-fill-accent-hover);
 }
 
 .visage-icon-clear {
