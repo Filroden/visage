@@ -306,6 +306,7 @@
             combatant: combatantName(),
             shownHere: k.api().isVisibleHere(bearerId, layerId),
             controlled: canvas.tokens.controlled.map((t) => t.id),
+            controlledNames: canvas.tokens.controlled.map((t) => t.name),
         });
         const agrees = () => {
             const now = state();
@@ -341,8 +342,12 @@
         await kit.expectEventually(`${doc.name} to reach (${x}, ${y})`, () => doc.x === x && doc.y === y, () => ({ x: doc.x, y: doc.y }));
     }
 
-    /** As viewOnThisClient for the aura layer, run as the player. */
-    const playerAuraView = (bearer, options) => kit.runAsPlayer(viewOnThisClient, { bearerId: bearer.id, layerId: IDS.aura, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, ...options });
+    /**
+     * As viewOnThisClient for the aura layer, run as the player, with nothing controlled, so the
+     * player looks through the tokens with sight they observe (see lookThroughOther). Control is
+     * released at every check: a system can give a player control of a token on its own.
+     */
+    const playerAuraView = (bearer, options) => kit.runAsPlayer(viewOnThisClient, { bearerId: bearer.id, layerId: IDS.aura, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, control: [], ...options });
 
     /** As viewOnThisClient for the aura layer, on the GM's client. */
     const gmAuraView = (bearer, options) => viewOnThisClient({ bearerId: bearer.id, layerId: IDS.aura, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, ...options });
@@ -680,7 +685,6 @@
             async run({ token, other }, context) {
                 requirePlayer(context);
                 await lookThroughOther(token, other);
-                await kit.runAsPlayer(() => canvas.tokens.releaseAll());
                 await createRegion(context, { name: AURA_REGION, rect: FAR, attachedTo: token });
                 await kit.applyVisage(token, IDS.aura);
                 await expectAudience(token, IDS.aura, { kind: "region", region: AURA_REGION }, "from the Visage's rule");
@@ -706,7 +710,6 @@
             async run({ token, other }, context) {
                 requirePlayer(context);
                 await lookThroughOther(token, other);
-                await kit.runAsPlayer(() => canvas.tokens.releaseAll());
                 await kit.applyVisage(token, IDS.aura);
                 await playerAuraView(token, { shown: false });
 
@@ -725,7 +728,6 @@
             async run({ token, other }, context) {
                 requirePlayer(context);
                 await lookThroughOther(token, other);
-                await kit.runAsPlayer(() => canvas.tokens.releaseAll());
                 const elsewhere = await createViewer(context, `${FIXTURE_TOKEN_NAME} Elsewhere`, false);
                 await createRegion(context, { name: AURA_REGION, rect: NEAR, attachedTo: elsewhere });
                 const region = await createRegion(context, { name: OTHER_REGION, rect: NEAR, attachedTo: token });
