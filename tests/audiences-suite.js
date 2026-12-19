@@ -33,7 +33,10 @@
  *   shown to the player only while a token they look through is inside such a region named by
  *   the rule, as tokens move, as regions are created, moved, renamed or deleted, and not for a
  *   region of the same name attached to another token; that moving tokens writes nothing to the
- *   bearer; and that a GM with nothing controlled sees every region layer.
+ *   bearer; and that a GM with nothing controlled sees every region layer;
+ * - that a region layer's effects and sounds are played as the player's own copies only while a
+ *   token they look through is inside the bearer's region (as it moves, and as the region moves
+ *   or is deleted), also after the player's canvas reloads, and by a GM with nothing controlled.
  *
  * Effects are counted with Sequencer (each kind of copy by its origin), and sounds through Visage's
  * own record of what it is playing, so a browser that hasn't allowed audio still counts. Without
@@ -83,6 +86,7 @@
         glow: "VisageTestAuGlow",
         hum: "VisageTestAuHum1",
         aura: "VisageTestAuAura",
+        auraGlow: "VisageTestAuAuGl",
     };
 
     /** The region the aura Visage's rule names, and another name for regions it doesn't. */
@@ -122,6 +126,7 @@
         { id: IDS.glow, scope: "local", label: "Test Audience Glow", mode: "overlay", changes: { effects: effectsOf("glow", GLOW_IMAGE, GLOW_SOUND) } },
         { id: IDS.hum, scope: "local", label: "Test Audience Hum", mode: "overlay", changes: { effects: effectsOf("hum", HUM_IMAGE, HUM_SOUND) } },
         { id: IDS.aura, scope: "local", label: "Test Audience Aura", mode: "overlay", audience: { kind: "region", region: AURA_REGION }, changes: { alpha: MARK_ALPHA, name: MARK_NAME } },
+        { id: IDS.auraGlow, scope: "local", label: "Test Audience Aura Glow", mode: "overlay", audience: { kind: "region", region: AURA_REGION }, changes: { effects: effectsOf("auraGlow", GLOW_IMAGE, GLOW_SOUND) } },
     ];
 
     const fixtures = kit.tokenSuiteFixtures({
@@ -738,6 +743,63 @@
                 await playerAuraView(token, { shown: true });
                 await region.update({ name: OTHER_REGION });
                 await playerAuraView(token, { shown: false });
+            },
+        },
+        {
+            name: "A region layer's effects and sounds play for the player only while a token they look through is inside the bearer's region",
+            async run({ token, other }, context) {
+                requirePlayer(context);
+                await lookThroughOther(token, other);
+                // Released before every check of the player's playback (see playerAuraView)
+                const playerPlays = async (expected, when) => {
+                    await playerControls([]);
+                    await expectPlayback("player", token, IDS.auraGlow, expected, when);
+                };
+                const region = await createRegion(context, { name: AURA_REGION, rect: FAR, attachedTo: token });
+                await kit.applyVisage(token, IDS.auraGlow);
+
+                await playerPlays(PLAYS_NOTHING, "with the token they look through outside the region");
+                await expectPlayback("GM", token, IDS.auraGlow, PLAYS_OWN, "with nothing controlled");
+
+                await moveTo(other, FAR_SPOT);
+                await playerPlays(PLAYS_OWN, "once the token they look through moved into the region");
+                await moveTo(other, { x: 200, y: 200 });
+                await playerPlays(PLAYS_NOTHING, "once it moved out again");
+
+                await region.update({ shapes: [{ type: "rectangle", ...NEAR }] });
+                await playerPlays(PLAYS_OWN, "once the region moved onto the token they look through");
+                await context.scene.deleteEmbeddedDocuments("Region", [region.id]);
+                await playerPlays(PLAYS_NOTHING, "once the region was deleted");
+                await expectPlayback("GM", token, IDS.auraGlow, PLAYS_OWN, "with nothing controlled, after the region was deleted");
+
+                await kit.removeVisage(token, IDS.auraGlow);
+                await expectPlayback("GM", token, IDS.auraGlow, PLAYS_NOTHING, "after the layer was removed");
+            },
+        },
+        {
+            name: "After the player's canvas reloads inside the bearer's region, the player plays the region layer's effects and sounds",
+            async run({ token, other }, context) {
+                requirePlayer(context);
+                await lookThroughOther(token, other);
+                await createRegion(context, { name: AURA_REGION, rect: NEAR, attachedTo: token });
+                await kit.applyVisage(token, IDS.auraGlow);
+                await playerControls([]);
+                await expectPlayback("player", token, IDS.auraGlow, PLAYS_OWN, "before the reload");
+
+                await kit.runAsPlayer(
+                    async ({ sceneId }) => {
+                        await canvas.draw();
+                        await globalThis.VisageTestKit.showScene(sceneId);
+                        await globalThis.VisageTestKit.waitForCanvasSettled();
+                    },
+                    { sceneId: context.scene.id },
+                );
+                await playerControls([]);
+                await expectPlayback("player", token, IDS.auraGlow, PLAYS_OWN, "after the player's canvas reloaded inside the region");
+
+                await moveTo(other, FAR_SPOT);
+                await playerControls([]);
+                await expectPlayback("player", token, IDS.auraGlow, PLAYS_NOTHING, "once the token they look through left the region");
             },
         },
         {
