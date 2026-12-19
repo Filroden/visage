@@ -30,6 +30,15 @@ const VIEW_PATHS = Object.freeze([
     "ring.subject.scale",
 ]);
 
+/**
+ * The id of the token a region is attached to, or null. The field may hold the id or, once
+ * prepared, the token itself.
+ */
+function attachedTokenId(region) {
+    const token = region?.attachment?.token;
+    return (typeof token === "string" ? token : token?.id) ?? null;
+}
+
 /** The paths whose prepared values are Colors. */
 const COLOUR_PATHS = new Set(["ring.colors.ring", "ring.colors.background"]);
 
@@ -74,7 +83,13 @@ function removePath(changes, path) {
  * - with none controlled, for a player, the tokens Foundry's vision would look through: those
  *   with sight whose actor the player can observe (any they can observe, on a scene without
  *   token vision);
- * - with none controlled, for a GM, no tokens: the GM sees the public appearance.
+ * - with none controlled, for a GM, no tokens: the GM sees the public appearance, and every
+ *   region layer (the GM runs an aura and needs to see where it is drawn).
+ *
+ * A region layer is shown when a viewer is inside one of the regions attached to the bearer that
+ * its rule names (see VisageAudience). Which tokens are inside comes from Foundry's own region
+ * membership, which every client keeps current as tokens and regions move, so working it out
+ * here writes nothing.
  *
  * Where the layers shown to the viewers differ from the public stack, the client composes both
  * and writes the visual fields that differ (VIEW_PATHS) into the token's prepared data, after
@@ -87,7 +102,9 @@ function removePath(changes, path) {
  * prepared values back to the document.
  *
  * The view is worked out again once per task, after anything that can change it: control, a
- * bearer's stack, a token's sight or ownership, tokens created or deleted, a new scene.
+ * bearer's stack, a token's sight or ownership, tokens created or deleted, a new scene, and,
+ * while a token on the scene has a region layer, any token's regions changing and any region
+ * being created, changed or deleted.
  */
 export class VisageView {
     /** This client's changes to prepared data, by token id, for the viewed scene. */
@@ -95,6 +112,16 @@ export class VisageView {
 
     /** Ids of the viewed scene's tokens with at least one layer that has an audience. */
     static _bearers = new Set();
+
+    /** Ids of the bearers with at least one region layer (see VisageAudience.isRegion). */
+    static _regionBearers = new Set();
+
+    /**
+     * The tokens inside each bearer's regions for each rule, kept while a recompute runs (Foundry
+     * can't change them meanwhile), so a token with many layers asks once. Null otherwise.
+     * @type {Map<string, Set<string>>|null}
+     */
+    static _insideCache = null;
 
     /** The tokens this client's user is looking through, as worked out last. */
     static _viewers = new Set();
@@ -123,7 +150,8 @@ export class VisageView {
         Hooks.on("controlToken", () => this.schedule());
         Hooks.on("createToken", (doc) => this._onTokenChanged(doc, true));
         Hooks.on("deleteToken", (doc) => this._onTokenDeleted(doc));
-        Hooks.on("updateToken", (doc, changes) => this._onTokenChanged(doc, "sight" in changes || "actorLink" in changes || "actorId" in changes || foundry.utils.hasProperty(changes, "delta.ownership")));
+        Hooks.on("updateToken", (doc, changes) => this._onTokenChanged(doc, this._changesViewers(changes)));
+        for (const hook of ["createRegion", "updateRegion", "deleteRegion"]) Hooks.on(hook, (region) => this._onRegionChanged(region));
         Hooks.on("updateActor", (actor, changes) => {
             if ("ownership" in changes && !game.user.isGM) this.schedule();
         });
@@ -202,6 +230,7 @@ export class VisageView {
         if (!scene || scene.id !== this._sceneId) return [];
 
         this._viewers = this._currentViewers(scene);
+        this._insideCache = new Map();
 
         const changed = [];
         const ids = new Set([...this._bearers, ...this._overrides.keys()]);
@@ -231,6 +260,7 @@ export class VisageView {
                 console.error("Visage | Failed to follow a change of view.", err);
             }
         }
+        this._insideCache = null;
         return changed;
     }
 
@@ -270,7 +300,7 @@ export class VisageView {
      */
     static _overrideFor(doc, viewers) {
         const stack = VisageStack.read(doc);
-        const shown = VisageAudience.visibleLayers(stack, viewers);
+        const shown = this._shownLayers(doc, stack, viewers);
         const everyone = VisageAudience.publicLayers(stack);
         if (shown.length === everyone.length && shown.every((layer, i) => layer.id === everyone[i].id)) return null;
 
@@ -314,6 +344,77 @@ export class VisageView {
     }
 
     // ==========================================
+    // WHICH LAYERS ARE SHOWN
+    // ==========================================
+
+    /**
+     * Whether a layer on a token is shown to a set of viewers (by default, this client's). A
+     * region layer is shown to a GM with nothing controlled; otherwise it is shown when a viewer
+     * is inside one of the bearer's regions its rule names (see _tokensInside).
+     * @param {TokenDocument} doc - The bearer.
+     * @param {Object} layer - A layer on it, or one about to be.
+     * @param {Set<string>} [viewers]
+     * @returns {boolean}
+     * @private
+     */
+    static _isShown(doc, layer, viewers = this._viewers) {
+        if (viewers.size === 0 && game.user.isGM && VisageAudience.isRegion(layer)) return true;
+        return VisageAudience.isShownTo(layer, viewers, { tokensInside: (rule) => this._tokensInside(doc, rule) });
+    }
+
+    /** The layers of a stack shown to a set of viewers, in its order (see _isShown). @private */
+    static _shownLayers(doc, stack, viewers = this._viewers) {
+        return (stack ?? []).filter((layer) => this._isShown(doc, layer, viewers));
+    }
+
+    /**
+     * Whether this client shows a layer on a token now, for a token on the scene it is viewing:
+     * a layer already on the token, or one about to be (an apply not yet written).
+     * @param {TokenDocument} doc
+     * @param {Object} layer
+     * @returns {boolean}
+     */
+    static isShown(doc, layer) {
+        return this._isShown(doc, layer);
+    }
+
+    /**
+     * The layers of a token's stack this client shows now, in its order (see isShown).
+     * @param {TokenDocument} doc
+     * @param {Object[]} stack - The token's stack (or the stack it is about to have).
+     * @returns {Object[]}
+     */
+    static shownLayers(doc, stack) {
+        return this._shownLayers(doc, stack);
+    }
+
+    /**
+     * The tokens inside the regions attached to a bearer that a region rule names (by name or id,
+     * or any of them), as ids. Only the bearer's own regions are searched, so two tokens with
+     * regions of the same name don't affect each other. A region that doesn't exist (yet, or any
+     * more) has nobody inside.
+     * @param {TokenDocument} doc - The bearer.
+     * @param {{kind: string, region: string|null}} rule - A region rule, normalised.
+     * @returns {Set<string>}
+     * @private
+     */
+    static _tokensInside(doc, rule) {
+        const key = `${doc.id}|${rule.region ?? ""}`;
+        const cached = this._insideCache?.get(key);
+        if (cached) return cached;
+
+        const inside = new Set();
+        const scene = doc.parent;
+        for (const region of scene?.regions ?? []) {
+            if (attachedTokenId(region) !== doc.id || !VisageAudience.matchesRegion(rule, region)) continue;
+            const tokens = region.tokens ?? scene.tokens.filter((token) => token.regions?.has(region));
+            for (const token of tokens) inside.add(token.id);
+        }
+        this._insideCache?.set(key, inside);
+        return inside;
+    }
+
+    // ==========================================
     // WHAT CHANGES THE VIEW
     // ==========================================
 
@@ -323,8 +424,33 @@ export class VisageView {
         const scene = canvas.scene;
         if (!scene) return;
         this._sceneId = scene.id;
-        for (const doc of scene.tokens) if (this._hasAudience(doc)) this._bearers.add(doc.id);
+        for (const doc of scene.tokens) this._index(doc);
         this.recompute();
+    }
+
+    /**
+     * Whether a token's update can change who this client looks through, or (with a region layer
+     * on the scene) which tokens are inside a region: core sends a token `_regions` whenever it
+     * moves into or out of a region, or a region is created, moved, resized or deleted over it.
+     * @param {Object} changes
+     * @returns {boolean}
+     * @private
+     */
+    static _changesViewers(changes) {
+        if ("sight" in changes || "actorLink" in changes || "actorId" in changes || foundry.utils.hasProperty(changes, "delta.ownership")) return true;
+        return "_regions" in changes && this._regionBearers.size > 0;
+    }
+
+    /**
+     * A region on the viewed scene was created, changed or deleted: with a region layer on the
+     * scene, its name, its attachment or the tokens inside it may have changed who sees the layer.
+     * (A region changing over a token also updates the token, but a rename or a new attachment
+     * doesn't.)
+     * @param {RegionDocument} region
+     * @private
+     */
+    static _onRegionChanged(region) {
+        if (region.parent?.id === this._sceneId && this._regionBearers.size > 0) this.schedule();
     }
 
     /**
@@ -337,9 +463,7 @@ export class VisageView {
     static _onTokenChanged(doc, changesViewers) {
         if (doc.parent?.id !== this._sceneId) return;
         const wasBearer = this._bearers.has(doc.id);
-        const isBearer = this._hasAudience(doc);
-        if (isBearer) this._bearers.add(doc.id);
-        else this._bearers.delete(doc.id);
+        const isBearer = this._index(doc);
         if (wasBearer || isBearer || changesViewers) this.schedule();
     }
 
@@ -347,8 +471,26 @@ export class VisageView {
     static _onTokenDeleted(doc) {
         if (doc.parent?.id !== this._sceneId) return;
         this._bearers.delete(doc.id);
+        this._regionBearers.delete(doc.id);
         this._overrides.delete(doc.id);
         this.schedule();
+    }
+
+    /**
+     * Records whether a token on the viewed scene is a bearer, and whether it has a region layer.
+     * @param {TokenDocument} doc
+     * @returns {boolean} Whether it is a bearer.
+     * @private
+     */
+    static _index(doc) {
+        const stack = VisageStack.read(doc);
+        const isBearer = stack.some((layer) => !VisageAudience.isEveryone(layer));
+        const hasRegion = isBearer && stack.some((layer) => VisageAudience.isRegion(layer));
+        if (isBearer) this._bearers.add(doc.id);
+        else this._bearers.delete(doc.id);
+        if (hasRegion) this._regionBearers.add(doc.id);
+        else this._regionBearers.delete(doc.id);
+        return isBearer;
     }
 
     /** @private */
@@ -357,13 +499,10 @@ export class VisageView {
         this._timer = null;
         this._overrides.clear();
         this._bearers.clear();
+        this._regionBearers.clear();
+        this._insideCache = null;
         this._viewers = new Set();
         this._sceneId = null;
-    }
-
-    /** @private */
-    static _hasAudience(doc) {
-        return VisageStack.read(doc).some((layer) => !VisageAudience.isEveryone(layer));
     }
 
     // ==========================================
@@ -381,7 +520,7 @@ export class VisageView {
         const layer = VisageStack.read(doc).find((l) => l.id === layerId);
         if (!layer) return false;
         if (doc.parent?.id !== this._sceneId) return VisageAudience.isPublic(layer);
-        return VisageAudience.isShownTo(layer, this._viewers);
+        return this._isShown(doc, layer);
     }
 
     /**

@@ -571,15 +571,14 @@ export class VisageSequencer {
      * follows control changes and every change to a token with layers that have an audience.
      * Safe to repeat: a layer already playing isn't played again.
      * @param {Object} view
-     * @param {Set<string>} view.viewers - The tokens this client's user is looking through.
      * @param {Set<string>} view.bearers - The viewed scene's tokens with layers that have an audience.
      */
-    static followView({ viewers, bearers }) {
+    static followView({ bearers }) {
         if (!this._canvasReady) return;
         const ids = new Set([...bearers, ...this._localLayers.keys()]);
         for (const id of ids) {
             const token = canvas.tokens.get(id);
-            if (token) this._followToken(token, viewers);
+            if (token) this._followToken(token);
             else this._localLayers.delete(id);
         }
     }
@@ -587,12 +586,11 @@ export class VisageSequencer {
     /**
      * Brings one token's own copies in step with this client's view (see followView).
      * @param {Token} token
-     * @param {Set<string>} viewers
      * @private
      */
-    static _followToken(token, viewers) {
+    static _followToken(token) {
         const stack = VisageStack.read(token);
-        const wanted = stack.filter((layer) => !layer.disabled && this._hasAudience(layer) && VisageAudience.isShownTo(layer, viewers));
+        const wanted = stack.filter((layer) => !layer.disabled && this._hasAudience(layer) && VisageView.isShown(token.document, layer));
         const wantedIds = new Set(wanted.map((layer) => layer.id));
 
         for (const [layerId, entry] of [...(this._localLayers.get(token.id) ?? [])]) {
@@ -603,7 +601,7 @@ export class VisageSequencer {
         }
         if (wanted.length === 0) return;
 
-        const frame = this._viewFrame(token, stack, viewers);
+        const frame = this._viewFrame(token, stack);
         const frameKey = this._frameKey(frame);
         for (const layer of wanted) {
             const entry = this._localLayers.get(token.id)?.get(layer.id);
@@ -631,7 +629,7 @@ export class VisageSequencer {
      */
     static _startLocalFor(token, layer, { loopsOnly }) {
         if (!this._canvasReady || !VisageView.isViewing(token.document)) return;
-        if (!VisageAudience.isShownTo(layer, VisageView.viewers)) return;
+        if (!VisageView.isShown(token.document, layer)) return;
         this._playLocal(token, layer, { loopsOnly, pending: true, stack: withLayer(VisageStack.read(token), layer) });
     }
 
@@ -653,7 +651,7 @@ export class VisageSequencer {
         this._stopLocalHere(token, layer.id);
 
         const tag = this._localTagFor(layer.id);
-        frame ??= this._viewFrame(token, stack ?? VisageStack.read(token), VisageView.viewers);
+        frame ??= this._viewFrame(token, stack ?? VisageStack.read(token));
 
         const play = ++this._lastLocalPlay;
         let layers = this._localLayers.get(token.id);
@@ -751,16 +749,16 @@ export class VisageSequencer {
 
     /**
      * The token's frame (texture anchors, scale and mirroring, and size) as this client shows it:
-     * composed from the layers shown to the viewers, not from the public stack.
+     * composed from the layers this client shows, not from the public stack.
      * @param {Token} token
      * @param {Object[]} stack
-     * @param {Set<string>|string[]} viewers
      * @returns {Object}
      * @private
      */
-    static _viewFrame(token, stack, viewers) {
+    static _viewFrame(token, stack) {
         const originalState = token.document?.getFlag("visage", "originalState") || {};
-        return { ...VisageComposer.resolveTextureState(stack, originalState, viewers), ...VisageComposer.resolveScale(stack, originalState) };
+        const shown = VisageView.shownLayers(token.document, stack);
+        return { ...VisageComposer.resolveTextureState(stack, originalState, shown), ...VisageComposer.resolveScale(stack, originalState) };
     }
 
     /** A frame as a string, to tell whether it changed. @private */

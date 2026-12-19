@@ -28,7 +28,12 @@
  *   and on), with none for the GM when it isn't shown to them, also when a player applies it;
  * - that after a canvas reload a client plays only the layers with an audience shown to it;
  * - that giving an applied layer an audience ends its shared copies and each client plays its
- *   own where it's shown, and that showing it to everyone again does the reverse.
+ *   own where it's shown, and that showing it to everyone again does the reverse;
+ * - that a region layer (a Visage whose rule shows it inside a region attached to the bearer) is
+ *   shown to the player only while a token they look through is inside such a region named by
+ *   the rule, as tokens move, as regions are created, moved, renamed or deleted, and not for a
+ *   region of the same name attached to another token; that moving tokens writes nothing to the
+ *   bearer; and that a GM with nothing controlled sees every region layer.
  *
  * Effects are counted with Sequencer (each kind of copy by its origin), and sounds through Visage's
  * own record of what it is playing, so a browser that hasn't allowed audio still counts. Without
@@ -77,7 +82,21 @@
         identity: "VisageTestAuIdnt",
         glow: "VisageTestAuGlow",
         hum: "VisageTestAuHum1",
+        aura: "VisageTestAuAura",
     };
+
+    /** The region the aura Visage's rule names, and another name for regions it doesn't. */
+    const AURA_REGION = "Visage Test Aura";
+    const OTHER_REGION = "Visage Test Elsewhere";
+
+    /**
+     * Rectangles on the test scene (grid squares of 100). Fixture tokens are 2 squares and start
+     * at (200, 200), so NEAR covers their centre; FAR is clear of it, and FAR_SPOT puts a token's
+     * centre inside FAR.
+     */
+    const NEAR = { x: 100, y: 100, width: 400, height: 400 };
+    const FAR = { x: 1500, y: 1000, width: 400, height: 400 };
+    const FAR_SPOT = { x: 1600, y: 1100 };
 
     /** Core images and sounds that Sequencer and Foundry's audio can play. */
     const GLOW_IMAGE = "icons/svg/aura.svg";
@@ -102,6 +121,7 @@
         { id: IDS.identity, scope: "local", label: "Test Audience Identity", mode: "identity", changes: { texture: { src: IDENTITY_TEXTURE } } },
         { id: IDS.glow, scope: "local", label: "Test Audience Glow", mode: "overlay", changes: { effects: effectsOf("glow", GLOW_IMAGE, GLOW_SOUND) } },
         { id: IDS.hum, scope: "local", label: "Test Audience Hum", mode: "overlay", changes: { effects: effectsOf("hum", HUM_IMAGE, HUM_SOUND) } },
+        { id: IDS.aura, scope: "local", label: "Test Audience Aura", mode: "overlay", audience: { kind: "region", region: AURA_REGION }, changes: { alpha: MARK_ALPHA, name: MARK_NAME } },
     ];
 
     const fixtures = kit.tokenSuiteFixtures({
@@ -295,6 +315,37 @@
         await k.expectEventually(`${game.user.name}'s view to ${shown ? "show" : "hide"} the layer`, agrees, state);
         return state();
     }
+
+    // ======================================================================
+    // Regions
+    // ======================================================================
+
+    /**
+     * Creates a region attached to a token, with one rectangle, and deletes it when the scenario
+     * ends (if it still exists).
+     * @returns {Promise<RegionDocument>}
+     */
+    async function createRegion(context, { name, rect, attachedTo }) {
+        const [region] = await context.scene.createEmbeddedDocuments("Region", [{ name, shapes: [{ type: "rectangle", ...rect }], attachment: { token: attachedTo.id } }]);
+        restorers.push(async () => {
+            if (context.scene.regions.has(region.id)) await context.scene.deleteEmbeddedDocuments("Region", [region.id]);
+        });
+        return region;
+    }
+
+    /** Moves a token through core movement (or a plain update), without animation, and waits for it. */
+    async function moveTo(token, { x, y }) {
+        const doc = token.document;
+        if (typeof doc.move === "function") await doc.move({ x, y }, { animate: false });
+        else await doc.update({ x, y }, { animate: false });
+        await kit.expectEventually(`${doc.name} to reach (${x}, ${y})`, () => doc.x === x && doc.y === y, () => ({ x: doc.x, y: doc.y }));
+    }
+
+    /** As viewOnThisClient for the aura layer, run as the player. */
+    const playerAuraView = (bearer, options) => kit.runAsPlayer(viewOnThisClient, { bearerId: bearer.id, layerId: IDS.aura, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, ...options });
+
+    /** As viewOnThisClient for the aura layer, on the GM's client. */
+    const gmAuraView = (bearer, options) => viewOnThisClient({ bearerId: bearer.id, layerId: IDS.aura, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, ...options });
 
     /** As viewOnThisClient, run as the player. */
     const playerView = (bearer, options) => kit.runAsPlayer(viewOnThisClient, { bearerId: bearer.id, layerId: IDS.mark, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, ...options });
@@ -622,6 +673,69 @@
                 await kit.runAsPlayer(async ({ bearerId }) => canvas.scene.tokens.get(bearerId).update({ alpha: 0.9, name: "Visage Test Renamed" }), { bearerId: token.id });
                 await kit.expectEventually("the player's real change to be saved", () => kit.closeTo(token.document._source.alpha, 0.9) && token.document._source.name === "Visage Test Renamed", () => ({ alpha: token.document._source.alpha, name: token.document._source.name }));
                 await playerView(token, { shown: true });
+            },
+        },
+        {
+            name: "A region layer is shown to the player only while a token they look through is inside the bearer's region",
+            async run({ token, other }, context) {
+                requirePlayer(context);
+                await lookThroughOther(token, other);
+                await kit.runAsPlayer(() => canvas.tokens.releaseAll());
+                await createRegion(context, { name: AURA_REGION, rect: FAR, attachedTo: token });
+                await kit.applyVisage(token, IDS.aura);
+                await expectAudience(token, IDS.aura, { kind: "region", region: AURA_REGION }, "from the Visage's rule");
+
+                await playerAuraView(token, { shown: false });
+                const updates = await countUpdates(token, async () => {
+                    await moveTo(other, FAR_SPOT);
+                    await playerAuraView(token, { shown: true });
+                    await moveTo(other, { x: 200, y: 200 });
+                    await playerAuraView(token, { shown: false });
+                });
+                check(updates === 0, `Expected tokens moving in and out of the region to write nothing to the token wearing the layer; it was updated ${updates} times.`);
+
+                await gmAuraView(token, { control: [], shown: true });
+                await gmAuraView(token, { control: [other.id], shown: false });
+                await moveTo(other, FAR_SPOT);
+                await gmAuraView(token, { control: [other.id], shown: true });
+                await gmAuraView(token, { control: [], shown: true });
+            },
+        },
+        {
+            name: "A region layer follows regions created over, moved onto, moved off and deleted from a token that doesn't move",
+            async run({ token, other }, context) {
+                requirePlayer(context);
+                await lookThroughOther(token, other);
+                await kit.runAsPlayer(() => canvas.tokens.releaseAll());
+                await kit.applyVisage(token, IDS.aura);
+                await playerAuraView(token, { shown: false });
+
+                const region = await createRegion(context, { name: AURA_REGION, rect: NEAR, attachedTo: token });
+                await playerAuraView(token, { shown: true });
+                await region.update({ shapes: [{ type: "rectangle", ...FAR }] });
+                await playerAuraView(token, { shown: false });
+                await region.update({ shapes: [{ type: "rectangle", ...NEAR }] });
+                await playerAuraView(token, { shown: true });
+                await context.scene.deleteEmbeddedDocuments("Region", [region.id]);
+                await playerAuraView(token, { shown: false });
+            },
+        },
+        {
+            name: "A region layer follows its rule's region name, and ignores regions attached to other tokens",
+            async run({ token, other }, context) {
+                requirePlayer(context);
+                await lookThroughOther(token, other);
+                await kit.runAsPlayer(() => canvas.tokens.releaseAll());
+                const elsewhere = await createViewer(context, `${FIXTURE_TOKEN_NAME} Elsewhere`, false);
+                await createRegion(context, { name: AURA_REGION, rect: NEAR, attachedTo: elsewhere });
+                const region = await createRegion(context, { name: OTHER_REGION, rect: NEAR, attachedTo: token });
+                await kit.applyVisage(token, IDS.aura);
+                await playerAuraView(token, { shown: false });
+
+                await region.update({ name: AURA_REGION });
+                await playerAuraView(token, { shown: true });
+                await region.update({ name: OTHER_REGION });
+                await playerAuraView(token, { shown: false });
             },
         },
         {
