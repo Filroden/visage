@@ -173,8 +173,9 @@ export class Visage {
      *   automation apply this Visage. `@effect.` paths in its effect settings read from these;
      *   without them (a Visage applied by hand) such paths find nothing and the typed values are used.
      * @param {Object|string|null} [options.audience] - Who sees the layer (see setAudience for the
-     *   forms). Left out, a Visage already applied keeps the audience it had, and a new one is
-     *   seen by everyone. Only an overlay can have an audience.
+     *   forms). Left out, the Visage's own region rule is used if it has one; otherwise a Visage
+     *   already applied keeps the audience it had, and a new one is seen by everyone. Given, it
+     *   is used instead of the Visage's rule. Only an overlay can have an audience.
      * @returns {Promise<boolean>} True if application was successful, false otherwise.
      */
     static async apply(tokenOrId, maskId, options = {}) {
@@ -192,12 +193,17 @@ export class Visage {
         const switchIdentity = options.switchIdentity ?? mode === "identity";
         const clearStack = options.clearStack ?? false;
 
-        // Who sees the layer, if the caller says (undefined keeps what an applied layer has)
+        // Who sees the layer, if the caller says (undefined keeps what an applied layer has, or
+        // uses the Visage's own rule, which is refused like any audience where it can't apply)
+        const becomesIdentity = mode === "identity" || switchIdentity || clearStack;
+        const ownRule = VisageAudience.normalise(data.audience);
         let audience;
         if (options.audience !== undefined) {
             audience = this._resolveAudience(token, options.audience);
             if (audience === undefined) return false;
-            if (audience && !this._mayHaveAudience(data, mode === "identity" || switchIdentity || clearStack)) return false;
+            if (audience && !this._mayHaveAudience(data, becomesIdentity, VisageAudience.same(audience, ownRule))) return false;
+        } else if (ownRule && !this._mayHaveAudience(data, becomesIdentity, true)) {
+            return false;
         }
 
         // SECURITY: If switching identities, verify the player has permission to remove the outgoing identity.
@@ -686,7 +692,10 @@ export class Visage {
      * - `null` or `"everyone"`: everyone;
      * - `{ only: tokens }`: only these tokens;
      * - `{ except: tokens }`: everyone except these tokens;
-     * - an audience as getAudience returns it (`{ kind, tokens }`).
+     * - `{ region: name }`: the tokens inside a region attached to the token wearing the layer,
+     *   found by its name or id; `{ region: true }`: inside any region attached to it;
+     * - an audience as getAudience returns it (`{ kind, tokens }`, or `{ kind: "region", region }`
+     *   with null for any region).
      *
      * `tokens` is a list of token ids, TokenDocuments or tokens on the canvas, all on the scene of
      * the token wearing the layer, or `"targets"` for this user's targeted tokens on that scene.
@@ -719,7 +728,8 @@ export class Visage {
             if (!layer) return false;
 
             const identity = token.document.getFlag(DATA_NAMESPACE, "identity") ?? null;
-            if (resolved && !this._mayHaveAudience({ label: layer.label, mode: layer.mode, changes: layer.changes }, layer.id === identity)) return false;
+            const ownRule = VisageAudience.normalise(this._getVisageData(token, layerId)?.data?.audience);
+            if (resolved && !this._mayHaveAudience({ label: layer.label, mode: layer.mode, changes: layer.changes }, layer.id === identity, VisageAudience.same(resolved, ownRule))) return false;
             if (!resolved && !this._playersMaySetAudiences()) return false;
 
             const result = await VisageStackWriter.change(token.document, "setAudience", { layerId, audience: resolved });
@@ -803,7 +813,8 @@ export class Visage {
      * on the scene of the token wearing the layer.
      * @param {Token} token - The token wearing the layer.
      * @param {*} audience
-     * @returns {{kind: string, tokens: string[]}|null|undefined} Null for everyone.
+     * @returns {{kind: string, tokens: string[]}|{kind: string, region: string|null}|null|undefined}
+     *   Null for everyone.
      * @private
      */
     static _resolveAudience(token, audience) {
@@ -814,7 +825,14 @@ export class Visage {
         if (audience === null || audience === "everyone") return null;
         if (!audience || typeof audience !== "object" || Array.isArray(audience)) return notUnderstood("it isn't an audience");
 
-        const { ONLY, EXCEPT } = VisageAudience.KINDS;
+        const { ONLY, EXCEPT, REGION } = VisageAudience.KINDS;
+        if (audience.kind === REGION || (!Object.hasOwn(audience, "kind") && Object.hasOwn(audience, REGION))) {
+            if (Object.hasOwn(audience, ONLY) || Object.hasOwn(audience, EXCEPT)) return notUnderstood(`give either "${REGION}", "${ONLY}" or "${EXCEPT}"`);
+            const region = audience.region;
+            const named = typeof region === "string" && region.trim().length > 0;
+            if (!named && region !== true && region !== null && !(audience.kind === REGION && region === undefined)) return notUnderstood("its region isn't a name, an id or true");
+            return VisageAudience.normalise({ kind: REGION, region: named ? region : null });
+        }
         let kind;
         let list;
         if (Object.hasOwn(audience, "kind")) [kind, list] = [audience.kind, audience.tokens];
@@ -842,15 +860,18 @@ export class Visage {
 
     /**
      * Whether this user may give a Visage an audience, telling them why not: players may be
-     * stopped by the GM, an identity is seen by everyone, and a Visage that only changes what
-     * every token shares has nothing to show.
+     * stopped by the GM (except from a Visage's own rule), an identity is seen by everyone, and a
+     * Visage that only changes what every token shares has nothing to show. A Visage's own rule is
+     * checked the same way, so one that can't apply is refused rather than shown to everyone.
      * @param {{label: string, mode: string, changes: Object}} visage - The Visage, or its layer.
      * @param {boolean} isIdentity - It is, or would become, the token's identity.
+     * @param {boolean} [ownRule=false] - The audience is the Visage's own region rule, which is
+     *   part of the Visage rather than a choice, so the GM's setting for players doesn't apply.
      * @returns {boolean}
      * @private
      */
-    static _mayHaveAudience(visage, isIdentity) {
-        if (!this._playersMaySetAudiences()) return false;
+    static _mayHaveAudience(visage, isIdentity, ownRule = false) {
+        if (!ownRule && !this._playersMaySetAudiences()) return false;
         if (isIdentity || visage.mode === "identity") {
             ui.notifications.warn(game.i18n.localize("VISAGE.Notifications.IdentityAudience"));
             return false;

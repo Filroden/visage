@@ -36,7 +36,13 @@
  *   bearer; and that a GM with nothing controlled sees every region layer;
  * - that a region layer's effects and sounds are played as the player's own copies only while a
  *   token they look through is inside the bearer's region (as it moves, and as the region moves
- *   or is deleted), also after the player's canvas reloads, and by a GM with nothing controlled.
+ *   or is deleted), also after the player's canvas reloads, and by a GM with nothing controlled;
+ * - that the API takes region audiences (`{ region: name }`, `{ region: true }`, the stored form),
+ *   refuses malformed ones, and lets an audience given to apply replace a Visage's own rule; that
+ *   a Visage's rule on an identity, or on a Visage with nothing to show, is refused rather than
+ *   shown to everyone; that a player may apply a Visage's own rule with audiences turned off, but
+ *   not choose a region audience; and that a status effect applying a Visage with a region rule
+ *   through automation shows it to the player only inside the bearer's region.
  *
  * Effects are counted with Sequencer (each kind of copy by its origin), and sounds through Visage's
  * own record of what it is playing, so a browser that hasn't allowed audio still counts. Without
@@ -87,7 +93,13 @@
         hum: "VisageTestAuHum1",
         aura: "VisageTestAuAura",
         auraGlow: "VisageTestAuAuGl",
+        auraIdentity: "VisageTestAuAuId",
+        auraLight: "VisageTestAuAuLt",
+        auraAuto: "VisageTestAuAuAt",
     };
+
+    /** The named status effect that makes the automation apply the automated aura. */
+    const AUTO_EFFECT_NAME = "Visage Test Dread";
 
     /** The region the aura Visage's rule names, and another name for regions it doesn't. */
     const AURA_REGION = "Visage Test Aura";
@@ -127,6 +139,23 @@
         { id: IDS.hum, scope: "local", label: "Test Audience Hum", mode: "overlay", changes: { effects: effectsOf("hum", HUM_IMAGE, HUM_SOUND) } },
         { id: IDS.aura, scope: "local", label: "Test Audience Aura", mode: "overlay", audience: { kind: "region", region: AURA_REGION }, changes: { alpha: MARK_ALPHA, name: MARK_NAME } },
         { id: IDS.auraGlow, scope: "local", label: "Test Audience Aura Glow", mode: "overlay", audience: { kind: "region", region: AURA_REGION }, changes: { effects: effectsOf("auraGlow", GLOW_IMAGE, GLOW_SOUND) } },
+        { id: IDS.auraIdentity, scope: "local", label: "Test Audience Aura Identity", mode: "identity", audience: { kind: "region", region: AURA_REGION }, changes: { texture: { src: IDENTITY_TEXTURE } } },
+        { id: IDS.auraLight, scope: "local", label: "Test Audience Aura Light", mode: "overlay", audience: { kind: "region", region: AURA_REGION }, changes: { light: { state: "on", dim: 10, bright: 5 } } },
+        {
+            id: IDS.auraAuto,
+            scope: "local",
+            label: "Test Audience Automated Aura",
+            mode: "overlay",
+            audience: { kind: "region", region: AURA_REGION },
+            changes: { alpha: MARK_ALPHA, name: MARK_NAME },
+            automation: {
+                enabled: true,
+                logic: "AND",
+                onEnter: { action: "apply", priority: 0 },
+                onExit: { action: "remove", priority: 0 },
+                conditions: [{ id: "condition0", disabled: false, type: "status", operator: "active", statusId: null, customStatus: AUTO_EFFECT_NAME }],
+            },
+        },
     ];
 
     const fixtures = kit.tokenSuiteFixtures({
@@ -817,6 +846,86 @@
                 await moveTo(other, FAR_SPOT);
                 await playerControls([]);
                 await expectPlayback("player", token, IDS.auraGlow, PLAYS_NOTHING, "once the token they look through left the region");
+            },
+        },
+        {
+            name: "The API takes region audiences, refuses malformed ones, and an audience given to apply replaces a Visage's rule",
+            async run({ token, other }) {
+                const region = (name = null) => ({ kind: "region", region: name });
+                kit.check((await api().apply(token.id, IDS.mark, { audience: { region: AURA_REGION } })) === true, "Expected an apply with { region: name } to succeed.");
+                await expectAudience(token, IDS.mark, region(AURA_REGION), "after applying it with a region name");
+                kit.check((await api().setAudience(token.id, IDS.mark, { region: true })) === true, "Expected setAudience with { region: true } to succeed.");
+                await expectAudience(token, IDS.mark, region(), "for any region");
+                kit.check((await api().setAudience(token.id, IDS.mark, { kind: "region", region: ` ${AURA_REGION} ` })) === true, "Expected setAudience with the stored form to succeed.");
+                await expectAudience(token, IDS.mark, region(AURA_REGION), "from the stored form");
+
+                const before = audienceSummary(token);
+                for (const bad of [{ region: "" }, { region: 5 }, { region: false }, { region: AURA_REGION, only: [other.id] }, { kind: "region", region: ["Aura"] }]) {
+                    expectRefused(await api().setAudience(token.id, IDS.mark, bad), `the audience ${kit.describe(bad)}`);
+                }
+                await expectUnchanged(token, before, "after malformed region audiences");
+
+                kit.check((await api().apply(token.id, IDS.aura, { audience: null })) === true, "Expected an apply showing a Visage with a rule to everyone to succeed.");
+                await expectAudience(token, IDS.aura, null, "when the apply gave everyone in place of the Visage's rule");
+                kit.check((await api().apply(token.id, IDS.aura, { audience: { only: [other.id] } })) === true, "Expected an apply with a token audience in place of the Visage's rule to succeed.");
+                await expectAudience(token, IDS.aura, only(other), "when the apply gave a token audience");
+                kit.check((await api().apply(token.id, IDS.aura)) === true, "Expected applying the Visage again without an audience to succeed.");
+                await expectAudience(token, IDS.aura, region(AURA_REGION), "when it was applied again without one (its rule)");
+            },
+        },
+        {
+            name: "A Visage's region rule is refused on an identity and on a Visage with nothing to show, not shown to everyone",
+            async run({ token }) {
+                const before = audienceSummary(token);
+                expectRefused(await api().apply(token.id, IDS.auraIdentity), "an identity with a region rule");
+                expectRefused(await api().apply(token.id, IDS.auraLight), "a Visage with a region rule that only changes light");
+                await expectUnchanged(token, before, "after the refused applies");
+                kit.check(!layerOf(token, IDS.auraIdentity) && !layerOf(token, IDS.auraLight), "Neither Visage should be on the token.");
+
+                kit.check((await api().apply(token.id, IDS.auraLight, { audience: null })) === true, "Expected the light-only Visage to apply when shown to everyone instead.");
+                await expectAudience(token, IDS.auraLight, null, "when shown to everyone instead");
+            },
+        },
+        {
+            name: "A player may apply a Visage's own region rule with audiences turned off, but not choose a region audience",
+            async run({ token, other }, context) {
+                requireActiveGM();
+                requirePlayer(context);
+                await withSetting("playerAudiences", false, async () => {
+                    kit.check((await playerCalls(token, "apply", IDS.aura)) === true, "Expected the player to apply a Visage with its own region rule.");
+                    await expectAudience(token, IDS.aura, { kind: "region", region: AURA_REGION }, "after the player applied it");
+                    kit.check((await playerCalls(token, "setAudience", IDS.aura, { region: AURA_REGION })) === true, "Expected the player to set the Visage's own rule again.");
+
+                    const before = audienceSummary(token);
+                    expectRefused(await playerCalls(token, "apply", IDS.mark, { audience: { region: AURA_REGION } }), "the player's apply with a region audience it chose");
+                    expectRefused(await playerCalls(token, "setAudience", IDS.aura, { region: OTHER_REGION }), "the player's setAudience with a region other than the Visage's rule");
+                    expectRefusedByGM(await playerSendsChange(token, "setAudience", { layerId: IDS.aura, audience: { kind: "region", region: OTHER_REGION } }), "a region audience sent straight to the writer");
+                    await expectUnchanged(token, before, "with audiences turned off for players");
+                });
+            },
+        },
+        {
+            name: "A status effect applies a Visage with a region rule, which the player sees only inside the bearer's region",
+            async run({ token, other }, context) {
+                requireActiveGM();
+                requirePlayer(context);
+                await lookThroughOther(token, other);
+                await createRegion(context, { name: AURA_REGION, rect: FAR, attachedTo: token });
+                const [effect] = await token.actor.createEmbeddedDocuments("ActiveEffect", [{ name: AUTO_EFFECT_NAME, img: GLOW_IMAGE }]);
+                restorers.push(async () => {
+                    if (token.actor?.effects.has(effect.id)) await effect.delete();
+                });
+                await kit.expectEventually("the automation to apply the aura", () => Boolean(layerOf(token, IDS.auraAuto)), () => audienceSummary(token));
+                await expectAudience(token, IDS.auraAuto, { kind: "region", region: AURA_REGION }, "from the Visage's rule, applied by the automation");
+
+                const auraView = (options) => kit.runAsPlayer(viewOnThisClient, { bearerId: token.id, layerId: IDS.auraAuto, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, control: [], drawn: sceneTokenIds(), ...options });
+                await auraView({ shown: false });
+                await moveTo(other, FAR_SPOT);
+                await auraView({ shown: true });
+
+                await effect.delete();
+                await kit.expectEventually("the automation to remove the aura", () => !layerOf(token, IDS.auraAuto), () => audienceSummary(token));
+                await auraView({ shown: false });
             },
         },
         {
