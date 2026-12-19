@@ -642,9 +642,9 @@ li.context-item .visage-icon-domino {
 .visage .visage-chip {
     top: -8px;
     inset-inline-end: -8px;
-    color: var(--visage-color-success);
+    color: var(--visage-accent-secondary);
     background-color: var(--visage-bg-panel);
-    border: 1px solid var(--visage-color-success);
+    border: 1px solid var(--visage-border-selected);
 }
 
 .visage .visage-default-indicator {
@@ -1045,8 +1045,8 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .visage-tile.active {
-    background-color: var(--visage-bg-hover);
-    border-color: var(--visage-color-success);
+    background-color: var(--visage-bg-selected);
+    border-color: var(--visage-border-selected);
 }
 
 .visage-dashboard {
@@ -2433,7 +2433,7 @@ li.context-item .visage-icon-domino {
 .visage-reset-btn:hover {
     opacity: 1;
     color: var(--visage-color-warning);
-    background: rgba(255, 255, 255, 0.05);
+    background: color-mix(in srgb, var(--visage-text-primary) 5%, transparent);
 }
 
 .visage-reset-btn i {
@@ -2621,13 +2621,13 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .visage-layer.selected {
-    background: var(--visage-bg-hover);
-    box-shadow: inset 2px 0 0 var(--visage-accent-main);
+    background: var(--visage-bg-selected);
+    box-shadow: inset 2px 0 0 var(--visage-accent-secondary);
 }
 
 /* In right-to-left layouts the selection marker sits on the right-hand (start) edge */
 .visage .visage-layer.selected:dir(rtl) {
-    box-shadow: inset -2px 0 0 var(--visage-accent-main);
+    box-shadow: inset -2px 0 0 var(--visage-accent-secondary);
 }
 
 .visage .visage-layer.visage-disabled .visage-layer-select {
@@ -3709,7 +3709,7 @@ li.context-item .visage-icon-domino {
     color: inherit;
 }
 
-.visage-create-btn {
+.visage .visage-create-btn {
     background: var(--visage-fill-accent);
     color: var(--visage-text-on-accent);
     border: none;
@@ -3717,12 +3717,18 @@ li.context-item .visage-icon-domino {
     width: 100%;
 }
 
-.visage-action-btn {
+.visage .visage-action-btn {
     background: var(--visage-fill-accent);
     color: var(--visage-text-on-accent);
     border: none;
     font-weight: bold;
     width: 100%;
+}
+
+.visage .visage-create-btn:not(:disabled):hover,
+.visage .visage-action-btn:not(:disabled):hover {
+    background: var(--visage-fill-accent-hover);
+    color: var(--visage-text-on-accent);
 }
 
 .visage .category-list {
@@ -3856,7 +3862,7 @@ li.context-item .visage-icon-domino {
     opacity: 0.7;
 }
 .visage-pill.suggestion:hover {
-    background: rgba(255, 255, 255, 0.05);
+    background: color-mix(in srgb, var(--visage-text-primary) 5%, transparent);
     color: var(--visage-text-primary);
     border-color: var(--visage-text-primary);
     opacity: 1;
@@ -4601,7 +4607,7 @@ button.visage-tool-icon {
 }
 
 .chat-message:has(.visage-chat-card) .message-header {
-    color: var(--visage-text-inverse);
+    color: var(--visage-text-primary);
 }
 
 .chat-message:has(.visage-chat-card) .message-content {
@@ -4826,21 +4832,21 @@ button.visage-tool-icon {
     padding: 1px 4px;
     border-radius: var(--visage-radius-large);
     background: var(--visage-bg-base);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--visage-border-main);
     color: var(--visage-text-muted);
 }
 
 .visage-attribute-list .type-badge.number {
-    color: #64b5f6;
-    border-color: #64b5f6;
+    color: var(--visage-accent-main);
+    border-color: var(--visage-accent-main);
 }
 .visage-attribute-list .type-badge.boolean {
-    color: #81c784;
-    border-color: #81c784;
+    color: var(--visage-color-success);
+    border-color: var(--visage-color-success);
 }
 .visage-attribute-list .type-badge.string {
-    color: #ffb74d;
-    border-color: #ffb74d;
+    color: var(--visage-color-warning);
+    border-color: var(--visage-color-warning);
 }
 
 .visage-attribute-list .current-value {
@@ -5093,8 +5099,8 @@ button.visage-tool-icon {
 
 .visage-card-effect-indicator.automation:hover {
     transform: scale(1.15);
-    background: hsla(120, 50%, 50%, 0.3);
-    box-shadow: 0 0 8px hsla(120, 50%, 50%, 0.5);
+    background: color-mix(in srgb, var(--visage-color-success) 30%, transparent);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--visage-color-success) 50%, transparent);
 }
 
 /* Muted State (Disabled Button Look) */

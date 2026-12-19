@@ -108,7 +108,7 @@
     --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
 }
 
-:where(.visage-theme-global) {
+:where(.visage-theme-global, :where(.chat-message:has(.visage-chat-card))) {
     color-scheme: dark;
     --visage-bg-base: #13181b;
     --visage-bg-panel: #1b2227;
@@ -193,7 +193,7 @@
     --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
 }
 
-:where(.theme-dark) .visage-theme-global {
+:where(.theme-dark) :is(.visage-theme-global, :where(.chat-message:has(.visage-chat-card))) {
     color-scheme: dark;
     --visage-bg-base: #13181b;
     --visage-bg-panel: #1b2227;
@@ -278,7 +278,7 @@
     --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
 }
 
-:where(.theme-light) .visage-theme-global {
+:where(.theme-light) :is(.visage-theme-global, :where(.chat-message:has(.visage-chat-card))) {
     color-scheme: light;
     --visage-bg-base: #eef3f6;
     --visage-bg-panel: #ffffff;
@@ -362,7 +362,7 @@
     --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
 }
 
-.theme-dark.visage-theme-global {
+.theme-dark:is(.visage-theme-global, :where(.chat-message:has(.visage-chat-card))) {
     color-scheme: dark;
     --visage-bg-base: #13181b;
     --visage-bg-panel: #1b2227;
@@ -446,7 +446,7 @@
     --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
 }
 
-.theme-light.visage-theme-global {
+.theme-light:is(.visage-theme-global, :where(.chat-message:has(.visage-chat-card))) {
     color-scheme: light;
     --visage-bg-base: #eef3f6;
     --visage-bg-panel: #ffffff;
