@@ -406,6 +406,8 @@
             shared: count(layerId),
             ownSound: VisageSequencer._activeSounds.has(`${bearerId}-${ownTag}`),
             sharedSound: VisageSequencer._activeSounds.has(`${bearerId}-visage-mask-${layerId}`),
+            shownHere: k.api().isVisibleHere(bearerId, layerId),
+            controlled: canvas.tokens.controlled.map((t) => t.name),
         };
     }
 
@@ -569,7 +571,12 @@
                 requireActiveGM();
                 if (!context.player) kit.skip("Player tests need the test runner (npm test), which joins a second session as the player.");
 
-                kit.check((await playerCalls(token, "apply", IDS.mark, { audience: { only: [other.id] } })) === true, "Expected the player's apply with an audience to succeed.");
+                const applied = await playerCalls(token, "apply", IDS.mark, { audience: { only: [other.id] } });
+                if (applied !== true) {
+                    const playerSaw = await kit.runAsPlayer(() => globalThis.VisageTestKit.recentProblems().slice(-5));
+                    const gmSaw = kit.recentProblems().slice(-5);
+                    kit.check(false, `Expected the player's apply with an audience to succeed; it returned ${kit.describe(applied)}. The player's recent console problems: ${playerSaw.join(" | ") || "none"}. The GM's: ${gmSaw.join(" | ") || "none"}.`);
+                }
                 await expectAudience(token, IDS.mark, only(other), "after the player's apply");
                 kit.check((await playerCalls(token, "setAudience", IDS.mark, { except: [other.id] })) === true, "Expected the player's setAudience to succeed.");
                 await expectAudience(token, IDS.mark, except(other), "after the player's setAudience");
