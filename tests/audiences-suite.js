@@ -41,8 +41,8 @@
  *   refuses malformed ones, and lets an audience given to apply replace a Visage's own rule; that
  *   a Visage's rule on an identity, or on a Visage with nothing to show, is refused rather than
  *   shown to everyone; that a player may apply a Visage's own rule with audiences turned off, but
- *   not choose a region audience; and that a status effect applying a Visage with a region rule
- *   through automation shows it to the player only inside the bearer's region.
+ *   not choose a region audience; and that a status applying a Visage with a region rule through
+ *   automation shows it to the player only inside the bearer's region.
  *
  * Effects are counted with Sequencer (each kind of copy by its origin), and sounds through Visage's
  * own record of what it is playing, so a browser that hasn't allowed audio still counts. Without
@@ -98,8 +98,11 @@
         auraAuto: "VisageTestAuAuAt",
     };
 
-    /** The named status effect that makes the automation apply the automated aura. */
-    const AUTO_EFFECT_NAME = "Visage Test Dread";
+    /**
+     * The system's status (from the system profile) that makes the automation apply the automated
+     * aura. Some systems (PF2e) don't create a plain named Active Effect on an actor.
+     */
+    const AUTO_STATUS_ID = kit.profile().statusId ?? null;
 
     /** The region the aura Visage's rule names, and another name for regions it doesn't. */
     const AURA_REGION = "Visage Test Aura";
@@ -153,7 +156,7 @@
                 logic: "AND",
                 onEnter: { action: "apply", priority: 0 },
                 onExit: { action: "remove", priority: 0 },
-                conditions: [{ id: "condition0", disabled: false, type: "status", operator: "active", statusId: null, customStatus: AUTO_EFFECT_NAME }],
+                conditions: [{ id: "condition0", disabled: false, type: "status", operator: "active", statusId: AUTO_STATUS_ID }],
             },
         },
     ];
@@ -905,15 +908,17 @@
             },
         },
         {
-            name: "A status effect applies a Visage with a region rule, which the player sees only inside the bearer's region",
+            name: "A status applies a Visage with a region rule through automation, which the player sees only inside the bearer's region",
             async run({ token, other }, context) {
                 requireActiveGM();
                 requirePlayer(context);
+                if (!AUTO_STATUS_ID) kit.skip("The system profile has no status id.");
                 await lookThroughOther(token, other);
                 await createRegion(context, { name: AURA_REGION, rect: FAR, attachedTo: token });
-                const [effect] = await token.actor.createEmbeddedDocuments("ActiveEffect", [{ name: AUTO_EFFECT_NAME, img: GLOW_IMAGE }]);
+                const actor = token.actor;
+                await actor.toggleStatusEffect(AUTO_STATUS_ID, { active: true });
                 restorers.push(async () => {
-                    if (token.actor?.effects.has(effect.id)) await effect.delete();
+                    if (token.document.parent?.tokens.has(token.id)) await actor.toggleStatusEffect(AUTO_STATUS_ID, { active: false });
                 });
                 await kit.expectEventually("the automation to apply the aura", () => Boolean(layerOf(token, IDS.auraAuto)), () => audienceSummary(token));
                 await expectAudience(token, IDS.auraAuto, { kind: "region", region: AURA_REGION }, "from the Visage's rule, applied by the automation");
@@ -923,7 +928,7 @@
                 await moveTo(other, FAR_SPOT);
                 await auraView({ shown: true });
 
-                await effect.delete();
+                await actor.toggleStatusEffect(AUTO_STATUS_ID, { active: false });
                 await kit.expectEventually("the automation to remove the aura", () => !layerOf(token, IDS.auraAuto), () => audienceSummary(token));
                 await auraView({ shown: false });
             },
