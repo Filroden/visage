@@ -10,7 +10,9 @@
  *   interrupted run left behind;
  * - a small test engine that runs a suite's tests and returns a plain, serialisable report, with
  *   passed, failed and skipped results;
- * - running code as a player, through the second browser session the automated runner opens.
+ * - running code as a player, through the second browser session the automated runner opens;
+ * - a record of this client's recent console errors and warnings, and uncaught errors, which a
+ *   scene that doesn't draw reports (whatever module they come from).
  *
  * To run a suite by hand, paste this file, then the system profile for the world's system
  * (optional), then the suite into one Script macro. The automated runner (`npm test`) injects them
@@ -35,6 +37,45 @@
     const TEST_SCENE_WIDTH = 3000;
     const TEST_SCENE_HEIGHT = 2000;
     const TEST_SCENE_FLAG = "testFixture";
+
+    /** How many of this client's recent console errors and warnings are kept (see recentProblems). */
+    const RECENT_PROBLEMS_KEPT = 20;
+
+    /** How much of each one is kept. */
+    const RECENT_PROBLEM_LENGTH = 1500;
+
+    /**
+     * This client's recent console errors and warnings and uncaught errors, newest last. The
+     * runner only reports console errors that mention Visage, so this is how a failure caused
+     * elsewhere (a canvas that never draws, say) can say what went wrong. Started once per page:
+     * the kit may be injected again.
+     */
+    const recentProblems = (globalThis.visageTestRecentProblems ??= (() => {
+        const kept = [];
+        const text = (value) => {
+            if (value instanceof Error) return value.stack ?? value.message;
+            if (typeof value === "string") return value;
+            try {
+                return JSON.stringify(value);
+            } catch {
+                return String(value);
+            }
+        };
+        const keep = (kind, values) => {
+            kept.push(`${new Date().toISOString().slice(11, 23)} ${kind}: ${values.map(text).join(" ").slice(0, RECENT_PROBLEM_LENGTH)}`);
+            if (kept.length > RECENT_PROBLEMS_KEPT) kept.shift();
+        };
+        for (const kind of ["error", "warn"]) {
+            const original = console[kind];
+            console[kind] = (...values) => {
+                keep(kind, values);
+                return original.apply(console, values);
+            };
+        }
+        window.addEventListener("error", (event) => keep("uncaught", [event.error ?? event.message]));
+        window.addEventListener("unhandledrejection", (event) => keep("unhandled rejection", [event.reason]));
+        return kept;
+    })());
 
     /** Grid squares between the scene's corner and where fixture tokens are placed. */
     const TOKEN_MARGIN_SQUARES = 2;
@@ -527,7 +568,12 @@
         await expectEventually(`scene ${sceneId} to reach this client`, () => game.scenes.has(sceneId), () => game.scenes.map((scene) => scene.id), { timeout: DRAW_TIMEOUT_MS });
         if (canvas.scene?.id !== sceneId) await game.scenes.get(sceneId).view();
         const reading = () => ({ drawn: canvas.scene?.id ?? null, ready: canvas.ready, active: game.scenes.active?.id ?? null });
-        await expectEventually("the scene to be drawn", () => canvas.ready && canvas.scene?.id === sceneId, reading, { timeout: DRAW_TIMEOUT_MS });
+        try {
+            await expectEventually("the scene to be drawn", () => canvas.ready && canvas.scene?.id === sceneId, reading, { timeout: DRAW_TIMEOUT_MS });
+        } catch (err) {
+            const recent = recentProblems.length ? recentProblems.join("\n") : "(none)";
+            throw new Error(`${err.message}\nThis client's recent console errors and warnings:\n${recent}`);
+        }
     }
 
     /** Waits until this client has drawn the token, and returns it. */
@@ -745,5 +791,6 @@
         countResults,
         printReport,
         describeSystem,
+        recentProblems: () => [...recentProblems],
     };
 })();
