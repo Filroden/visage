@@ -692,7 +692,7 @@
                     await moveTo(other, { x: 200, y: 200 });
                     await playerAuraView(token, { shown: false });
                 });
-                check(updates === 0, `Expected tokens moving in and out of the region to write nothing to the token wearing the layer; it was updated ${updates} times.`);
+                kit.check(updates === 0, `Expected tokens moving in and out of the region to write nothing to the token wearing the layer; it was updated ${updates} times.`);
 
                 await gmAuraView(token, { control: [], shown: true });
                 await gmAuraView(token, { control: [other.id], shown: false });
