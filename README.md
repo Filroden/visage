@@ -114,3 +114,12 @@ I rely on community contributions to support other languages. If you are a nativ
 ## Licence
 
 Software and associated documentation files in this repository are covered by an [MIT Licence](LICENSE.md).
+
+Visage also includes the following third-party icons and fonts. Each is kept in its own folder together with its licence, and that licence covers every file in the folder.
+
+| Dependency | Folder | Licence file | Licence |
+| :--- | :--- | :--- | :--- |
+| [Google Material Design icons](https://fonts.google.com/icons) (the interface icons) | [`icons/`](icons/) | [`icons-licence.md`](icons/icons-licence.md) | Apache 2.0 |
+| [Atkinson Hyperlegible](https://github.com/googlefonts/atkinson-hyperlegible) (the interface font; Latin and Latin Extended, weights 400 and 700, upright and italic) | [`fonts/atkinson-hyperlegible/`](fonts/atkinson-hyperlegible/) | [`OFL.txt`](fonts/atkinson-hyperlegible/OFL.txt) | SIL Open Font License 1.1 |
+| [Sora](https://github.com/sora-xor/sora-font) (titles; Latin and Latin Extended, weights 400, 600 and 700) | [`fonts/sora/`](fonts/sora/) | [`OFL.txt`](fonts/sora/OFL.txt) | SIL Open Font License 1.1 |
+| [Barlow Semi Condensed](https://github.com/jpt/barlow) (values and readouts; Latin and Latin Extended, weights 400, 500, 600 and 700, italic in 400 and 700) | [`fonts/barlow-semi-condensed/`](fonts/barlow-semi-condensed/) | [`OFL.txt`](fonts/barlow-semi-condensed/OFL.txt) | SIL Open Font License 1.1 |
