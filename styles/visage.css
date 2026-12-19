@@ -25,7 +25,7 @@
 
 .visage {
     font-family: var(--visage-font-family) !important;
-    font-size: var(--visage-font-size-s);
+    font-size: var(--visage-size-14);
     --visage-dir-flip: 1;
 }
 
@@ -99,16 +99,16 @@ li.context-item .visage-icon-domino {
     max-width: 300px !important;
     border: 1px solid oklch(from var(--visage-accent-main) l 0 h);
     border-radius: var(--visage-radius-small);
-    padding: var(--visage-space-s);
+    padding: var(--visage-size-8);
     background: oklch(from var(--visage-bg-panel) l 0 h);
     color: oklch(from var(--visage-text-secondary) l 0 h);
     box-shadow: var(--visage-shadow-window);
     font-family: var(--visage-font-family);
-    font-size: var(--visage-font-size-s);
+    font-size: var(--visage-size-14);
     line-height: var(--visage-line-height-body);
     text-align: start;
     z-index: var(--z-index-tooltip, 9999);
-    margin-block-start: var(--visage-space-m);
+    margin-block-start: var(--visage-size-10);
     opacity: 0.9;
 }
 
@@ -123,19 +123,19 @@ li.context-item .visage-icon-domino {
 .visage-tooltip-content {
     display: flex;
     flex-direction: column;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
 }
 
 .visage-tooltip-row {
     display: flex;
     align-items: center;
-    gap: var(--visage-space-s);
-    font-size: var(--visage-font-size-xs);
-    padding: var(--visage-space-xxs) var(--visage-space-xs);
+    gap: var(--visage-size-8);
+    font-size: var(--visage-size-12);
+    padding: var(--visage-size-2) var(--visage-size-4);
 }
 
 .visage-tooltip-row i {
-    width: var(--visage-font-size-m);
+    width: var(--visage-size-16);
     text-align: center;
     color: oklch(from var(--visage-accent-main) l 0 h);
 }
@@ -168,7 +168,7 @@ li.context-item .visage-icon-domino {
 
 .visage color-picker,
 .visage file-picker {
-    gap: var(--visage-space-m);
+    gap: var(--visage-size-10);
     border: none;
     outline: none;
     box-shadow: none;
@@ -187,7 +187,7 @@ li.context-item .visage-icon-domino {
     color: var(--visage-text-main);
     border-radius: var(--visage-radius-small);
     min-height: 1.6rem;
-    padding-inline: var(--visage-space-s);
+    padding-inline: var(--visage-size-8);
     transition:
         border-color 0.2s,
         box-shadow 0.2s;
@@ -241,7 +241,7 @@ li.context-item .visage-icon-domino {
 
 .visage select::picker(select) {
     position-area: top;
-    margin-block-end: var(--visage-space-xs);
+    margin-block-end: var(--visage-size-4);
     border: 1px solid var(--visage-border-focus);
 
     scrollbar-width: thin;
@@ -251,7 +251,7 @@ li.context-item .visage-icon-domino {
 .visage option {
     background: var(--visage-bg-panel);
     color: var(--visage-text-main);
-    padding: var(--visage-space-xs) var(--visage-space-s);
+    padding: var(--visage-size-4) var(--visage-size-8);
 }
 
 .visage option:hover,
@@ -326,9 +326,9 @@ li.context-item .visage-icon-domino {
 .visage-checkbox {
     appearance: auto;
     accent-color: var(--visage-accent-main);
-    width: var(--visage-font-size-m) !important;
-    height: var(--visage-font-size-m);
-    margin: var(--visage-space-xs);
+    width: var(--visage-size-16) !important;
+    height: var(--visage-size-16);
+    margin: var(--visage-size-4);
     cursor: pointer;
     display: inline-block;
     align-content: center;
@@ -345,14 +345,14 @@ li.context-item .visage-icon-domino {
 .visage .form-group {
     display: flex;
     align-items: center;
-    gap: var(--visage-space-s);
+    gap: var(--visage-size-8);
 }
 
 .visage .form-group label {
     margin: 0;
     display: flex;
     align-items: center;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
 }
 
 .visage .visage-form-fields {
@@ -362,7 +362,7 @@ li.context-item .visage-icon-domino {
     flex: 1;
     align-items: center;
     justify-content: flex-end;
-    gap: var(--visage-space-m);
+    gap: var(--visage-size-10);
     width: 100%;
 }
 
@@ -374,7 +374,7 @@ li.context-item .visage-icon-domino {
 .visage .visage-column {
     display: flex;
     flex-direction: column;
-    gap: var(--visage-space-m);
+    gap: var(--visage-size-10);
 }
 
 .visage .visage-form-fields.space-between {
@@ -387,7 +387,7 @@ li.context-item .visage-icon-domino {
     height: 2px;
     width: 100%;
     background-image: none;
-    margin: var(--visage-space-s) 0 var(--visage-space-xs) 0;
+    margin: var(--visage-size-8) 0 var(--visage-size-4) 0;
     opacity: 1;
 }
 
@@ -489,8 +489,8 @@ li.context-item .visage-icon-domino {
     position: absolute;
     top: 4px;
     inset-inline-end: 4px;
-    width: var(--visage-font-size-xl);
-    height: var(--visage-font-size-xl);
+    width: var(--visage-size-24);
+    height: var(--visage-size-24);
     z-index: 5;
     opacity: 0.5;
     pointer-events: none;
@@ -545,7 +545,7 @@ li.context-item .visage-icon-domino {
     border-radius: var(--visage-radius-large);
     box-shadow: var(--visage-shadow-window);
     font-family: var(--visage-font-family);
-    font-size: var(--visage-font-size-s);
+    font-size: var(--visage-size-14);
 }
 
 .visage .window-content {
@@ -555,7 +555,7 @@ li.context-item .visage-icon-domino {
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    padding: var(--visage-space-m);
+    padding: var(--visage-size-10);
 }
 .visage.visage-directory-app .window-content {
     padding: 0 !important;
@@ -576,17 +576,17 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .window-header .window-title {
-    font-size: var(--visage-font-size-s);
+    font-size: var(--visage-size-14);
     color: var(--visage-text-main);
     line-height: var(--visage-line-height-heading);
     text-align: start;
-    padding-inline-start: var(--visage-space-s);
+    padding-inline-start: var(--visage-size-8);
     padding-inline-end: 0;
     flex: 1;
 }
 
 .visage .window-header .window-icon {
-    margin-inline-start: var(--visage-space-xxs);
+    margin-inline-start: var(--visage-size-2);
     margin-inline-end: 0;
 }
 
@@ -595,9 +595,9 @@ li.context-item .visage-icon-domino {
 .visage .visage-fieldset {
     border: 1px solid var(--visage-border-focus);
     border-radius: var(--visage-radius-medium);
-    padding: var(--visage-space-m);
-    margin-block: var(--visage-space-m);
-    gap: var(--visage-space-s);
+    padding: var(--visage-size-10);
+    margin-block: var(--visage-size-10);
+    gap: var(--visage-size-8);
     background: transparent;
     height: 100%;
 }
@@ -605,14 +605,14 @@ li.context-item .visage-icon-domino {
 .visage .visage-fieldset legend {
     color: var(--visage-accent-main);
     font-weight: bold;
-    padding-inline: var(--visage-space-xs);
-    font-size: var(--visage-font-size-s);
+    padding-inline: var(--visage-size-4);
+    font-size: var(--visage-size-14);
 }
 
 .visage .visage-fieldset.visage-ring-grid-layout {
     display: grid;
     grid-template-columns: 1fr 1.2fr;
-    gap: var(--visage-space-s) var(--visage-space-m);
+    gap: var(--visage-size-8) var(--visage-size-10);
     align-items: center;
 }
 
@@ -621,8 +621,8 @@ li.context-item .visage-icon-domino {
 .visage .visage-chip,
 .visage .visage-default-indicator {
     position: absolute;
-    width: var(--visage-font-size-l);
-    height: var(--visage-font-size-l);
+    width: var(--visage-size-20);
+    height: var(--visage-size-20);
     border-radius: 50%;
     display: flex;
     align-items: center;
@@ -633,9 +633,9 @@ li.context-item .visage-icon-domino {
 
 .visage .visage-chip i,
 .visage .visage-default-indicator i {
-    width: var(--visage-font-size-m);
-    height: var(--visage-font-size-m);
-    font-size: var(--visage-font-size-xs);
+    width: var(--visage-size-16);
+    height: var(--visage-size-16);
+    font-size: var(--visage-size-12);
     border: none;
 }
 
@@ -666,32 +666,32 @@ li.context-item .visage-icon-domino {
     width: max-content;
     background-color: var(--visage-bg-panel);
     color: var(--visage-text-main);
-    padding-block: var(--visage-space-xxs);
-    padding-inline: var(--visage-space-xs);
+    padding-block: var(--visage-size-2);
+    padding-inline: var(--visage-size-4);
     border-radius: var(--visage-radius-large);
     border: 1px solid var(--visage-accent-main);
     box-shadow: var(--visage-shadow-popout);
     z-index: 10;
     display: flex;
     align-items: center;
-    gap: var(--visage-space-xxs);
+    gap: var(--visage-size-2);
 }
 
 .visage .visage-data-chip span {
     margin-block-start: 0;
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
 }
 
 .visage .visage-data-chip .visage-status-icon {
-    width: var(--visage-font-size-xs);
-    height: var(--visage-font-size-xs);
+    width: var(--visage-size-12);
+    height: var(--visage-size-12);
     border: none;
     filter: invert(100%);
 }
 
 .visage .visage-data-chip span + span {
-    margin-inline-start: var(--visage-space-xs);
-    padding-inline-start: var(--visage-space-xs);
+    margin-inline-start: var(--visage-size-4);
+    padding-inline-start: var(--visage-size-4);
     border-inline-start: 1px solid var(--visage-text-muted);
 }
 
@@ -703,7 +703,7 @@ li.context-item .visage-icon-domino {
     font-size: 0.65rem;
     font-weight: bold;
     text-transform: uppercase;
-    padding: var(--visage-space-xxs) 0;
+    padding: var(--visage-size-2) 0;
     border-radius: var(--visage-radius-medium);
     border-width: 1px;
     border-style: solid;
@@ -759,7 +759,7 @@ li.context-item .visage-icon-domino {
 
 .visage.visage-selector-app .window-content {
     background-color: var(--visage-bg-panel) !important;
-    padding: var(--visage-space-m);
+    padding: var(--visage-size-10);
     box-shadow: var(--visage-shadow-window);
     z-index: 20;
     transition: all 0.2s ease-out;
@@ -773,15 +773,15 @@ li.context-item .visage-icon-domino {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-block-end: var(--visage-space-m);
+    margin-block-end: var(--visage-size-10);
     border-block-end: 1px solid var(--visage-border-focus);
-    padding-block-end: var(--visage-space-xs);
-    gap: var(--visage-space-s);
+    padding-block-end: var(--visage-size-4);
+    gap: var(--visage-size-8);
 }
 
 .visage .visage-selector-header .visage-title {
     margin: 0;
-    font-size: var(--visage-font-size-m);
+    font-size: var(--visage-size-16);
     text-align: start;
     color: var(--visage-text-main);
     flex-grow: 1;
@@ -790,8 +790,8 @@ li.context-item .visage-icon-domino {
 
 .visage .visage-config-button {
     flex: none;
-    width: var(--visage-font-size-l);
-    height: var(--visage-font-size-l);
+    width: var(--visage-size-20);
+    height: var(--visage-size-20);
     cursor: pointer;
     padding: 0;
     border: none;
@@ -810,7 +810,7 @@ li.context-item .visage-icon-domino {
 /* --- Section Headers (Sticky) --- */
 
 .visage-section {
-    margin-block-end: var(--visage-space-l);
+    margin-block-end: var(--visage-size-16);
 }
 
 .visage-section-header {
@@ -818,19 +818,19 @@ li.context-item .visage-icon-domino {
     top: 0;
     z-index: 200; /* Above tiles */
     background: var(--visage-bg-panel);
-    padding: var(--visage-space-m) var(--visage-space-s);
+    padding: var(--visage-size-10) var(--visage-size-8);
     margin: 0;
-    margin-block-end: var(--visage-space-m);
+    margin-block-end: var(--visage-size-10);
     border-radius: var(--visage-radius-small);
     border-block-end: 2px solid var(--visage-accent-main);
     color: var(--visage-accent-main);
-    font-size: var(--visage-font-size-s);
+    font-size: var(--visage-size-14);
     font-weight: bold;
     text-transform: uppercase;
     letter-spacing: var(--visage-letter-spacing-wide);
     display: flex;
     align-items: center;
-    gap: var(--visage-space-s);
+    gap: var(--visage-size-8);
     box-shadow: var(--visage-shadow-window);
 }
 
@@ -843,17 +843,17 @@ li.context-item .visage-icon-domino {
 .visage .visage-stack-list {
     display: flex;
     flex-direction: column;
-    gap: var(--visage-space-xs);
-    margin-block-end: var(--visage-space-m);
+    gap: var(--visage-size-4);
+    margin-block-end: var(--visage-size-10);
 }
 
 .visage .stack-header {
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     font-weight: bold;
     color: var(--visage-text-muted);
     text-transform: uppercase;
     letter-spacing: var(--visage-letter-spacing-wide);
-    margin-block-end: var(--visage-space-xxs);
+    margin-block-end: var(--visage-size-2);
 }
 
 .visage .visage-stack-list ul {
@@ -862,7 +862,7 @@ li.context-item .visage-icon-domino {
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
 }
 
 .visage .stack-item {
@@ -872,8 +872,8 @@ li.context-item .visage-icon-domino {
     background: var(--visage-bg-panel);
     border: 1px solid var(--visage-accent-main);
     border-radius: var(--visage-radius-small);
-    padding: var(--visage-space-xs) var(--visage-space-s);
-    min-height: var(--visage-font-size-xxl);
+    padding: var(--visage-size-4) var(--visage-size-8);
+    min-height: var(--visage-size-32);
     cursor: default;
     transition:
         background-color 0.2s,
@@ -884,22 +884,22 @@ li.context-item .visage-icon-domino {
 .visage .stack-item .effect-label {
     display: flex;
     align-items: center;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
     color: var(--visage-accent-main);
     font-weight: bold;
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     flex: 1;
-    margin-inline-end: var(--visage-space-s);
+    margin-inline-end: var(--visage-size-8);
     cursor: help;
 }
 
 .visage .stack-item .remove-layer-btn {
-    flex: 0 0 var(--visage-space-xl);
-    width: var(--visage-font-size-xl);
-    height: var(--visage-font-size-xl);
+    flex: 0 0 var(--visage-size-24);
+    width: var(--visage-size-24);
+    height: var(--visage-size-24);
     background: var(--visage-accent-main);
     color: var(--visage-bg-base);
     border: none;
@@ -924,9 +924,9 @@ li.context-item .visage-icon-domino {
     background: transparent;
     border: none;
     color: var(--visage-text-secondary);
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     cursor: pointer;
-    padding: var(--visage-space-xxs) var(--visage-space-xs);
+    padding: var(--visage-size-2) var(--visage-size-4);
     opacity: 0.8;
 }
 
@@ -945,7 +945,7 @@ li.context-item .visage-icon-domino {
 .visage .stack-item[draggable="true"] .drag-handle {
     cursor: grab;
     color: var(--visage-text-muted);
-    padding-inline-end: var(--visage-space-xs);
+    padding-inline-end: var(--visage-size-4);
     display: flex;
     align-items: center;
 }
@@ -965,8 +965,8 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .stack-item .visibility-btn {
-    width: var(--visage-font-size-xl);
-    height: var(--visage-font-size-xl);
+    width: var(--visage-size-24);
+    height: var(--visage-size-24);
     background: transparent;
     border: none;
     color: var(--visage-text-muted);
@@ -974,7 +974,7 @@ li.context-item .visage-icon-domino {
     display: flex;
     align-items: center;
     justify-content: center;
-    margin-inline-end: var(--visage-space-xs);
+    margin-inline-end: var(--visage-size-4);
     padding: 0;
 }
 
@@ -986,8 +986,8 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .stack-item .stack-icon {
-    width: var(--visage-font-size-l);
-    height: var(--visage-font-size-l);
+    width: var(--visage-size-20);
+    height: var(--visage-size-20);
     object-fit: contain;
     border-radius: 2px;
 }
@@ -997,9 +997,9 @@ li.context-item .visage-icon-domino {
 .visage .visage-selector {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: max(24px, var(--visage-space-xl)) var(--visage-space-l);
+    gap: max(24px, var(--visage-size-24)) var(--visage-size-16);
     width: 100%;
-    padding: var(--visage-space-l);
+    padding: var(--visage-size-16);
 }
 
 .visage.visage-selector-window .visage-selector {
@@ -1007,15 +1007,15 @@ li.context-item .visage-icon-domino {
 }
 
 .visage.visage-selector-window .window-content {
-    padding: var(--visage-space-s);
+    padding: var(--visage-size-8);
 }
 
 .visage .visage-selector-grid-wrapper {
     overflow-y: auto;
     overflow-x: hidden;
     flex-grow: 1;
-    padding-block: var(--visage-space-m) var(--visage-space-l);
-    padding-inline: var(--visage-space-s);
+    padding-block: var(--visage-size-10) var(--visage-size-16);
+    padding-inline: var(--visage-size-8);
     max-height: 500px;
 }
 
@@ -1031,7 +1031,7 @@ li.context-item .visage-icon-domino {
     align-items: stretch;
     border: 2px solid var(--visage-accent-main);
     border-radius: var(--visage-radius-medium);
-    padding: var(--visage-space-l) var(--visage-space-s);
+    padding: var(--visage-size-16) var(--visage-size-8);
     cursor: pointer;
     background: var(--visage-bg-panel);
     transition:
@@ -1052,23 +1052,23 @@ li.context-item .visage-icon-domino {
 .visage-dashboard {
     display: flex;
     flex-direction: row;
-    gap: var(--visage-space-xs);
-    margin-block-end: var(--visage-space-xs);
+    gap: var(--visage-size-4);
+    margin-block-end: var(--visage-size-4);
 }
 
 .visage-dashboard-sidebar {
     display: flex;
     flex-direction: column;
-    gap: var(--visage-space-xs);
-    width: var(--visage-font-size-m);
+    gap: var(--visage-size-4);
+    width: var(--visage-size-16);
     flex-shrink: 0;
-    padding-block-start: var(--visage-space-xs);
+    padding-block-start: var(--visage-size-4);
     align-items: center;
 }
 
 .visage-sidebar-glyph {
-    width: var(--visage-font-size-m);
-    height: var(--visage-font-size-m);
+    width: var(--visage-size-16);
+    height: var(--visage-size-16);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1090,15 +1090,15 @@ li.context-item .visage-icon-domino {
 
 .visage .visage-tile-name {
     color: var(--visage-text-main);
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     font-weight: bold;
     text-align: center;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     width: 100%;
-    margin-block-start: var(--visage-space-xs);
-    margin-block-end: var(--visage-space-s);
+    margin-block-start: var(--visage-size-4);
+    margin-block-end: var(--visage-size-8);
 }
 
 .visage-image-wrapper {
@@ -1154,9 +1154,9 @@ li.context-item .visage-icon-domino {
     width: auto;
     background-color: var(--visage-bg-panel);
     color: var(--visage-text-main);
-    padding-inline: var(--visage-space-s);
+    padding-inline: var(--visage-size-8);
     border-radius: var(--visage-radius-large);
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     font-weight: bold;
     border-width: 1px;
     border-style: solid;
@@ -1172,8 +1172,8 @@ li.context-item .visage-icon-domino {
     display: grid;
     /* Automatically fits as many 60px minimum columns as possible */
     grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
-    gap: var(--visage-space-xs);
-    padding: var(--visage-space-xs);
+    gap: var(--visage-size-4);
+    padding: var(--visage-size-4);
     background-color: inherit;
     border-radius: var(--visage-radius-small);
 }
@@ -1210,9 +1210,9 @@ li.context-item .visage-icon-domino {
 
 .visage-icon {
     display: inline-block;
-    width: var(--visage-font-size-l);
-    height: var(--visage-font-size-l);
-    min-width: var(--visage-font-size-l);
+    width: var(--visage-size-20);
+    height: var(--visage-size-20);
+    min-width: var(--visage-size-20);
     background-color: currentColor;
     background-image: none !important;
     content: "";
@@ -1224,10 +1224,10 @@ li.context-item .visage-icon-domino {
 
 .visage-sidebar .search-bar .visage-icon.search {
     position: absolute;
-    width: var(--visage-font-size-l);
-    height: var(--visage-font-size-l);
+    width: var(--visage-size-20);
+    height: var(--visage-size-20);
     top: 50%;
-    inset-inline-start: var(--visage-space-s);
+    inset-inline-start: var(--visage-size-8);
     transform: translateY(-50%);
     color: var(--visage-text-muted);
     z-index: 2;
@@ -1240,8 +1240,8 @@ li.context-item .visage-icon-domino {
 
 .visage-icon-domino {
     display: inline-block;
-    width: var(--visage-font-size-l);
-    height: var(--visage-font-size-l);
+    width: var(--visage-size-20);
+    height: var(--visage-size-20);
     background-color: currentColor;
     -webkit-mask: url("../icons/domino_mask.svg") no-repeat center / 100% 100%;
     mask: url("../icons/domino_mask.svg") no-repeat center / 100% 100%;
@@ -1249,8 +1249,8 @@ li.context-item .visage-icon-domino {
 
 .visage-header-icon {
     display: inline-block;
-    width: var(--visage-font-size-l);
-    height: var(--visage-font-size-l);
+    width: var(--visage-size-20);
+    height: var(--visage-size-20);
     background-color: currentColor;
     -webkit-mask: url("../icons/domino_mask.svg") no-repeat center / 100% 100%;
     mask: url("../icons/domino_mask.svg") no-repeat center / 100% 100%;
@@ -1540,7 +1540,7 @@ li.context-item .visage-icon-domino {
 .visage.visage-editor .visage-group-label {
     color: var(--visage-text-muted);
     font-weight: bold;
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     text-transform: uppercase;
 }
 
@@ -1548,11 +1548,11 @@ li.context-item .visage-icon-domino {
 .visage.visage-editor .visage-notes {
     color: var(--visage-text-main) !important;
     opacity: 0.8;
-    margin-block-start: var(--visage-space-xxs);
+    margin-block-start: var(--visage-size-2);
 }
 
 .visage.visage-editor .hint {
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
 }
 
 /* --- Form Elements & States --- */
@@ -1574,45 +1574,45 @@ li.context-item .visage-icon-domino {
 
 .visage .checkbox-input-group {
     display: grid;
-    grid-template-columns: var(--visage-space-xl) 1fr;
+    grid-template-columns: var(--visage-size-24) 1fr;
     align-items: center;
-    gap: var(--visage-space-xs);
-    margin-block-end: var(--visage-space-s);
+    gap: var(--visage-size-4);
+    margin-block-end: var(--visage-size-8);
 }
 
 .visage .checkbox-input-group:has(label) {
-    grid-template-columns: var(--visage-space-xl) max-content 1fr;
-    gap: var(--visage-space-s);
+    grid-template-columns: var(--visage-size-24) max-content 1fr;
+    gap: var(--visage-size-8);
 }
 
 .visage .checkbox-input-group .visage-form-fields {
     display: flex;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
     width: 100%;
 }
 
 .visage .checkbox-input-group .stacked-selects {
     display: flex;
     flex-direction: column;
-    gap: var(--visage-space-s);
+    gap: var(--visage-size-8);
     width: 100%;
 }
 
 .visage .master-toggle {
     display: flex;
     align-items: center;
-    gap: var(--visage-space-s);
+    gap: var(--visage-size-8);
     font-weight: bold;
     color: var(--visage-accent-main);
     cursor: pointer;
     line-height: var(--visage-line-height-body);
-    margin-block-end: var(--visage-space-s);
+    margin-block-end: var(--visage-size-8);
 }
 
 .visage .effects-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
 }
 
 /* --- Range Sliders ---
@@ -1805,12 +1805,12 @@ li.context-item .visage-icon-domino {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
     background: var(--visage-bg-base);
     border: 1px solid var(--visage-border-focus);
     border-radius: var(--visage-radius-small);
-    padding: var(--visage-space-xs);
-    min-height: var(--visage-font-size-xxl);
+    padding: var(--visage-size-4);
+    min-height: var(--visage-size-32);
     width: 100%;
     cursor: text;
     transition: border-color 0.1s;
@@ -1850,20 +1850,20 @@ li.context-item .visage-icon-domino {
 .visage-tag-pill {
     display: inline-flex;
     align-items: center;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
     background: var(--visage-accent-main);
     color: var(--visage-text-inverse);
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     font-weight: bold;
-    padding: var(--visage-space-xxs) var(--visage-space-s);
-    margin-inline-end: var(--visage-space-xs);
+    padding: var(--visage-size-2) var(--visage-size-8);
+    margin-inline-end: var(--visage-size-4);
     border-radius: var(--visage-radius-large);
     white-space: nowrap;
 }
 
 .visage-tag-pill i {
     cursor: pointer;
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     opacity: 0.7;
     transition: opacity 0.2s;
 }
@@ -1910,18 +1910,18 @@ li.context-item .visage-icon-domino {
 .visage-editor-header {
     background: var(--visage-bg-panel);
     border-block-end: 1px solid var(--visage-border-focus);
-    padding: var(--visage-space-m);
+    padding: var(--visage-size-10);
     flex: 0 0 auto;
     display: flex;
     flex-direction: row;
     align-items: flex-end; /* Align inputs to bottom */
-    gap: var(--visage-space-l);
+    gap: var(--visage-size-16);
 }
 
 .visage .header-form-group {
     display: flex;
     flex-direction: column;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
 }
 
 .visage .header-form-group.label-group {
@@ -1989,16 +1989,16 @@ li.context-item .visage-icon-domino {
 .visage-mode-toggle label {
     flex: 1;
     text-align: center;
-    padding: var(--visage-space-xs) var(--visage-space-s);
+    padding: var(--visage-size-4) var(--visage-size-8);
     cursor: pointer;
     border-radius: var(--visage-radius-small);
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     color: var(--visage-text-muted);
     transition: all 0.2s ease;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: var(--visage-space-s);
+    gap: var(--visage-size-8);
 }
 
 .visage-mode-toggle label:hover {
@@ -2022,7 +2022,7 @@ li.context-item .visage-icon-domino {
 
 .visage-tag-container.compact {
     min-height: 1.6rem;
-    padding: 0 var(--visage-space-xs);
+    padding: 0 var(--visage-size-4);
     background: var(--visage-bg-panel);
 }
 
@@ -2052,7 +2052,7 @@ li.context-item .visage-icon-domino {
     /* Define this as a query container for size relative units */
     container-type: size;
 
-    margin: var(--visage-space-s);
+    margin: var(--visage-size-8);
     border: 1px solid var(--visage-border-subtle);
     border-radius: var(--visage-radius-medium);
     box-shadow: var(--visage-shadow-inset);
@@ -2071,7 +2071,7 @@ li.context-item .visage-icon-domino {
     inset: 0;
     opacity: 0.1;
     background-image: linear-gradient(var(--visage-border-focus) 1px, transparent 1px), linear-gradient(90deg, var(--visage-border-focus) 1px, transparent 1px);
-    background-size: var(--visage-font-size-xl) var(--visage-font-size-xl);
+    background-size: var(--visage-size-24) var(--visage-size-24);
     z-index: 0;
     pointer-events: none;
 }
@@ -2152,13 +2152,13 @@ li.context-item .visage-icon-domino {
 
 .visage .stage-overlay-name {
     position: absolute;
-    top: var(--visage-space-m);
+    top: var(--visage-size-10);
     inset-inline-start: 0;
     inset-inline-end: 0;
     text-align: center;
     color: var(--visage-primary-100);
     font-weight: bold;
-    font-size: var(--visage-font-size-l);
+    font-size: var(--visage-size-20);
     text-shadow: 0 2px 4px rgba(0, 0, 0, 0.8);
     pointer-events: none;
     z-index: 20;
@@ -2168,12 +2168,12 @@ li.context-item .visage-icon-domino {
 
 .visage-zoom-controls {
     position: absolute;
-    bottom: var(--visage-space-m);
-    inset-inline-end: var(--visage-space-m);
+    bottom: var(--visage-size-10);
+    inset-inline-end: var(--visage-size-10);
     display: flex;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
     background: rgba(0, 0, 0, 0.5);
-    padding: var(--visage-space-xs);
+    padding: var(--visage-size-4);
     border-radius: var(--visage-radius-small);
     border: 1px solid rgba(255, 255, 255, 0.1);
     z-index: 20;
@@ -2182,8 +2182,8 @@ li.context-item .visage-icon-domino {
 }
 
 .visage-zoom-controls button {
-    width: var(--visage-font-size-xxl);
-    height: var(--visage-font-size-xxl);
+    width: var(--visage-size-32);
+    height: var(--visage-size-32);
     background: transparent;
     border: 1px solid transparent;
     color: var(--visage-primary-100);
@@ -2201,12 +2201,12 @@ li.context-item .visage-icon-domino {
 /* Interaction Hint Overlay */
 .visage-stage-hint {
     position: absolute;
-    top: var(--visage-space-m);
-    inset-inline-start: var(--visage-space-m);
+    top: var(--visage-size-10);
+    inset-inline-start: var(--visage-size-10);
     color: var(--visage-primary-100);
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     background: rgba(0, 0, 0, 0.5);
-    padding: var(--visage-space-xxs) var(--visage-space-s);
+    padding: var(--visage-size-2) var(--visage-size-8);
     border-radius: var(--visage-radius-small);
     pointer-events: none;
     z-index: 10;
@@ -2355,18 +2355,18 @@ li.context-item .visage-icon-domino {
     justify-content: center;
     text-align: center;
     color: var(--visage-text-muted);
-    padding: var(--visage-space-xxl);
+    padding: var(--visage-size-32);
 }
 
 .visage .visage-missing-dependency i {
     width: 5rem;
     height: 5rem;
-    margin-block-end: var(--visage-space-l);
+    margin-block-end: var(--visage-size-16);
     opacity: 0.5;
 }
 
 .visage .visage-missing-dependency h3 {
-    margin-block-end: var(--visage-space-s);
+    margin-block-end: var(--visage-size-8);
     color: var(--visage-text-main);
 }
 
@@ -2379,7 +2379,7 @@ li.context-item .visage-icon-domino {
 .visage .visage-form-fields.fade-grid {
     display: grid;
     grid-template-columns: max-content 1fr max-content 1fr; /* Label Input Label Input */
-    gap: var(--visage-space-s);
+    gap: var(--visage-size-8);
     align-items: center;
     width: 100%;
 }
@@ -2403,7 +2403,7 @@ li.context-item .visage-icon-domino {
 
 .visage-editor-footer {
     flex: 0 0 auto;
-    padding: var(--visage-space-m);
+    padding: var(--visage-size-10);
     border-block-start: 1px solid var(--visage-border-focus);
     background: var(--visage-bg-panel);
     display: flex;
@@ -2417,7 +2417,7 @@ li.context-item .visage-icon-domino {
     flex: 1;
     display: flex;
     align-items: flex-end;
-    gap: var(--visage-space-m);
+    gap: var(--visage-size-10);
     min-width: 0;
 }
 
@@ -2426,7 +2426,7 @@ li.context-item .visage-icon-domino {
     border: 1px solid var(--visage-text-muted);
     color: var(--visage-text-muted);
     width: auto;
-    padding: 0 var(--visage-space-m);
+    padding: 0 var(--visage-size-10);
     opacity: 0.8;
 }
 
@@ -3221,11 +3221,11 @@ li.context-item .visage-icon-domino {
 .visage .effect-card {
     display: flex;
     align-items: center;
-    gap: var(--visage-space-s);
+    gap: var(--visage-size-8);
     background: var(--visage-bg-panel);
     border: 1px solid var(--visage-border-focus);
     border-radius: var(--visage-radius-small);
-    padding: var(--visage-space-xs);
+    padding: var(--visage-size-4);
     cursor: pointer;
     transition: all 0.2s;
 }
@@ -3249,7 +3249,7 @@ li.context-item .visage-icon-domino {
 
 .visage .effect-name {
     font-weight: bold;
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -3266,12 +3266,12 @@ li.context-item .visage-icon-domino {
 .visage .effect-controls {
     display: flex;
     align-items: center;
-    gap: var(--visage-space-s);
+    gap: var(--visage-size-8);
 }
 
 .visage .effect-btn {
-    width: var(--visage-font-size-xxl);
-    height: var(--visage-font-size-xl);
+    width: var(--visage-size-32);
+    height: var(--visage-size-24);
     background: transparent;
     border: none;
     color: var(--visage-text-muted);
@@ -3299,15 +3299,15 @@ li.context-item .visage-icon-domino {
 .visage .inspector-header {
     display: flex;
     align-items: center;
-    gap: var(--visage-space-m);
-    padding-block-end: var(--visage-space-m);
+    gap: var(--visage-size-10);
+    padding-block-end: var(--visage-size-10);
     border-block-end: 1px solid var(--visage-border-focus);
-    margin-block-end: var(--visage-space-m);
+    margin-block-end: var(--visage-size-10);
 }
 
 .visage .back-btn {
-    width: var(--visage-font-size-xxl);
-    height: var(--visage-font-size-xxl);
+    width: var(--visage-size-32);
+    height: var(--visage-size-32);
     padding: 0;
     flex: 0 0 auto;
 }
@@ -3315,7 +3315,7 @@ li.context-item .visage-icon-domino {
 .visage .inspector-title {
     margin: 0;
     font-family: var(--visage-font-family);
-    font-size: var(--visage-font-size-m);
+    font-size: var(--visage-size-16);
     color: var(--visage-accent-main);
 }
 
@@ -3323,7 +3323,7 @@ li.context-item .visage-icon-domino {
 .visage .rotation-group .visage-form-fields {
     display: grid;
     grid-template-columns: 1fr max-content;
-    gap: var(--visage-space-s);
+    gap: var(--visage-size-8);
 }
 
 .visage .rotation-random-toggle {
@@ -3339,21 +3339,21 @@ li.context-item .visage-icon-domino {
 .visage.visage-editor .hint:has(.visage-icon.info) {
     display: flex;
     align-items: center;
-    gap: var(--visage-space-xs);
-    margin-block-start: var(--visage-space-l);
+    gap: var(--visage-size-4);
+    margin-block-start: var(--visage-size-16);
 }
 
 /* All / any switch inside the automation lead sentence: the active option is filled with the accent */
 .visage .logic-toggle {
     display: inline-flex;
     background: var(--visage-bg-base);
-    padding: var(--visage-space-xxs);
+    padding: var(--visage-size-2);
     border-radius: var(--visage-radius-small);
 }
 
 .visage .logic-toggle-btn {
-    font-size: var(--visage-font-size-xs);
-    padding: var(--visage-space-xs) var(--visage-space-m);
+    font-size: var(--visage-size-12);
+    padding: var(--visage-size-4) var(--visage-size-10);
     background: transparent;
     border: none;
     color: var(--visage-text-muted);
@@ -3500,8 +3500,8 @@ li.context-item .visage-icon-domino {
     display: flex;
     flex-direction: row;
     align-items: stretch;
-    gap: var(--visage-space-s);
-    padding-block-start: var(--visage-space-m);
+    gap: var(--visage-size-8);
+    padding-block-start: var(--visage-size-10);
 }
 
 .visage .custom-payload-group label {
@@ -3509,7 +3509,7 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .custom-payload-group .hint {
-    margin: 0 0 var(--visage-space-xs) 0;
+    margin: 0 0 var(--visage-size-4) 0;
 }
 
 .visage .custom-payload-group .payload-button-row {
@@ -3519,11 +3519,11 @@ li.context-item .visage-icon-domino {
 
 .visage .custom-payload-group .format-json-btn {
     width: max-content;
-    padding: var(--visage-space-xs) var(--visage-space-m);
+    padding: var(--visage-size-4) var(--visage-size-10);
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
     font-weight: normal;
 }
 
@@ -3560,20 +3560,20 @@ li.context-item .visage-icon-domino {
     border-inline-end: 1px solid var(--visage-border-focus);
     display: flex;
     flex-direction: column;
-    padding: var(--visage-space-m);
-    gap: var(--visage-space-m);
+    padding: var(--visage-size-10);
+    gap: var(--visage-size-10);
 }
 
 .visage .sidebar-header {
     border-block-end: 2px solid var(--visage-accent-main);
     font-family: var(--font-primary);
-    font-size: var(--visage-font-size-m);
+    font-size: var(--visage-size-16);
     font-weight: bold;
     text-transform: uppercase;
     letter-spacing: var(--visage-letter-spacing-wide);
     color: var(--visage-text-main);
-    margin: var(--visage-space-l) 0 var(--visage-space-s) 0;
-    padding-block-end: var(--visage-space-xs);
+    margin: var(--visage-size-16) 0 var(--visage-size-8) 0;
+    padding-block-end: var(--visage-size-4);
     line-height: var(--visage-line-height-heading);
 }
 
@@ -3589,7 +3589,7 @@ li.context-item .visage-icon-domino {
 }
 
 .visage-browser .empty-directory {
-    padding: var(--visage-space-m);
+    padding: var(--visage-size-10);
 }
 
 .visage-browser-grid {
@@ -3597,13 +3597,13 @@ li.context-item .visage-icon-domino {
     min-height: 0;
     overflow-y: auto;
     display: block;
-    padding: var(--visage-space-l);
+    padding: var(--visage-size-16);
 }
 
 .visage-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
-    gap: var(--visage-space-m);
+    gap: var(--visage-size-10);
     align-content: start;
 }
 
@@ -3618,9 +3618,9 @@ li.context-item .visage-icon-domino {
     flex: 1;
     background: var(--visage-bg-panel);
     color: var(--visage-text-secondary);
-    font-size: var(--visage-font-size-s);
+    font-size: var(--visage-size-14);
     font-weight: bold;
-    padding: var(--visage-space-s);
+    padding: var(--visage-size-8);
     cursor: pointer;
     border: none;
     border-radius: 0;
@@ -3646,8 +3646,8 @@ li.context-item .visage-icon-domino {
 }
 :is(.visage-sidebar, .visage-token-panel) .search-bar input {
     box-sizing: border-box;
-    padding-inline-start: var(--visage-space-xxl);
-    padding-inline-end: var(--visage-space-xxl);
+    padding-inline-start: var(--visage-size-32);
+    padding-inline-end: var(--visage-size-32);
     background: var(--visage-bg-base);
     border: 1px solid var(--visage-border-focus);
     border-radius: var(--visage-radius-medium);
@@ -3665,7 +3665,7 @@ li.context-item .visage-icon-domino {
 :is(.visage-sidebar, .visage-token-panel) .search-bar > i.search {
     position: absolute;
     top: 50%;
-    inset-inline-start: var(--visage-space-s);
+    inset-inline-start: var(--visage-size-8);
     transform: translateY(-50%);
     color: var(--visage-text-muted);
     z-index: 2;
@@ -3677,7 +3677,7 @@ li.context-item .visage-icon-domino {
 .visage-token-panel .search-bar a[data-action="clearTokenSearch"] {
     position: absolute;
     top: 50%;
-    inset-inline-end: var(--visage-space-s);
+    inset-inline-end: var(--visage-size-8);
     transform: translateY(-50%);
     z-index: 2;
     cursor: pointer;
@@ -3694,7 +3694,7 @@ li.context-item .visage-icon-domino {
 .visage-sidebar .search-bar a[data-action="clearSearch"] i,
 .visage-token-panel .search-bar a[data-action="clearTokenSearch"] i {
     margin: 0;
-    margin-inline-end: var(--visage-space-l);
+    margin-inline-end: var(--visage-size-16);
     color: inherit;
 }
 
@@ -3724,18 +3724,18 @@ li.context-item .visage-icon-domino {
 .visage .category-list ul {
     list-style: none;
     padding: 0;
-    padding-inline-end: var(--visage-space-s);
+    padding-inline-end: var(--visage-size-8);
     margin: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
     flex: 1;
     overflow-y: auto;
     min-height: 0;
 }
 .visage .category-list li a {
     display: block;
-    padding: var(--visage-space-s) var(--visage-space-m);
+    padding: var(--visage-size-8) var(--visage-size-10);
     color: var(--visage-text-secondary);
     border-radius: var(--visage-radius-medium);
     cursor: pointer;
@@ -3759,8 +3759,8 @@ li.context-item .visage-icon-domino {
 .visage-sidebar-actions {
     margin-block-start: auto;
     display: flex;
-    gap: var(--visage-space-s);
-    padding-block-start: var(--visage-space-l);
+    gap: var(--visage-size-8);
+    padding-block-start: var(--visage-size-16);
     border-block-start: 1px solid var(--visage-border-focus);
 }
 
@@ -3771,8 +3771,8 @@ li.context-item .visage-icon-domino {
     flex-wrap: wrap;
     display: flex;
     align-items: center;
-    gap: var(--visage-space-s);
-    padding: var(--visage-space-m) var(--visage-space-l);
+    gap: var(--visage-size-8);
+    padding: var(--visage-size-10) var(--visage-size-16);
     background: var(--visage-bg-panel);
     border-block-end: 1px solid var(--visage-border-focus);
     min-height: 2.6rem;
@@ -3780,7 +3780,7 @@ li.context-item .visage-icon-domino {
 
 .visage .filter-icon {
     color: var(--visage-text-muted);
-    font-size: var(--visage-font-size-s);
+    font-size: var(--visage-size-14);
 }
 
 .visage .filter-pills {
@@ -3788,7 +3788,7 @@ li.context-item .visage-icon-domino {
     flex-wrap: nowrap;
     overflow-x: auto;
     align-items: center;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
     flex: 1 1 8rem;
     scrollbar-width: none;
     padding-block-end: 2px;
@@ -3798,20 +3798,20 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .filter-divider {
-    width: var(--visage-space-xxs);
-    height: var(--visage-space-l);
+    width: var(--visage-size-2);
+    height: var(--visage-size-16);
     background: var(--visage-border-focus);
-    margin: 0 var(--visage-space-xs);
+    margin: 0 var(--visage-size-4);
 }
 
 .visage-pill {
     display: inline-flex;
     align-items: center;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
     border-radius: var(--visage-radius-large);
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     font-weight: bold;
-    padding: var(--visage-space-xxs) var(--visage-space-m);
+    padding: var(--visage-size-2) var(--visage-size-10);
     cursor: pointer;
     white-space: nowrap;
     transition: all 0.2s;
@@ -3856,7 +3856,7 @@ li.context-item .visage-icon-domino {
     background: none;
     border: none;
     cursor: pointer;
-    padding: var(--visage-space-xs);
+    padding: var(--visage-size-4);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -3931,7 +3931,7 @@ li.context-item .visage-icon-domino {
     overflow: visible;
     border-radius: var(--visage-radius-medium);
     border-block-end: none;
-    padding: var(--visage-space-xs);
+    padding: var(--visage-size-4);
 }
 
 .visage .card-zone-left {
@@ -3940,8 +3940,8 @@ li.context-item .visage-icon-domino {
     border-inline-end: 1px solid var(--visage-translucent-overlay);
     display: flex;
     flex-direction: column;
-    padding: var(--visage-space-m);
-    gap: var(--visage-space-s);
+    padding: var(--visage-size-10);
+    gap: var(--visage-size-8);
     flex-shrink: 0;
     border-start-start-radius: var(--visage-radius-medium);
     border-start-end-radius: 0;
@@ -3950,8 +3950,8 @@ li.context-item .visage-icon-domino {
 .visage .metadata-slot {
     display: flex;
     align-items: center;
-    gap: var(--visage-space-s);
-    font-size: var(--visage-font-size-xs);
+    gap: var(--visage-size-8);
+    font-size: var(--visage-size-12);
     color: var(--visage-text-main);
     min-width: 0;
     width: 100%;
@@ -3964,18 +3964,18 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .metadata-slot i {
-    width: var(--visage-font-size-m);
-    height: var(--visage-font-size-m);
-    min-width: var(--visage-font-size-m);
+    width: var(--visage-size-16);
+    height: var(--visage-size-16);
+    min-width: var(--visage-size-16);
     text-align: center;
-    font-size: var(--visage-font-size-s);
+    font-size: var(--visage-size-14);
     flex-shrink: 0;
 }
 
 /* Mirroring Icons */
 .visage .metadata-slot i.visage-icon-nav {
-    width: var(--visage-font-size-m);
-    height: var(--visage-font-size-m);
+    width: var(--visage-size-16);
+    height: var(--visage-size-16);
     border: none;
 }
 
@@ -4002,7 +4002,7 @@ li.context-item .visage-icon-domino {
 
 .visage .metadata-slot .visage-separator {
     opacity: 0.5;
-    margin: 0 var(--visage-space-xs);
+    margin: 0 var(--visage-size-4);
 }
 
 .visage .card-zone-center {
@@ -4017,7 +4017,7 @@ li.context-item .visage-icon-domino {
     border-radius: var(--visage-radius-medium);
     border: 1px solid var(--visage-border-subtle);
     box-shadow: var(--visage-shadow-inset);
-    gap: var(--visage-space-s);
+    gap: var(--visage-size-8);
 }
 
 .visage .visual-target {
@@ -4037,9 +4037,9 @@ li.context-item .visage-icon-domino {
     position: absolute;
     pointer-events: auto;
     cursor: help;
-    top: var(--visage-space-s);
-    width: var(--visage-font-size-xxl);
-    height: var(--visage-font-size-xxl);
+    top: var(--visage-size-8);
+    width: var(--visage-size-32);
+    height: var(--visage-size-32);
     border: var(--visage-border-main);
     border-radius: 50%;
     display: flex;
@@ -4051,11 +4051,11 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .visage-card .card-zone-center .visage-card-effect-indicator.behavior {
-    inset-inline-start: var(--visage-space-s);
+    inset-inline-start: var(--visage-size-8);
 }
 
 .visage .visage-card .card-zone-center .visage-card-effect-indicator.portrait {
-    inset-inline-end: var(--visage-space-s);
+    inset-inline-end: var(--visage-size-8);
 }
 
 .visage-preview-content {
@@ -4198,7 +4198,7 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .token-name-label {
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     font-weight: bold;
     color: var(--visage-accent-main);
     text-align: center;
@@ -4206,7 +4206,7 @@ li.context-item .visage-icon-domino {
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 90%;
-    padding-block-start: var(--visage-space-xxs);
+    padding-block-start: var(--visage-size-2);
 }
 
 .visage .card-zone-right {
@@ -4217,15 +4217,15 @@ li.context-item .visage-icon-domino {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: var(--visage-space-xs);
-    padding: var(--visage-space-xs) 0;
+    gap: var(--visage-size-4);
+    padding: var(--visage-size-4) 0;
     border-start-start-radius: 0;
     border-start-end-radius: var(--visage-radius-medium);
 }
 
 .visage .card-zone-right button {
-    width: var(--visage-font-size-xxl);
-    height: var(--visage-font-size-xxl);
+    width: var(--visage-size-32);
+    height: var(--visage-size-32);
     border-radius: var(--visage-radius-medium);
     border: 1px solid transparent;
     background: transparent;
@@ -4264,10 +4264,10 @@ li.context-item .visage-icon-domino {
     display: flex;
     flex-direction: column;
     background: var(--visage-bg-hover);
-    padding: var(--visage-space-s) var(--visage-space-m);
-    gap: var(--visage-space-xs);
+    padding: var(--visage-size-8) var(--visage-size-10);
+    gap: var(--visage-size-4);
     border-radius: 0 0 var(--visage-radius-medium) var(--visage-radius-medium);
-    flex-basis: var(--visage-font-size-xxl);
+    flex-basis: var(--visage-size-32);
 }
 
 .visage-card .footer-row.title-row {
@@ -4279,13 +4279,13 @@ li.context-item .visage-icon-domino {
 .visage-card .footer-row.tags-row {
     display: flex;
     flex-wrap: wrap;
-    min-height: var(--visage-space-xl);
+    min-height: var(--visage-size-24);
     align-items: center;
 }
 
 .visage .card-title {
     margin: 0;
-    font-size: var(--visage-font-size-s);
+    font-size: var(--visage-size-14);
     font-weight: bold;
     font-family: var(--visage-font-family) !important;
     color: var(--visage-text-main) !important;
@@ -4296,10 +4296,10 @@ li.context-item .visage-icon-domino {
 
 .visage .card-tags {
     display: flex;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
     overflow-x: auto;
     scrollbar-width: none;
-    padding-inline-end: var(--visage-space-xs);
+    padding-inline-end: var(--visage-size-4);
 }
 .visage .card-tags::-webkit-scrollbar {
     display: none;
@@ -4307,7 +4307,7 @@ li.context-item .visage-icon-domino {
 
 .visage .tag {
     font-size: 0.65rem;
-    padding: var(--visage-space-xxs) var(--visage-space-xs);
+    padding: var(--visage-size-2) var(--visage-size-4);
     border-radius: var(--visage-radius-medium);
     background: var(--visage-bg-base);
     color: var(--visage-text-muted);
@@ -4331,7 +4331,7 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .no-tags {
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     color: var(--visage-text-muted);
     font-style: italic;
 }
@@ -4340,7 +4340,7 @@ li.context-item .visage-icon-domino {
 
 .visage-sidebar .sidebar-footer {
     margin-block-start: auto;
-    padding-block-start: var(--visage-space-m);
+    padding-block-start: var(--visage-size-10);
 }
 
 .visage-filter-bar .sidebar-footer {
@@ -4377,23 +4377,23 @@ li.context-item .visage-icon-domino {
     flex-direction: column;
     flex: 1;
     min-height: 0;
-    padding: var(--visage-space-m);
+    padding: var(--visage-size-10);
     padding-block-start: 3rem;
 }
 
 .visage-token-panel .token-panel-inner .token-detail-name {
     color: var(--visage-accent-main);
     font-family: var(--visage-font-family);
-    font-size: var(--visage-font-size-l);
-    margin-block-start: var(--visage-space-l);
-    margin-block-end: var(--visage-space-m);
+    font-size: var(--visage-size-20);
+    margin-block-start: var(--visage-size-16);
+    margin-block-end: var(--visage-size-10);
 }
 
 .visage-token-panel .token-panel-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-block-end: var(--visage-space-m);
+    margin-block-end: var(--visage-size-10);
 }
 
 .visage-token-panel .token-panel-header h3 {
@@ -4409,7 +4409,7 @@ li.context-item .visage-icon-domino {
 .visage-token-panel .token-list-view {
     display: flex;
     flex-direction: column;
-    gap: var(--visage-space-xs);
+    gap: var(--visage-size-4);
     flex: 1;
     min-height: 0;
 }
@@ -4422,24 +4422,24 @@ li.context-item .visage-icon-domino {
 }
 
 .visage-token-panel .token-list-view .token-filters {
-    margin-block-end: var(--visage-space-m);
+    margin-block-end: var(--visage-size-10);
 }
 
 .visage-token-panel .token-list-view label {
     display: flex;
     align-items: center;
-    gap: var(--visage-space-s);
+    gap: var(--visage-size-8);
     cursor: pointer;
-    font-size: var(--visage-font-size-xs);
-    margin-block-start: var(--visage-space-s);
+    font-size: var(--visage-size-12);
+    margin-block-start: var(--visage-size-8);
 }
 
 .visage-token-panel .token-list-view .token-list {
     flex: 1;
     display: flex;
     flex-direction: column;
-    gap: var(--visage-space-xs);
-    padding-inline-end: var(--visage-space-s);
+    gap: var(--visage-size-4);
+    padding-inline-end: var(--visage-size-8);
     min-height: 0;
     overflow-y: auto;
 }
@@ -4449,11 +4449,11 @@ li.context-item .visage-icon-domino {
 }
 
 .visage-token-panel .effect-card .token-thumbnail {
-    width: var(--visage-font-size-xxl);
-    height: var(--visage-font-size-xxl);
+    width: var(--visage-size-32);
+    height: var(--visage-size-32);
     border-radius: var(--visage-radius-small);
     object-fit: cover;
-    margin-inline-start: var(--visage-space-s);
+    margin-inline-start: var(--visage-size-8);
 }
 
 /* ==========================================================================
@@ -4481,8 +4481,8 @@ li.context-item .visage-icon-domino {
     z-index: 100;
     display: flex;
     flex-direction: column;
-    padding: var(--visage-space-xs);
-    gap: var(--visage-space-xxs);
+    padding: var(--visage-size-4);
+    gap: var(--visage-size-2);
 
     /* Animation */
     opacity: 0;
@@ -4502,15 +4502,15 @@ li.context-item .visage-icon-domino {
 .visage .visage-popover-menu button {
     width: 100%;
     height: auto;
-    padding: var(--visage-space-xs) var(--visage-space-m);
+    padding: var(--visage-size-4) var(--visage-size-10);
     display: flex;
     align-items: center;
     justify-content: flex-start;
-    gap: var(--visage-space-s);
+    gap: var(--visage-size-8);
     background: transparent;
     border: none;
     color: var(--visage-text-main);
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     text-align: start;
     border-radius: var(--visage-radius-small);
 }
@@ -4526,7 +4526,7 @@ li.context-item .visage-icon-domino {
     height: 1px;
     background: var(--visage-border-focus);
     border: none;
-    margin: var(--visage-space-xxs) 0;
+    margin: var(--visage-size-2) 0;
 }
 
 .visage .visage-popover-menu button.danger:hover {
@@ -4541,8 +4541,8 @@ li.context-item .visage-icon-domino {
 .visage-tool-icon::before {
     content: "";
     display: block;
-    width: var(--visage-font-size-xl);
-    height: var(--visage-font-size-xl);
+    width: var(--visage-size-24);
+    height: var(--visage-size-24);
     margin: 0 auto;
     background-color: currentColor;
     -webkit-mask: url("../icons/domino_mask.svg") no-repeat center;
@@ -4601,13 +4601,13 @@ button.visage-tool-icon {
 .visage-chat-card .chat-header {
     display: flex;
     align-items: center;
-    gap: var(--visage-space-s);
-    padding: var(--visage-space-m);
+    gap: var(--visage-size-8);
+    padding: var(--visage-size-10);
 }
 
 .visage-chat-card .chat-header .visage-title {
     color: var(--visage-accent-main);
-    font-size: var(--visage-font-size-s);
+    font-size: var(--visage-size-14);
     padding: 0;
     margin: 0;
 }
@@ -4617,9 +4617,9 @@ button.visage-tool-icon {
 }
 
 .visage-chat-card .chat-content {
-    padding: var(--visage-space-m);
+    padding: var(--visage-size-10);
     padding-block-start: 0;
-    font-size: var(--visage-font-size-s);
+    font-size: var(--visage-size-14);
 }
 
 .visage-chat-card .chat-content p {
@@ -4633,18 +4633,18 @@ button.visage-tool-icon {
 .visage-chat-links {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: var(--visage-space-xs);
-    margin-block-start: var(--visage-space-m);
+    gap: var(--visage-size-4);
+    margin-block-start: var(--visage-size-10);
 }
 
 .visage-chat-links a {
     background: var(--visage-bg-hover);
-    padding: var(--visage-space-xs);
+    padding: var(--visage-size-4);
     border-radius: var(--visage-radius-small);
     text-align: center;
     border: 1px solid transparent;
     transition: all 0.2s;
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     color: var(--visage-text-main);
     text-decoration: none;
 }
@@ -4657,9 +4657,9 @@ button.visage-tool-icon {
 }
 
 .visage-chat-card .chat-footer {
-    padding: var(--visage-space-xxs) var(--visage-space-s);
+    padding: var(--visage-size-2) var(--visage-size-8);
     background: var(--visage-bg-panel);
-    font-size: var(--visage-font-size-xxs);
+    font-size: var(--visage-size-8);
     color: var(--visage-text-muted);
     text-align: end;
     opacity: 0.6;
@@ -4675,13 +4675,13 @@ button.visage-tool-icon {
 
 .visage.visage-settings .form-group {
     display: grid;
-    gap: var(--visage-space-m);
+    gap: var(--visage-size-10);
     grid-template-columns: auto 1fr 3fr;
     align-items: center;
 }
 
 .visage.visage-settings .visage-notes {
-    font-size: var(--visage-font-size-s);
+    font-size: var(--visage-size-14);
     font-weight: normal;
     color: var(--visage-text-main) !important;
 }
@@ -4691,13 +4691,13 @@ button.visage-tool-icon {
    ========================================================================== */
 
 .visage.visage-attribute-picker-app .window-content {
-    padding: var(--visage-space-m) !important;
+    padding: var(--visage-size-10) !important;
 }
 
 .visage-attribute-picker-content {
     display: flex;
     flex-direction: column;
-    gap: var(--visage-space-m);
+    gap: var(--visage-size-10);
     height: 100%;
     min-height: 0;
 }
@@ -4711,7 +4711,7 @@ button.visage-tool-icon {
 .visage-attribute-picker-content .visage-picker-source {
     display: flex;
     flex-direction: column;
-    gap: var(--visage-space-s);
+    gap: var(--visage-size-8);
     flex: 0 0 auto;
 }
 
@@ -4721,21 +4721,21 @@ button.visage-tool-icon {
 
 .visage-attribute-picker-content .visage-picker-sample {
     margin: 0;
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     color: var(--visage-text-muted);
 }
 
 .visage-attribute-picker-content .search-bar input {
     box-sizing: border-box;
     width: 100%;
-    padding-inline-start: var(--visage-space-xxl);
+    padding-inline-start: var(--visage-size-32);
     background: var(--visage-bg-panel);
 }
 
 .visage-attribute-picker-content .search-bar .visage-icon.search {
     position: absolute;
     top: 50%;
-    inset-inline-start: var(--visage-space-s);
+    inset-inline-start: var(--visage-size-8);
     transform: translateY(-50%);
     color: var(--visage-text-muted);
     pointer-events: none;
@@ -4748,15 +4748,15 @@ button.visage-tool-icon {
     overflow-x: hidden;
     display: flex;
     flex-direction: column;
-    gap: var(--visage-space-xxs);
-    padding-inline-end: var(--visage-space-xs);
+    gap: var(--visage-size-2);
+    padding-inline-end: var(--visage-size-4);
 }
 
 .visage-attribute-list .empty-state {
     text-align: center;
     color: var(--visage-text-muted);
     font-style: italic;
-    padding: var(--visage-space-l);
+    padding: var(--visage-size-16);
 }
 
 .visage-attribute-list .attribute-item {
@@ -4766,7 +4766,7 @@ button.visage-tool-icon {
     background: var(--visage-bg-panel);
     border: 1px solid var(--visage-border-focus);
     border-radius: var(--visage-radius-small);
-    padding: var(--visage-space-xs) var(--visage-space-s);
+    padding: var(--visage-size-4) var(--visage-size-8);
     cursor: pointer;
     transition: all 0.1s ease;
 }
@@ -4784,7 +4784,7 @@ button.visage-tool-icon {
 .visage-attribute-list .attribute-info {
     display: flex;
     align-items: center;
-    gap: var(--visage-space-s);
+    gap: var(--visage-size-8);
     overflow: hidden;
     flex: 1 1 auto;
     min-width: 0;
@@ -4792,7 +4792,7 @@ button.visage-tool-icon {
 
 .visage-attribute-list .path {
     font-family: monospace;
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     color: var(--visage-text-main);
     white-space: nowrap;
     overflow: hidden;
@@ -4827,8 +4827,8 @@ button.visage-tool-icon {
     font-family: monospace;
     font-weight: bold;
     color: var(--visage-accent-main);
-    font-size: var(--visage-font-size-xs);
-    margin-inline-start: var(--visage-space-s);
+    font-size: var(--visage-size-12);
+    margin-inline-start: var(--visage-size-8);
     flex: 0 1 auto;
     min-width: 0;
     max-width: 50%;
@@ -4891,7 +4891,7 @@ button.visage-tool-icon {
     position: absolute;
     inset-inline-start: 4px; /* Anchor exactly to the tick line */
     transform: translateX(calc(-50% * var(--visage-dir-flip))); /* Pull it back by exactly half its own width */
-    font-size: var(--visage-font-size-xs);
+    font-size: var(--visage-size-12);
     color: var(--visage-text-muted);
     text-align: center;
     direction: ltr;
@@ -4975,7 +4975,7 @@ button.visage-tool-icon {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 0 var(--visage-space-s);
+    padding: 0 var(--visage-size-8);
     cursor: grab;
     box-shadow: var(--visage-shadow-popout);
     transform: translateX(calc(-50% * var(--visage-dir-flip)));
@@ -5032,9 +5032,9 @@ button.visage-tool-icon {
 /* Refactored Card Indicators Row */
 .visage .visage-card .card-zone-center .visage-card-indicators-row {
     position: absolute;
-    top: var(--visage-space-s);
-    inset-inline-start: var(--visage-space-s);
-    inset-inline-end: var(--visage-space-s);
+    top: var(--visage-size-8);
+    inset-inline-start: var(--visage-size-8);
+    inset-inline-end: var(--visage-size-8);
     display: flex;
     justify-content: space-between;
     pointer-events: none;
@@ -5063,12 +5063,12 @@ button.visage-tool-icon {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: var(--visage-font-size-xl);
-    height: var(--visage-font-size-xl);
+    width: var(--visage-size-24);
+    height: var(--visage-size-24);
 }
 
 .visage-card-effect-indicator.automation i {
-    font-size: var(--visage-font-size-s); /* Slightly smaller to fit in the button circle */
+    font-size: var(--visage-size-14); /* Slightly smaller to fit in the button circle */
 }
 
 .visage-card-effect-indicator.automation:hover {
@@ -5095,8 +5095,8 @@ button.visage-tool-icon {
    Selector HUD Column Placement (Static)
    ----------------------------------------- */
 .visage .visage-automation-indicator {
-    width: var(--visage-font-size-l);
-    height: var(--visage-font-size-l);
+    width: var(--visage-size-20);
+    height: var(--visage-size-20);
     color: var(--visage-color-success);
     border-radius: 50%;
     display: flex;
