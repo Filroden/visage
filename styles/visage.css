@@ -153,7 +153,7 @@ li.context-item .visage-icon-domino {
     max-width: 150px;
     height: auto;
     border-radius: 4px;
-    border: 1px solid oklch(from var(--visage-border-focus) l 0 h);
+    border: 1px solid oklch(from var(--visage-border-strong) l 0 h);
     display: block;
     box-shadow: 0 4px 8px rgba(0, 0, 0, 0.5);
 }
@@ -183,7 +183,7 @@ li.context-item .visage-icon-domino {
 .visage select,
 .visage textarea {
     background: var(--visage-bg-panel);
-    border: 1px solid var(--visage-border-focus);
+    border: 1px solid var(--visage-border-strong);
     color: var(--visage-text-primary);
     border-radius: var(--visage-radius-small);
     min-height: 1.6rem;
@@ -207,7 +207,7 @@ li.context-item .visage-icon-domino {
 .visage input[type="time"],
 .visage select:focus,
 .visage textarea:focus {
-    border-color: var(--visage-accent-main);
+    border-color: var(--visage-border-focus);
     box-shadow: var(--visage-shadow-focus);
 }
 
@@ -242,7 +242,7 @@ li.context-item .visage-icon-domino {
 .visage select::picker(select) {
     position-area: top;
     margin-block-end: var(--visage-size-4);
-    border: 1px solid var(--visage-border-focus);
+    border: 1px solid var(--visage-border-strong);
 
     scrollbar-width: thin;
     scrollbar-color: var(--visage-accent-main) var(--visage-bg-base);
@@ -256,8 +256,8 @@ li.context-item .visage-icon-domino {
 
 .visage option:hover,
 .visage option:focus {
-    background: var(--visage-accent-hover);
-    color: var(--visage-text-inverse);
+    background: var(--visage-fill-accent-hover);
+    color: var(--visage-text-on-accent);
     outline: none;
 }
 
@@ -273,7 +273,7 @@ li.context-item .visage-icon-domino {
 
 .visage button {
     background: var(--visage-bg-hover);
-    border: 1px solid var(--visage-border-focus);
+    border: 1px solid var(--visage-border-strong);
     color: var(--visage-text-primary);
     border-radius: var(--visage-radius-medium);
     transition:
@@ -306,7 +306,7 @@ li.context-item .visage-icon-domino {
 
 .visage *:focus-visible,
 .visage button:focus {
-    outline: 2px solid var(--visage-accent-main);
+    outline: 2px solid var(--visage-border-focus);
     border-radius: var(--visage-radius-small);
 }
 
@@ -399,7 +399,7 @@ li.context-item .visage-icon-domino {
 .visage input:-webkit-autofill:active {
     -webkit-box-shadow: 0 0 0 1000px var(--visage-bg-panel) inset !important;
     -webkit-text-fill-color: var(--visage-text-primary) !important;
-    border: 1px solid var(--visage-border-focus) !important;
+    border: 1px solid var(--visage-border-strong) !important;
     caret-color: var(--visage-text-primary);
     transition: background-color 5000s ease-in-out 0s;
 }
@@ -593,7 +593,7 @@ li.context-item .visage-icon-domino {
 /* --- Fieldsets --- */
 
 .visage .visage-fieldset {
-    border: 1px solid var(--visage-border-focus);
+    border: 1px solid var(--visage-border-main);
     border-radius: var(--visage-radius-medium);
     padding: var(--visage-size-10);
     margin-block: var(--visage-size-10);
@@ -774,7 +774,7 @@ li.context-item .visage-icon-domino {
     justify-content: space-between;
     align-items: center;
     margin-block-end: var(--visage-size-10);
-    border-block-end: 1px solid var(--visage-border-focus);
+    border-block-end: 1px solid var(--visage-border-main);
     padding-block-end: var(--visage-size-4);
     gap: var(--visage-size-8);
 }
@@ -870,7 +870,7 @@ li.context-item .visage-icon-domino {
     align-items: center;
     justify-content: space-between;
     background: var(--visage-bg-panel);
-    border: 1px solid var(--visage-accent-main);
+    border: 1px solid var(--visage-border-strong);
     border-radius: var(--visage-radius-small);
     padding: var(--visage-size-4) var(--visage-size-8);
     min-height: var(--visage-size-32);
@@ -900,8 +900,8 @@ li.context-item .visage-icon-domino {
     flex: 0 0 var(--visage-size-24);
     width: var(--visage-size-24);
     height: var(--visage-size-24);
-    background: var(--visage-accent-main);
-    color: var(--visage-bg-base);
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
     border: none;
     border-radius: var(--visage-radius-small);
     padding: 0;
@@ -914,9 +914,9 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .stack-item .remove-layer-btn:hover {
-    background: var(--visage-accent-hover);
+    background: var(--visage-fill-accent-hover);
     box-shadow: 0 0 5px var(--visage-accent-main);
-    color: var(--visage-text-primary);
+    color: var(--visage-text-on-accent);
 }
 
 .visage .revert-all-btn {
@@ -1029,7 +1029,7 @@ li.context-item .visage-icon-domino {
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    border: 2px solid var(--visage-accent-main);
+    border: 2px solid var(--visage-border-strong);
     border-radius: var(--visage-radius-medium);
     padding: var(--visage-size-16) var(--visage-size-8);
     cursor: pointer;
@@ -1041,7 +1041,7 @@ li.context-item .visage-icon-domino {
 
 .visage .visage-tile:hover {
     background-color: var(--visage-bg-hover);
-    border-color: var(--visage-accent-hover);
+    border-color: var(--visage-accent-main);
 }
 
 .visage .visage-tile.active {
@@ -1181,7 +1181,7 @@ li.context-item .visage-icon-domino {
 .visage-auto-tile {
     aspect-ratio: 1 / 1;
     background-color: var(--visage-bg-panel);
-    border: 1px dashed var(--visage-border-focus);
+    border: 1px dashed var(--visage-border-strong);
     border-radius: var(--visage-radius-small);
     overflow: hidden;
     cursor: pointer;
@@ -1807,7 +1807,7 @@ li.context-item .visage-icon-domino {
     align-items: center;
     gap: var(--visage-size-4);
     background: var(--visage-bg-base);
-    border: 1px solid var(--visage-border-focus);
+    border: 1px solid var(--visage-border-strong);
     border-radius: var(--visage-radius-small);
     padding: var(--visage-size-4);
     min-height: var(--visage-size-32);
@@ -1817,7 +1817,7 @@ li.context-item .visage-icon-domino {
 }
 
 .visage-tag-container.focused {
-    border-color: var(--visage-accent-main);
+    border-color: var(--visage-border-focus);
     box-shadow: var(--visage-shadow-focus);
 }
 
@@ -1851,8 +1851,8 @@ li.context-item .visage-icon-domino {
     display: inline-flex;
     align-items: center;
     gap: var(--visage-size-4);
-    background: var(--visage-accent-main);
-    color: var(--visage-text-inverse);
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
     font-size: var(--visage-size-12);
     font-weight: bold;
     padding: var(--visage-size-2) var(--visage-size-8);
@@ -1887,7 +1887,7 @@ li.context-item .visage-icon-domino {
     overflow: hidden;
     min-height: 0;
     height: 100%;
-    border-block-end: 1px solid var(--visage-border-focus);
+    border-block-end: 1px solid var(--visage-border-main);
 }
 
 .visage-editor-container.mode-automation .visage-workstation {
@@ -1909,7 +1909,7 @@ li.context-item .visage-icon-domino {
 
 .visage-editor-header {
     background: var(--visage-bg-panel);
-    border-block-end: 1px solid var(--visage-border-focus);
+    border-block-end: 1px solid var(--visage-border-main);
     padding: var(--visage-size-10);
     flex: 0 0 auto;
     display: flex;
@@ -1946,7 +1946,7 @@ li.context-item .visage-icon-domino {
 .visage .visage-segmented {
     display: flex;
     background: var(--visage-bg-base);
-    border: 1px solid var(--visage-border-focus);
+    border: 1px solid var(--visage-border-strong);
     border-radius: var(--visage-radius-small);
 }
 
@@ -1967,8 +1967,8 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .visage-segmented button.active {
-    background: var(--visage-accent-main);
-    color: var(--visage-bg-base);
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
     font-weight: bold;
 }
 
@@ -1977,7 +1977,7 @@ li.context-item .visage-icon-domino {
 .visage-mode-toggle {
     display: flex;
     background: var(--visage-bg-base);
-    border: 1px solid var(--visage-border-focus);
+    border: 1px solid var(--visage-border-strong);
     border-radius: var(--visage-radius-small);
     width: stretch;
 }
@@ -2007,8 +2007,8 @@ li.context-item .visage-icon-domino {
 }
 
 .visage-mode-toggle input[type="radio"]:checked + label {
-    background: var(--visage-accent-main);
-    color: var(--visage-bg-base);
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
     font-weight: bold;
     min-height: 1.9rem;
 }
@@ -2070,7 +2070,7 @@ li.context-item .visage-icon-domino {
     position: absolute;
     inset: 0;
     opacity: 0.1;
-    background-image: linear-gradient(var(--visage-border-focus) 1px, transparent 1px), linear-gradient(90deg, var(--visage-border-focus) 1px, transparent 1px);
+    background-image: linear-gradient(var(--visage-border-main) 1px, transparent 1px), linear-gradient(90deg, var(--visage-border-main) 1px, transparent 1px);
     background-size: var(--visage-size-24) var(--visage-size-24);
     z-index: 0;
     pointer-events: none;
@@ -2345,7 +2345,7 @@ li.context-item .visage-icon-domino {
     min-height: 0;
     overflow-y: auto;
     background: var(--visage-bg-base);
-    border-inline-start: 1px solid var(--visage-border-focus);
+    border-inline-start: 1px solid var(--visage-border-main);
 }
 
 .visage .visage-missing-dependency {
@@ -2404,7 +2404,7 @@ li.context-item .visage-icon-domino {
 .visage-editor-footer {
     flex: 0 0 auto;
     padding: var(--visage-size-10);
-    border-block-start: 1px solid var(--visage-border-focus);
+    border-block-start: 1px solid var(--visage-border-main);
     background: var(--visage-bg-panel);
     display: flex;
     align-items: flex-end;
@@ -2442,15 +2442,16 @@ li.context-item .visage-icon-domino {
 }
 
 .visage-save.dirty {
-    background: var(--visage-accent-main);
-    border-color: var(--visage-accent-main);
-    color: var(--visage-text-inverse);
+    background: var(--visage-fill-accent);
+    border-color: var(--visage-fill-accent-edge);
+    color: var(--visage-text-on-accent);
     font-weight: bold;
 }
 
-.visage-save.dirty:hover {
-    background: var(--visage-accent-hover);
-    border-color: var(--visage-accent-hover);
+.visage .visage-save.dirty:not(:disabled):hover {
+    background: var(--visage-fill-accent-hover);
+    border-color: var(--visage-fill-accent-edge);
+    color: var(--visage-text-on-accent);
     box-shadow: 0 0 8px var(--visage-accent-hover);
 }
 
@@ -2464,7 +2465,7 @@ li.context-item .visage-icon-domino {
     flex-direction: column;
     min-height: 0;
     background: var(--visage-bg-base);
-    border-inline-end: 1px solid var(--visage-border-focus);
+    border-inline-end: 1px solid var(--visage-border-main);
 }
 
 .visage .visage-panel-header,
@@ -2507,8 +2508,13 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .visage-icon-btn.active {
-    background: var(--visage-accent-main);
-    color: var(--visage-text-inverse);
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
+}
+
+.visage .visage-icon-btn.active:not(:disabled):hover {
+    background: var(--visage-fill-accent-hover);
+    color: var(--visage-text-on-accent);
 }
 
 .visage .visage-icon-btn.danger:not(:disabled):hover {
@@ -2543,7 +2549,7 @@ li.context-item .visage-icon-domino {
     width: 14rem;
     padding: var(--visage-size-4);
     background: var(--visage-bg-panel);
-    border: 1px solid var(--visage-border-focus);
+    border: 1px solid var(--visage-border-strong);
     border-radius: var(--visage-radius-medium);
     box-shadow: var(--visage-shadow-window);
 }
@@ -2828,8 +2834,8 @@ li.context-item .visage-icon-domino {
     min-width: 1.4em;
     padding: 0 var(--visage-size-6);
     border-radius: 999px;
-    background: var(--visage-accent-main);
-    color: var(--visage-text-inverse);
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
     font-size: var(--visage-size-12);
     font-weight: bold;
     text-align: center;
@@ -2999,7 +3005,7 @@ li.context-item .visage-icon-domino {
     display: flex;
     min-height: 0;
     background: var(--visage-bg-base);
-    border-inline-end: 1px solid var(--visage-border-focus);
+    border-inline-end: 1px solid var(--visage-border-main);
 }
 
 /* The automation rule: a header with the on/off switch and priority, the lead sentence, one card
@@ -3223,7 +3229,7 @@ li.context-item .visage-icon-domino {
     align-items: center;
     gap: var(--visage-size-8);
     background: var(--visage-bg-panel);
-    border: 1px solid var(--visage-border-focus);
+    border: 1px solid var(--visage-border-strong);
     border-radius: var(--visage-radius-small);
     padding: var(--visage-size-4);
     cursor: pointer;
@@ -3285,15 +3291,15 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .effect-btn.active {
-    background-color: var(--visage-accent-main);
-    color: var(--visage-text-inverse);
+    background-color: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
     box-shadow: 0 0 5px var(--visage-accent-main);
     opacity: 1;
 }
 
 .visage .effect-btn.active:hover {
-    background-color: var(--visage-accent-hover);
-    color: var(--visage-text-inverse);
+    background-color: var(--visage-fill-accent-hover);
+    color: var(--visage-text-on-accent);
 }
 
 .visage .inspector-header {
@@ -3301,7 +3307,7 @@ li.context-item .visage-icon-domino {
     align-items: center;
     gap: var(--visage-size-10);
     padding-block-end: var(--visage-size-10);
-    border-block-end: 1px solid var(--visage-border-focus);
+    border-block-end: 1px solid var(--visage-border-main);
     margin-block-end: var(--visage-size-10);
 }
 
@@ -3363,8 +3369,13 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .logic-toggle-btn.active {
-    background: var(--visage-accent-main);
-    color: var(--visage-text-inverse);
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
+}
+
+.visage .logic-toggle-btn.active:not(:disabled):hover {
+    background: var(--visage-fill-accent-hover);
+    color: var(--visage-text-on-accent);
 }
 
 /* --- Light Source Preview --- */
@@ -3557,7 +3568,7 @@ li.context-item .visage-icon-domino {
 .visage-sidebar {
     flex: 0 0 17rem;
     background: var(--visage-bg-panel);
-    border-inline-end: 1px solid var(--visage-border-focus);
+    border-inline-end: 1px solid var(--visage-border-main);
     display: flex;
     flex-direction: column;
     padding: var(--visage-size-10);
@@ -3610,7 +3621,7 @@ li.context-item .visage-icon-domino {
 .visage-mode-switcher {
     display: flex;
     background: transparent;
-    border: 1px solid var(--visage-border-focus);
+    border: 1px solid var(--visage-border-strong);
     border-radius: var(--visage-radius-small);
 }
 
@@ -3649,7 +3660,7 @@ li.context-item .visage-icon-domino {
     padding-inline-start: var(--visage-size-32);
     padding-inline-end: var(--visage-size-32);
     background: var(--visage-bg-base);
-    border: 1px solid var(--visage-border-focus);
+    border: 1px solid var(--visage-border-strong);
     border-radius: var(--visage-radius-medium);
     color: var(--visage-text-primary);
     width: 100%;
@@ -3699,16 +3710,16 @@ li.context-item .visage-icon-domino {
 }
 
 .visage-create-btn {
-    background: var(--visage-accent-main);
-    color: var(--visage-bg-base);
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
     border: none;
     font-weight: bold;
     width: 100%;
 }
 
 .visage-action-btn {
-    background: var(--visage-accent-main);
-    color: var(--visage-bg-base);
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
     border: none;
     font-weight: bold;
     width: 100%;
@@ -3750,9 +3761,9 @@ li.context-item .visage-icon-domino {
     font-weight: bold;
 }
 .visage .category-list li.active a {
-    background-color: var(--visage-accent-main);
-    color: var(--visage-text-inverse);
-    border-color: var(--visage-border-focus);
+    background-color: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
+    border-color: var(--visage-fill-accent-edge);
     font-weight: bold;
 }
 
@@ -3761,7 +3772,7 @@ li.context-item .visage-icon-domino {
     display: flex;
     gap: var(--visage-size-8);
     padding-block-start: var(--visage-size-16);
-    border-block-start: 1px solid var(--visage-border-focus);
+    border-block-start: 1px solid var(--visage-border-main);
 }
 
 /* --- Filter Bar --- */
@@ -3774,7 +3785,7 @@ li.context-item .visage-icon-domino {
     gap: var(--visage-size-8);
     padding: var(--visage-size-10) var(--visage-size-16);
     background: var(--visage-bg-panel);
-    border-block-end: 1px solid var(--visage-border-focus);
+    border-block-end: 1px solid var(--visage-border-main);
     min-height: 2.6rem;
 }
 
@@ -3800,7 +3811,7 @@ li.context-item .visage-icon-domino {
 .visage .filter-divider {
     width: var(--visage-size-2);
     height: var(--visage-size-16);
-    background: var(--visage-border-focus);
+    background: var(--visage-border-main);
     margin: 0 var(--visage-size-4);
 }
 
@@ -3901,7 +3912,7 @@ li.context-item .visage-icon-domino {
 
 .visage-card {
     background: var(--visage-bg-panel);
-    border: 2px solid var(--visage-border-focus);
+    border: 2px solid var(--visage-border-strong);
     border-radius: var(--visage-radius-medium);
     overflow: visible;
     display: flex;
@@ -4327,14 +4338,14 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .tag:hover {
-    background: var(--visage-accent-main);
-    color: var(--visage-text-inverse);
-    border-color: var(--visage-accent-main);
+    background: var(--visage-fill-accent-hover);
+    color: var(--visage-text-on-accent);
+    border-color: var(--visage-fill-accent-edge);
 }
 
 .visage .tag.active {
-    background: var(--visage-accent-main);
-    color: var(--visage-text-inverse);
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
     font-weight: bold;
     box-shadow: 0 0 5px var(--visage-accent-main);
 }
@@ -4483,7 +4494,7 @@ li.context-item .visage-icon-domino {
 
     min-width: 10rem;
     background: var(--visage-bg-hover);
-    border: 1px solid var(--visage-accent-main);
+    border: 1px solid var(--visage-border-strong);
     border-radius: var(--visage-radius-medium);
     box-shadow: var(--visage-shadow-window);
     backdrop-filter: blur(10px);
@@ -4525,15 +4536,15 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .visage-popover-menu button:hover {
-    background: var(--visage-accent-main);
-    color: var(--visage-text-inverse);
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
     box-shadow: none;
 }
 
 .visage .visage-popover-menu hr {
     width: 100%;
     height: 1px;
-    background: var(--visage-border-focus);
+    background: var(--visage-border-main);
     border: none;
     margin: var(--visage-size-2) 0;
 }
@@ -4599,7 +4610,7 @@ button.visage-tool-icon {
 }
 
 .visage.visage-chat-card {
-    border: 1px solid var(--visage-border-focus);
+    border: 1px solid var(--visage-border-strong);
     border-radius: var(--visage-radius-medium);
     background: var(--visage-bg-base);
     box-shadow: var(--visage-shadow-window);
@@ -4773,7 +4784,7 @@ button.visage-tool-icon {
     justify-content: space-between;
     align-items: center;
     background: var(--visage-bg-panel);
-    border: 1px solid var(--visage-border-focus);
+    border: 1px solid var(--visage-border-strong);
     border-radius: var(--visage-radius-small);
     padding: var(--visage-size-4) var(--visage-size-8);
     cursor: pointer;
@@ -4937,8 +4948,8 @@ button.visage-tool-icon {
 
 .visage-timeline-track {
     display: flex;
-    border-block-end: 1px solid var(--visage-border-focus);
-    border-block-start: 1px solid var(--visage-border-focus);
+    border-block-end: 1px solid var(--visage-border-main);
+    border-block-start: 1px solid var(--visage-border-main);
     min-height: 40px; /* Minimum 1 swimlane */
 }
 
@@ -4946,7 +4957,7 @@ button.visage-tool-icon {
     width: 40px;
     flex-shrink: 0;
     background: var(--visage-bg-panel);
-    border-inline-end: 1px solid var(--visage-border-focus);
+    border-inline-end: 1px solid var(--visage-border-main);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -4990,7 +5001,7 @@ button.visage-tool-icon {
     transform: translateX(calc(-50% * var(--visage-dir-flip)));
     transition: top 0.2s ease;
     z-index: 10;
-    background: var(--visage-accent-main);
+    background: var(--visage-fill-accent);
     border: 1px solid var(--visage-border-main);
 }
 .visage-timeline-block::before {
