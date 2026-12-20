@@ -4243,6 +4243,7 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .visage-rail-categories .visage-popover-menu {
+    z-index: 210; /* Above the cards' sticky section headers */
     top: 0;
     inset-inline-start: calc(100% + var(--visage-size-6));
     inset-inline-end: auto;
@@ -4595,7 +4596,9 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .visage-vcard-glyph.automation.on {
-    color: var(--visage-color-success);
+    border-color: var(--visage-fill-positive);
+    background: var(--visage-fill-positive);
+    color: var(--visage-text-inverse);
 }
 
 .visage .visage-vcard-glyph.automation:hover {
