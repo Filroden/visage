@@ -10,7 +10,7 @@
 <div class="visage-vcard visage-card is-card mode-{{this.mode}} {{#if this.isDefault}}is-default{{/if}}" data-id="{{this.id}}">
 {{/if}}
 
-    {{!-- Art: the stacked edge marks a wildcard image, the plate a token name --}}
+    {{!-- Art: the stacked edge marks a wildcard image, the plate a token name, the power glyph automation (click to switch it on or off) --}}
     <div class="visage-vcard-art"
          data-tooltip-html="{{this.card.tooltip}}"
          data-tooltip-class="visage-tooltip"
@@ -33,28 +33,25 @@
                 forceFlipX=this.forceFlipX
                 forceFlipY=this.forceFlipY
             }}
-            {{#if this.card.wildcard}}
-            <span class="visage-vcard-wildmark" aria-hidden="true"><i class="visage-icon wildcard"></i></span>
-            {{/if}}
             {{#if this.card.plate}}
             <span class="visage-vcard-plate">{{this.card.plate}}</span>
+            {{/if}}
+            {{#if this.automation.conditions.length}}
+            <span class="visage-vcard-glyph automation {{#if this.automation.enabled}}on{{/if}}"
+                  data-action="toggleAutomation"
+                  role="button"
+                  data-tooltip="{{this.meta.automationSummary}} {{localize 'VISAGE.Automation.Text.ClickToToggle'}}">
+                <i class="visage-icon power"></i>
+            </span>
             {{/if}}
         </div>
     </div>
 
-    {{!-- Glyphs: a missing module, automation (click to switch it on or off) and more changes --}}
+    {{!-- Glyphs: a missing module and more changes (automation sits on the art, bottom end corner) --}}
     <div class="visage-vcard-glyphs">
         {{#if this.meta.hasMissingDependencies}}
         <span class="visage-vcard-glyph warning" data-tooltip="{{this.meta.missingDependencyTooltip}}">
             <i class="visage-icon warning"></i>
-        </span>
-        {{/if}}
-        {{#if this.automation.conditions.length}}
-        <span class="visage-vcard-glyph automation {{#if this.automation.enabled}}on{{/if}}"
-              data-action="toggleAutomation"
-              role="button"
-              data-tooltip="{{this.meta.automationSummary}} {{localize 'VISAGE.Automation.Text.ClickToToggle'}}">
-            <i class="visage-icon power"></i>
         </span>
         {{/if}}
         {{#if this.card.more}}

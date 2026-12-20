@@ -3762,9 +3762,16 @@ li.context-item .visage-icon-domino {
         calc(8px * var(--visage-dir-flip)) -8px 0 -2px var(--visage-border-main);
 }
 
+/* The preview stays square at any card width, so a dynamic ring stays a circle */
 .visage .visage-vcard-stage .visage-vcard-preview {
     position: absolute;
-    inset: 0;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: auto;
+    height: 100%;
+    aspect-ratio: 1 / 1;
+    transform: translateX(-50%);
 }
 
 .visage .visage-vcard-stage * {
@@ -3795,26 +3802,16 @@ li.context-item .visage-icon-domino {
     text-overflow: ellipsis;
 }
 
-.visage .visage-vcard-stage.is-wildcard .visage-vcard-plate {
+.visage .visage-vcard-stage:has(.visage-vcard-glyph.automation) .visage-vcard-plate {
     max-width: calc(100% - var(--visage-size-32));
 }
 
-.visage .visage-vcard-wildmark {
+/* Automation: bottom end corner of the art */
+.visage .visage-vcard-stage .visage-vcard-glyph.automation {
     position: absolute;
-    z-index: 20;
+    z-index: 30;
     inset-inline-end: var(--visage-size-4);
     bottom: var(--visage-size-4);
-    display: flex;
-    padding: var(--visage-size-2);
-    border-radius: var(--visage-radius-small);
-    background: var(--visage-stage-scrim);
-    color: var(--visage-stage-text);
-}
-
-.visage .visage-vcard-wildmark .visage-icon {
-    width: var(--visage-size-12);
-    height: var(--visage-size-12);
-    min-width: var(--visage-size-12);
 }
 
 /* Glyphs: top start corner of the art */
