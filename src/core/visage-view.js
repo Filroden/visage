@@ -238,7 +238,7 @@ export class VisageView {
             const doc = scene.tokens.get(id);
             const next = doc ? this._overrideFor(doc, this._viewers) : null;
             const current = this._overrides.get(id) ?? null;
-            if (foundry.utils.objectsEqual(next ?? {}, current ?? {})) continue;
+            if (foundry.utils.equals(next ?? {}, current ?? {})) continue;
 
             if (next) this._overrides.set(id, next);
             else this._overrides.delete(id);
