@@ -1,34 +1,44 @@
 <div class="visage-directory-container">
-    
-    {{!-- SIDEBAR --}}
+
+    {{!-- The sidebar and the cards: their width is what the layout's container queries measure,
+          so opening the token manager can turn the sidebar into an icon rail --}}
+    <div class="visage-library-body">
+
+    {{!-- SIDEBAR (an icon rail when narrow) --}}
     <aside class="visage-sidebar">
         <div class="visage-mode-switcher">
-            <button type="button" class="visage-btn-first{{#unless isBin}} active{{/unless}}" data-action="toggleBin" data-mode="library">
-                <i class="visage-icon library"></i> {{localize "VISAGE.Directory.Mode.Library"}}
+            <button type="button" class="visage-btn-first{{#unless isBin}} active{{/unless}}" data-action="toggleBin" data-mode="library"
+                    data-tooltip="{{localize 'VISAGE.Directory.Mode.Library'}}" aria-label="{{localize 'VISAGE.Directory.Mode.Library'}}">
+                <i class="visage-icon library"></i> <span class="visage-sidebar-label">{{localize "VISAGE.Directory.Mode.Library"}}</span>
             </button>
-            <button type="button" class="visage-btn-second{{#if isBin}} active{{/if}}" data-action="toggleBin" data-mode="bin">
-                <i class="visage-icon delete"></i> {{localize "VISAGE.Directory.Mode.Bin"}}
+            <button type="button" class="visage-btn-second{{#if isBin}} active{{/if}}" data-action="toggleBin" data-mode="bin"
+                    data-tooltip="{{localize 'VISAGE.Directory.Mode.Bin'}}" aria-label="{{localize 'VISAGE.Directory.Mode.Bin'}}">
+                <i class="visage-icon delete"></i> <span class="visage-sidebar-label">{{localize "VISAGE.Directory.Mode.Bin"}}</span>
             </button>
-        </div>
-
-        <div class="search-bar">
-            <i class="visage-icon search"></i>
-            <input type="text" value="{{filters.search}}" placeholder="{{localize 'VISAGE.Directory.SearchPlaceholder'}}">
-            {{#if filters.search}}
-            <a data-action="clearSearch"><i class="visage-icon close"></i></a>
-            {{/if}}
         </div>
 
         {{#unless isBin}}
-        <button class="visage-create-btn" data-action="create">
-            <i class="visage-icon add"></i> 
-            {{#if isLocal}}
-                {{localize "VISAGE.Directory.CreateNew.Local"}}
-            {{else}}
-                {{localize "VISAGE.Directory.CreateNew.Global"}}
-            {{/if}}
+        <button type="button" class="visage-create-btn" data-action="create"
+                data-tooltip="{{#if isLocal}}{{localize 'VISAGE.Directory.CreateNew.Local'}}{{else}}{{localize 'VISAGE.Directory.CreateNew.Global'}}{{/if}}"
+                aria-label="{{#if isLocal}}{{localize 'VISAGE.Directory.CreateNew.Local'}}{{else}}{{localize 'VISAGE.Directory.CreateNew.Global'}}{{/if}}">
+            <i class="visage-icon add"></i>
+            <span class="visage-sidebar-label">{{#if isLocal}}{{localize "VISAGE.Directory.CreateNew.Local"}}{{else}}{{localize "VISAGE.Directory.CreateNew.Global"}}{{/if}}</span>
         </button>
         {{/unless}}
+
+        {{!-- Categories as a menu, on the rail only --}}
+        <div class="visage-popover-menu-container visage-rail-categories">
+            <button type="button" class="visage-rail-btn {{#if filters.category}}active{{/if}}" data-action="toggleMenu"
+                    data-tooltip="{{localize 'VISAGE.Directory.Categories'}}" aria-label="{{localize 'VISAGE.Directory.Categories'}}" aria-haspopup="menu">
+                <i class="visage-icon tag"></i>
+            </button>
+            <div class="visage-popover-menu" role="menu">
+                <button type="button" class="{{#unless filters.category}}active{{/unless}}" data-action="selectCategory" data-category="" role="menuitem">{{localize "VISAGE.Directory.AllVisages"}}</button>
+                {{#each categories}}
+                <button type="button" class="{{#if this.active}}active{{/if}}" data-action="selectCategory" data-category="{{this.label}}" role="menuitem">{{this.label}}</button>
+                {{/each}}
+            </div>
+        </div>
 
         <nav class="category-list">
             <h3 class="sidebar-header">{{localize "VISAGE.Directory.Categories"}}</h3>
@@ -45,11 +55,11 @@
         </nav>
 
         <div class="visage-sidebar-actions">
-            <button type="button" data-action="export" class="visage-action-btn" data-tooltip="VISAGE.Actions.Export">
-                <i class="visage-icon save"></i> {{localize "VISAGE.Actions.Export"}}
+            <button type="button" data-action="export" class="visage-action-btn" data-tooltip="{{localize 'VISAGE.Actions.Export'}}" aria-label="{{localize 'VISAGE.Actions.Export'}}">
+                <i class="visage-icon save"></i> <span class="visage-sidebar-label">{{localize "VISAGE.Actions.Export"}}</span>
             </button>
-            <button type="button" data-action="import" class="visage-action-btn" data-tooltip="VISAGE.Actions.Import">
-                <i class="visage-icon open"></i> {{localize "VISAGE.Actions.Import"}}
+            <button type="button" data-action="import" class="visage-action-btn" data-tooltip="{{localize 'VISAGE.Actions.Import'}}" aria-label="{{localize 'VISAGE.Actions.Import'}}">
+                <i class="visage-icon open"></i> <span class="visage-sidebar-label">{{localize "VISAGE.Actions.Import"}}</span>
             </button>
         </div>
 
@@ -58,8 +68,16 @@
     {{!-- MAIN BROWSER --}}
     <main class="visage-browser">
 
-        {{!-- TAG FILTER BAR --}}
+        {{!-- FILTER BAR: search, tags and filters --}}
         <div class="visage-filter-bar">
+            <div class="search-bar">
+                <i class="visage-icon search"></i>
+                <input type="text" value="{{filters.search}}" placeholder="{{localize 'VISAGE.Directory.SearchPlaceholder'}}" aria-label="{{localize 'VISAGE.Directory.SearchPlaceholder'}}">
+                {{#if filters.search}}
+                <a data-action="clearSearch"><i class="visage-icon close"></i></a>
+                {{/if}}
+            </div>
+
             <i class="visage-icon filter filter-icon" title="{{localize 'VISAGE.Directory.Filters'}}"></i>
             <div class="filter-pills">
                 {{#each activeTags}}
@@ -173,12 +191,14 @@
                     data-tooltip="{{applyBar.tooltip}}"
                     {{#if applyBar.disabled}}disabled{{/if}}>
                 <i class="visage-icon audience"></i>
-                {{applyBar.label}}
+                <span class="visage-hud-showto-label">{{applyBar.label}}</span>
             </button>
         </footer>
         {{/if}}
 
 </main>
+
+    </div>
 
     {{!-- SLIDE-OVER TOKEN MANAGER --}}
     {{#unless isLocal}}

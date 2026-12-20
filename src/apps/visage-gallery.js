@@ -457,7 +457,7 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
         }
 
         // 1. Sidebar Search Debounce
-        const sidebarSearchInput = this.element.querySelector(".visage-sidebar .search-bar input");
+        const sidebarSearchInput = this.element.querySelector(".visage-filter-bar .search-bar input");
         if (sidebarSearchInput) {
             sidebarSearchInput.addEventListener(
                 "input",
@@ -467,7 +467,7 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
                     // Wait until the DOM update finishes
                     await this.render();
 
-                    const input = this.element.querySelector(".visage-sidebar .search-bar input");
+                    const input = this.element.querySelector(".visage-filter-bar .search-bar input");
                     if (input) {
                         input.focus();
                         const len = input.value.length;

@@ -1145,8 +1145,14 @@ li.context-item .visage-icon-domino {
 
 .visage .visage-hud-showto {
     max-width: 60%;
+    min-width: 0;
+}
+
+.visage .visage-hud-showto-label {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .visage .visage-hud-showto.is-set {
@@ -1566,7 +1572,7 @@ li.context-item .visage-icon-domino {
     margin: 0;
 }
 
-.visage-sidebar .search-bar .visage-icon.search {
+.visage-filter-bar .search-bar .visage-icon.search {
     position: absolute;
     width: var(--visage-size-20);
     height: var(--visage-size-20);
@@ -3912,11 +3918,15 @@ li.context-item .visage-icon-domino {
    7. APPLICATION: VISAGE GALLERY (Unified)
    ========================================================================== */
 
-/* Class selector & Minimum Dimensions */
+/* Minimum size: the icon rail and one column of cards, plus the token manager when it's open */
 .visage.visage-gallery {
-    min-width: 58rem !important;
+    min-width: 19rem !important;
     min-height: 32rem !important;
     width: 78rem;
+}
+
+.visage.visage-gallery:has(.visage-token-panel.open) {
+    min-width: 36rem !important;
 }
 
 .visage-directory-container {
@@ -3926,8 +3936,16 @@ li.context-item .visage-icon-domino {
     height: 100%;
     width: 100%;
     overflow: hidden;
-    min-width: 58rem;
     min-height: 30rem;
+}
+
+/* The sidebar and the cards. The layout's container queries measure this, so opening the token
+   manager narrows it too */
+.visage-library-body {
+    flex: 1;
+    min-width: 17rem;
+    display: flex;
+    container: visage-library / inline-size;
 }
 
 .visage-sidebar {
@@ -4016,12 +4034,15 @@ li.context-item .visage-icon-domino {
     border: none;
 }
 
-:is(.visage-sidebar, .visage-token-panel) .search-bar {
+:is(.visage-filter-bar, .visage-token-panel) .search-bar {
     position: relative;
     display: flex;
 }
-:is(.visage-sidebar, .visage-token-panel) .search-bar input {
+:is(.visage-filter-bar, .visage-token-panel) .search-bar input {
     box-sizing: border-box;
+    padding-block: 0;
+    min-height: var(--visage-size-32);
+    font-size: var(--visage-size-14);
     padding-inline-start: var(--visage-size-32);
     padding-inline-end: var(--visage-size-32);
     background: var(--visage-bg-base);
@@ -4030,7 +4051,7 @@ li.context-item .visage-icon-domino {
     color: var(--visage-text-primary);
     width: 100%;
 }
-:is(.visage-sidebar, .visage-token-panel) .search-bar i {
+:is(.visage-filter-bar, .visage-token-panel) .search-bar i {
     position: absolute;
     top: 50%;
     transform: translateY(-50%);
@@ -4038,7 +4059,7 @@ li.context-item .visage-icon-domino {
     z-index: 2;
     transition: color 0.2s;
 }
-:is(.visage-sidebar, .visage-token-panel) .search-bar > i.search {
+:is(.visage-filter-bar, .visage-token-panel) .search-bar > i.search {
     position: absolute;
     top: 50%;
     inset-inline-start: var(--visage-size-8);
@@ -4049,7 +4070,7 @@ li.context-item .visage-icon-domino {
     transition: color 0.2s;
     margin: 0;
 }
-.visage-sidebar .search-bar a[data-action="clearSearch"],
+.visage-filter-bar .search-bar a[data-action="clearSearch"],
 .visage-token-panel .search-bar a[data-action="clearTokenSearch"] {
     position: absolute;
     top: 50%;
@@ -4063,11 +4084,11 @@ li.context-item .visage-icon-domino {
     color: var(--visage-text-muted);
     transition: color 0.2s;
 }
-.visage-sidebar .search-bar a[data-action="clearSearch"]:hover,
+.visage-filter-bar .search-bar a[data-action="clearSearch"]:hover,
 .visage-token-panel .search-bar a[data-action="clearTokenSearch"]:hover {
     color: var(--visage-text-primary);
 }
-.visage-sidebar .search-bar a[data-action="clearSearch"] i,
+.visage-filter-bar .search-bar a[data-action="clearSearch"] i,
 .visage-token-panel .search-bar a[data-action="clearTokenSearch"] i {
     margin: 0;
     margin-inline-end: var(--visage-size-16);
@@ -4144,6 +4165,136 @@ li.context-item .visage-icon-domino {
     gap: var(--visage-size-8);
     padding-block-start: var(--visage-size-16);
     border-block-start: 1px solid var(--visage-border-main);
+}
+
+/* The library's own buttons, set in full so Foundry's button defaults don't decide them */
+.visage .visage-sidebar button,
+.visage .visage-token-panel-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--visage-size-6);
+    min-height: var(--visage-size-32);
+    padding: 0 var(--visage-size-10);
+    font-size: var(--visage-size-14);
+    line-height: var(--visage-line-height-heading);
+}
+
+.visage .visage-mode-switcher button {
+    padding: var(--visage-size-8) var(--visage-size-4);
+    white-space: nowrap;
+}
+
+.visage .visage-sidebar .visage-popover-menu button {
+    justify-content: flex-start;
+    min-height: var(--visage-size-24);
+}
+
+.visage .visage-token-panel-btn {
+    border: 1px solid var(--visage-border-strong);
+    border-radius: var(--visage-radius-small);
+    background: transparent;
+    color: var(--visage-text-secondary);
+    white-space: nowrap;
+}
+
+.visage .visage-token-panel-btn.active,
+.visage .visage-token-panel-btn.active:not(:disabled):hover {
+    background: var(--visage-bg-highlight);
+    color: var(--visage-text-primary);
+}
+
+.visage .category-list li {
+    margin: 0;
+}
+
+/* The search box leads the filter bar */
+.visage-filter-bar .search-bar {
+    flex: 1 1 12rem;
+    min-width: 9rem;
+    max-width: 18rem;
+}
+
+/* --- The icon rail: the sidebar when the cards would have fewer than two columns beside it --- */
+
+.visage-rail-categories {
+    display: none;
+    position: relative;
+}
+
+.visage .visage-rail-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: var(--visage-size-32);
+    padding: 0;
+    border: 1px solid var(--visage-border-strong);
+    border-radius: var(--visage-radius-small);
+    background: transparent;
+    color: var(--visage-text-secondary);
+}
+
+.visage .visage-rail-btn.active,
+.visage .visage-rail-btn.active:not(:disabled):hover {
+    border-color: var(--visage-fill-accent-edge);
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
+}
+
+.visage .visage-rail-categories .visage-popover-menu {
+    top: 0;
+    inset-inline-start: calc(100% + var(--visage-size-6));
+    inset-inline-end: auto;
+    max-height: 60vh;
+    overflow-y: auto;
+}
+
+.visage .visage-rail-categories .visage-popover-menu button.active {
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
+}
+
+@container visage-library (max-width: 42rem) {
+    .visage-sidebar {
+        flex-basis: 3.5rem;
+        align-items: stretch;
+        padding: var(--visage-size-10) var(--visage-size-6);
+        gap: var(--visage-size-6);
+    }
+
+    .visage-sidebar .visage-sidebar-label,
+    .visage .category-list {
+        display: none;
+    }
+
+    .visage-rail-categories {
+        display: block;
+    }
+
+    .visage-mode-switcher {
+        flex-direction: column;
+    }
+
+    .visage .visage-sidebar .visage-mode-switcher button,
+    .visage .visage-sidebar .visage-create-btn,
+    .visage .visage-sidebar .visage-action-btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: var(--visage-size-32);
+        padding: 0;
+    }
+
+    .visage-sidebar-actions {
+        flex-direction: column;
+        gap: var(--visage-size-6);
+        padding-block-start: var(--visage-size-10);
+    }
+
+    .visage-browser-grid {
+        padding: var(--visage-size-10);
+    }
 }
 
 /* --- Filter Bar --- */
@@ -4239,6 +4390,7 @@ li.context-item .visage-icon-domino {
     color: var(--visage-text-primary);
     cursor: pointer;
     padding: var(--visage-size-4);
+    min-height: var(--visage-size-32);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -4539,11 +4691,13 @@ li.context-item .visage-icon-domino {
     justify-content: center;
     width: var(--visage-size-24);
     height: var(--visage-size-24);
+    min-height: var(--visage-size-24);
     padding: 0;
     border: 1px solid transparent;
     border-radius: var(--visage-radius-small);
     background: transparent;
     color: var(--visage-text-secondary);
+    font-size: var(--visage-size-14);
     cursor: pointer;
 }
 
@@ -4867,6 +5021,13 @@ li.context-item .visage-icon-domino {
 }
 
 .visage-token-panel .token-panel-header .icon-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--visage-size-24);
+    height: var(--visage-size-24);
+    min-height: var(--visage-size-24);
+    padding: 0;
     background: transparent;
     border: none;
     cursor: pointer;
@@ -4998,6 +5159,7 @@ li.context-item .visage-icon-domino {
 .visage .visage-popover-menu button {
     width: 100%;
     height: auto;
+    min-height: var(--visage-size-24);
     padding: var(--visage-size-4) var(--visage-size-10);
     display: flex;
     align-items: center;
