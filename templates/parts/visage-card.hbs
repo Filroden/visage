@@ -48,11 +48,16 @@
         </div>
     </div>
 
-    {{!-- Glyphs: a missing module and more changes (automation sits on the art, bottom end corner) --}}
+    {{!-- Glyphs: a missing module, a region audience and more changes (automation sits on the art, bottom end corner) --}}
     <div class="visage-vcard-glyphs">
         {{#if this.meta.hasMissingDependencies}}
         <span class="visage-vcard-glyph warning" data-tooltip="{{this.meta.missingDependencyTooltip}}">
             <i class="visage-icon warning"></i>
+        </span>
+        {{/if}}
+        {{#if this.card.region}}
+        <span class="visage-vcard-glyph region" data-tooltip="{{localize 'VISAGE.ShowTo.Region'}}">
+            <i class="visage-icon region"></i>
         </span>
         {{/if}}
         {{#if this.card.more}}

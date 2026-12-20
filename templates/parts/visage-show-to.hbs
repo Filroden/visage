@@ -1,0 +1,74 @@
+{{#if isNotice}}
+<div class="visage visage-show-to is-notice" role="status">
+    <i class="visage-icon audience"></i>
+    <span class="visage-show-to-text">{{text}}</span>
+    <button type="button" class="visage-show-to-close" data-show-to="close" data-focus-key="close" aria-label="{{localize 'VISAGE.ShowTo.Close'}}">
+        <i class="visage-icon close"></i>
+    </button>
+</div>
+{{else}}
+<div class="visage visage-show-to" role="dialog" aria-label="{{localize 'VISAGE.ShowTo.Title'}}">
+    <div class="visage-show-to-head">
+        <span class="visage-show-to-title">{{title}}</span>
+        <button type="button" class="visage-show-to-close" data-show-to="close" aria-label="{{localize 'VISAGE.ShowTo.Close'}}">
+            <i class="visage-icon close"></i>
+        </button>
+    </div>
+
+    <div class="visage-show-to-kinds" role="radiogroup" aria-label="{{localize 'VISAGE.ShowTo.Title'}}">
+        {{#each kinds}}
+        <button type="button" role="radio" class="{{#if this.active}}active{{/if}}"
+                data-show-to="kind" data-kind="{{this.kind}}" data-focus-key="kind-{{this.kind}}"
+                aria-checked="{{#if this.active}}true{{else}}false{{/if}}">{{this.label}}</button>
+        {{/each}}
+    </div>
+
+    {{#if isList}}
+    <button type="button" class="visage-show-to-targets" data-show-to="targets" data-focus-key="targets" {{#unless targetCount}}disabled{{/unless}}>
+        <i class="visage-icon center-focus"></i>
+        {{localize "VISAGE.ShowTo.UseTargets"}}
+        <span class="visage-show-to-count">{{targetCount}}</span>
+    </button>
+
+    <p class="visage-show-to-caption">{{localize "VISAGE.ShowTo.TokensOnScene"}}</p>
+    <div class="visage-show-to-list">
+        {{#each tokens}}
+        <label class="visage-show-to-token {{#if this.checked}}checked{{/if}}">
+            <input type="checkbox" data-token-id="{{this.id}}" data-focus-key="token-{{this.id}}" {{#if this.checked}}checked{{/if}}>
+            <span class="visage-show-to-thumb">
+                {{#if this.isVideo}}<video src="{{this.src}}" muted playsinline preload="metadata"></video>{{else}}<img src="{{this.src}}" alt="">{{/if}}
+            </span>
+            <span class="visage-show-to-name">{{this.name}}</span>
+            {{#if this.targeted}}<i class="visage-icon center-focus visage-show-to-target" data-tooltip="{{localize 'VISAGE.ShowTo.Targeted'}}"></i>{{/if}}
+            {{#if this.isBearer}}<span class="visage-show-to-badge is-bearer">{{localize "VISAGE.ShowTo.ThisToken"}}</span>{{/if}}
+            <span class="visage-show-to-badge">{{this.owner}}</span>
+        </label>
+        {{else}}
+        <p class="visage-show-to-caption">{{localize "VISAGE.ShowTo.NoTokens"}}</p>
+        {{/each}}
+    </div>
+
+    {{#if summary}}
+    <div class="visage-show-to-summary">
+        {{#if summary.shown}}
+        <span class="visage-show-to-line"><i class="visage-icon check-circle"></i><span><strong>{{localize "VISAGE.ShowTo.Shown"}}</strong> {{summary.shown}}</span></span>
+        {{/if}}
+        {{#if hasLeftOut}}
+        <span class="visage-show-to-line is-left-out"><i class="visage-icon warning"></i><span><strong>{{localize "VISAGE.ShowTo.LeftOut"}}</strong> {{summary.leftOut}}. {{localize "VISAGE.ShowTo.LeftOutNote"}}</span></span>
+        {{/if}}
+    </div>
+    {{/if}}
+    {{/if}}
+
+    {{#if isBar}}
+    <p class="visage-show-to-caption">{{localize "VISAGE.ShowTo.BarNote"}}</p>
+    {{/if}}
+
+    <div class="visage-show-to-foot">
+        <button type="button" class="visage-show-to-confirm" data-show-to="confirm" data-focus-key="confirm">
+            {{#unless isBar}}<i class="visage-icon play"></i>{{/unless}}
+            {{confirmLabel}}
+        </button>
+    </div>
+</div>
+{{/if}}

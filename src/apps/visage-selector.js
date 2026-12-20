@@ -5,6 +5,8 @@ import { VisageUtilities } from "../utils/visage-utilities.js";
 import { VisageStackController } from "./helpers/visage-stack-controller.js";
 import { MODULE_ID, DATA_NAMESPACE } from "../core/visage-constants.js";
 import { VisageStack } from "../core/visage-stack.js";
+import { VisageAudience } from "../core/visage-audience.js";
+import { VisageShowTo } from "./helpers/visage-show-to.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -45,6 +47,17 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         /** The Apply tab's search text. Kept across renders and pinning. */
         this.search = options.search ?? "";
 
+        /**
+         * The apply bar's audience: who sees each overlay applied while the HUD is open (null for
+         * everyone). Kept when pinning; forgotten when the HUD closes.
+         */
+        this.barAudience = VisageAudience.normalise(options.barAudience);
+
+        /** The Visages on the Apply tab, by key, for the right-click and the apply bar. */
+        this._visages = new Map();
+
+        this._showTo = new VisageShowTo({ getToken: () => canvas.tokens.get(this.tokenId) });
+
         this._activeHooks = [];
     }
 
@@ -63,6 +76,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             applyAutoImage: VisageSelector.prototype._onApplyAutoImage,
             toggleAutomation: VisageSelector.prototype._onToggleAutomation,
             switchTab: VisageSelector.prototype._onSwitchTab,
+            openShowTo: VisageSelector.prototype._onOpenShowTo,
         },
     };
 
@@ -81,6 +95,12 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
 
     /** With less space than this below the anchor (in pixels), the Selector grows upwards instead. */
     static MIN_SPACE_BELOW = 500;
+
+    /** Space kept between the floating Selector and the edge of the screen it grows towards, in pixels. */
+    static SCREEN_MARGIN = 16;
+
+    /** The floating Selector is never made shorter than this to fit the screen, in pixels. */
+    static MIN_HEIGHT = 240;
 
     /** Where the Selector opens when given no position or anchor: this fraction of the viewport's height from the top. */
     static DEFAULT_TOP_RATIO = 0.1;
@@ -474,9 +494,21 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             }
         }
 
+        this._visages = new Map([...identities, ...overlays].filter((v) => !v.isEnforced).map((v) => [v.key, v]));
+
+        const mayChoose = VisageSelector._mayChooseAudience();
+        const applyBar = {
+            show: overlays.length > 0,
+            label: VisageShowTo.label(this.barAudience),
+            isSet: this.barAudience !== null,
+            disabled: !mayChoose,
+            tooltip: mayChoose ? game.i18n.localize("VISAGE.ShowTo.BarTooltip") : game.i18n.localize("VISAGE.ShowTo.PlayersOff"),
+        };
+
         return {
             identities,
             overlays,
+            applyBar,
             stack: { overlays: overlayRows, identity: identityRow, ownLook },
             stackCount: overlayRows.length + (identityRow ? 1 : 0),
             tokenName,
@@ -548,6 +580,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             if (!root) return;
 
             if (root.contains(ev.target)) return;
+            if (ev.target instanceof Element && ev.target.closest(".visage-show-to")) return;
 
             // A click on a button that toggles the Selector is left to that button's click handler.
             // Closing here on pointerdown would let the click open it again.
@@ -561,8 +594,10 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         };
         document.addEventListener("pointerdown", this._onDocPointerDown, true);
 
-        // Enter or Space on a tile (the element itself stays across renders, so this is bound once)
+        // Enter or Space on a tile, and right-click on a tile (the element itself stays across
+        // renders, so these are bound once)
         this._bindTileKeys();
+        this.element.addEventListener("contextmenu", (event) => this._onTileContextMenu(event));
 
         // 2. Bind the Token Update Hook using the Registry
         if (this._activeHooks.length === 0) {
@@ -608,6 +643,13 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
                 el.style.bottom = `${this.uiPosition.bottom}px`;
             } else if (this.uiPosition.top !== undefined) {
                 el.style.top = `${this.uiPosition.top}px`;
+            }
+
+            // The HUD grows away from its anchor, so it may only use the space left on that side
+            const edge = this.uiPosition.bottom ?? this.uiPosition.top;
+            if (Number.isFinite(edge)) {
+                const space = Math.max(VisageSelector.MIN_HEIGHT, window.innerHeight - edge - VisageSelector.SCREEN_MARGIN);
+                el.style.setProperty("--visage-hud-space", `${Math.round(space)}px`);
             }
         }
 
@@ -685,6 +727,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
     _onSwitchTab(_event, target) {
         const tab = target.dataset.tab === "stack" ? "stack" : "apply";
         this.tab = tab;
+        this._showTo.close();
         for (const button of this.element.querySelectorAll(".visage-hud-tab")) {
             const selected = button.dataset.tab === tab;
             button.classList.toggle("active", selected);
@@ -729,6 +772,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             showPublic: this.showPublic,
             tab: this.tab,
             search: this.search,
+            barAudience: this.barAudience,
             toggleSelector: this.toggleSelector,
             isWindowMode: isBecomingWindow,
             uiPosition: {
@@ -773,9 +817,26 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
 
     async _onSelectVisage(event, target) {
         const formKey = target.dataset.formKey;
+        if (!formKey) return;
 
+        // The apply bar's audience goes to overlays only, and not to a Visage with its own region rule
+        const visage = this._visages.get(formKey);
+        const options = {};
+        if (this.barAudience && visage?.mode === "overlay" && !VisageSelector._regionRule(visage)) options.audience = this.barAudience;
+
+        await this._applyVisage(formKey, options);
+    }
+
+    /**
+     * Applies a Visage (or, for the Default Visage, removes the identity), then closes a
+     * floating Selector or re-renders a pinned one.
+     * @param {string} formKey
+     * @param {Object} [options] - Passed to Visage.apply.
+     * @private
+     */
+    async _applyVisage(formKey, options = {}) {
         // Block rapid double-clicks and intermediate database hooks
-        if (!formKey || this._isTransitioning) return;
+        if (this._isTransitioning) return;
 
         this._isTransitioning = true;
 
@@ -788,7 +849,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
                     if (success === false && !game.user.isGM) return;
                 }
             } else {
-                const success = await Visage.apply(this.tokenId, formKey);
+                const success = await Visage.apply(this.tokenId, formKey, options);
                 if (success === false && !game.user.isGM) return;
             }
 
@@ -802,6 +863,96 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         } finally {
             this._isTransitioning = false;
         }
+    }
+
+    /** Opens (or closes) Show to for the apply bar's audience. */
+    _onOpenShowTo(_event, target) {
+        if (this._showTo.isOpen && this._showTo.state?.mode === "bar") {
+            this._showTo.close();
+            return;
+        }
+        this._showTo.open({
+            anchor: target,
+            mode: "bar",
+            audience: this.barAudience,
+            title: game.i18n.localize("VISAGE.ShowTo.BarTitle"),
+            themeClass: "visage-theme-local",
+            onConfirm: (audience) => {
+                this.barAudience = audience;
+                this.render();
+            },
+        });
+    }
+
+    /**
+     * A right-click on a tile opens Show to for that Visage, with its own Apply. A Visage that
+     * can't have an audience gets a short notice saying why instead.
+     * @param {MouseEvent} event
+     * @private
+     */
+    _onTileContextMenu(event) {
+        const tile = event.target.closest?.(".visage-hud-panel[data-panel='apply'] .visage-tile[data-form-key]");
+        if (!tile) return;
+        event.preventDefault();
+
+        const key = tile.dataset.formKey;
+        const visage = this._visages.get(key);
+        if (!visage) return;
+
+        const themeClass = visage.themeClass ?? "visage-theme-local";
+        const notice = (text) => this._showTo.notice({ anchor: tile, text, themeClass });
+        const region = VisageSelector._regionRule(visage);
+
+        if (visage.mode !== "overlay") return notice(game.i18n.localize("VISAGE.ShowTo.IdentityNotice"));
+        if (region) return notice(VisageSelector._regionText(region));
+        if (!VisageSelector._mayChooseAudience()) return notice(game.i18n.localize("VISAGE.ShowTo.PlayersOff"));
+        if (!VisageAudience.canShow(visage.changes)) return notice(VisageSelector._nothingToShowText(visage.changes));
+
+        const token = canvas.tokens.get(this.tokenId);
+        const applied = token ? VisageStack.read(token).find((layer) => layer.id === key) : null;
+        const audience = applied ? VisageAudience.normalise(applied.audience) : this.barAudience;
+
+        this._showTo.open({
+            anchor: tile,
+            mode: "tile",
+            audience,
+            title: visage.label,
+            themeClass,
+            changes: visage.changes,
+            onConfirm: (chosen) => this._applyVisage(key, { audience: chosen }),
+        });
+    }
+
+    /**
+     * Whether this user may choose who sees an overlay: a GM always may, a player unless the GM
+     * has turned audiences off for players.
+     * @returns {boolean}
+     * @private
+     */
+    static _mayChooseAudience() {
+        return game.user.isGM || game.settings.get(MODULE_ID, "playerAudiences");
+    }
+
+    /**
+     * A Visage's own region rule, or null.
+     * @param {Object} visage
+     * @returns {{kind: string, region: string|null}|null}
+     * @private
+     */
+    static _regionRule(visage) {
+        const rule = VisageAudience.normalise(visage?.audience);
+        return rule?.kind === VisageAudience.KINDS.REGION ? rule : null;
+    }
+
+    /** The notice for a Visage with a region rule. @private */
+    static _regionText(rule) {
+        return rule.region ? game.i18n.format("VISAGE.ShowTo.RegionNamed", { region: rule.region }) : game.i18n.localize("VISAGE.ShowTo.RegionAny");
+    }
+
+    /** The notice for a Visage with nothing an audience can be shown. @private */
+    static _nothingToShowText(changes) {
+        const { leftOut } = VisageShowTo.summary(changes);
+        return leftOut ? game.i18n.format("VISAGE.ShowTo.NothingToShow", { list: leftOut }) : game.i18n.localize("VISAGE.ShowTo.NothingAtAll");
     }
 
     _onOpenConfig(_event, _target) {
@@ -837,6 +988,8 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 
     async close(options) {
+        this._showTo.close();
+
         // 1. Remove Document Event Listener
         if (this._onDocPointerDown) {
             document.removeEventListener("pointerdown", this._onDocPointerDown, true);

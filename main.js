@@ -163,6 +163,7 @@ Hooks.once("init", () => {
             "modules/visage/templates/parts/visage-editor-triggers.hbs",
             "modules/visage/templates/parts/visage-active-stack.hbs",
             "modules/visage/templates/parts/visage-hud-stack.hbs",
+            "modules/visage/templates/parts/visage-show-to.hbs",
             "modules/visage/templates/parts/visage-local-grid.hbs",
             "modules/visage/templates/parts/visage-token-list-item.hbs",
             "modules/visage/templates/parts/visage-range.hbs",

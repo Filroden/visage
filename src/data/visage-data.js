@@ -992,6 +992,7 @@ export class VisageData {
             return {
                 plate: "",
                 wildcard: false,
+                region: false,
                 more: false,
                 tooltip: this._cardTooltip(data, [{ value: foundry.utils.escapeHTML(game.i18n.localize("VISAGE.Card.DefaultNote")) }]),
             };
@@ -1001,6 +1002,7 @@ export class VisageData {
         return {
             plate: data.changes?.name || "",
             wildcard: parts.isWildcard,
+            region: VisageAudience.normalise(data.audience)?.kind === VisageAudience.KINDS.REGION,
             more: rows.some((row) => row.more),
             tooltip: this._cardTooltip(data, rows),
         };
@@ -1090,6 +1092,12 @@ export class VisageData {
                 return `${e.label || t("VISAGE.Editor.Tabs.Effects")} (${t(kind)})`;
             });
             rows.push({ icon: "wand-stars", label: t("VISAGE.Editor.Tabs.Effects"), value: esc(list.join(", ")), more: true });
+        }
+
+        const rule = VisageAudience.normalise(data.audience);
+        if (rule?.kind === VisageAudience.KINDS.REGION) {
+            const value = rule.region ? t("VISAGE.ShowTo.RegionNamed", { region: rule.region }) : t("VISAGE.ShowTo.RegionAny");
+            rows.push({ icon: "region", label: t("VISAGE.Card.Row.Audience"), value: esc(value) });
         }
 
         if (data.automation?.conditions?.length) {
