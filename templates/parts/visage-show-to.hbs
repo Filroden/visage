@@ -40,7 +40,7 @@
             </span>
             <span class="visage-show-to-name">{{this.name}}</span>
             {{#if this.targeted}}<i class="visage-icon center-focus visage-show-to-target" data-tooltip="{{localize 'VISAGE.ShowTo.Targeted'}}"></i>{{/if}}
-            {{#if this.isBearer}}<span class="visage-show-to-badge is-bearer">{{localize "VISAGE.ShowTo.ThisToken"}}</span>{{/if}}
+            {{#if this.bearerBadge}}<span class="visage-show-to-badge is-bearer">{{this.bearerBadge}}</span>{{/if}}
             <span class="visage-show-to-badge">{{this.owner}}</span>
         </label>
         {{else}}

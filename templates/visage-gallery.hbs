@@ -163,6 +163,21 @@
         </div>
         {{/if}}
 
+        {{!-- APPLY BAR: who sees the overlays applied from the cards --}}
+        {{#if applyBar.show}}
+        <footer class="visage-hud-footer visage-hud-applybar">
+            <span class="visage-hud-applybar-label">{{localize "VISAGE.ShowTo.BarLabel"}}</span>
+            <button type="button" class="visage-hud-btn visage-hud-showto {{#if applyBar.isSet}}is-set{{/if}}"
+                    data-action="openShowTo"
+                    aria-haspopup="dialog"
+                    data-tooltip="{{applyBar.tooltip}}"
+                    {{#if applyBar.disabled}}disabled{{/if}}>
+                <i class="visage-icon audience"></i>
+                {{applyBar.label}}
+            </button>
+        </footer>
+        {{/if}}
+
 </main>
 
     {{!-- SLIDE-OVER TOKEN MANAGER --}}

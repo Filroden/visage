@@ -831,5 +831,8 @@
     "VISAGE.HUD.Others": "{count} tokens",
     "VISAGE.HUD.LeftOutForAll": "Left out for everyone: {list}.",
     "VISAGE.HUD.SeenBySome": "Seen by some tokens",
-    "VISAGE.HUD.HiddenFromSome": "Hidden from some tokens"
+    "VISAGE.HUD.HiddenFromSome": "Hidden from some tokens",
+    "VISAGE.ShowTo.WearingIt": "Wearing it",
+    "VISAGE.ShowTo.SelectTokens": "Select the tokens to apply it to first.",
+    "VISAGE.ShowTo.LibraryBarTooltip": "Who sees the overlays you apply from this library while it is open"
 }

@@ -796,5 +796,8 @@
     "VISAGE.HUD.LeftOutForAll": "Laissé de côté pour tous : {list}.",
     "VISAGE.HUD.SeenBySome": "Vu par certains pions",
     "VISAGE.HUD.HiddenFromSome": "Caché à certains pions",
+    "VISAGE.ShowTo.WearingIt": "Le porte",
+    "VISAGE.ShowTo.SelectTokens": "Sélectionnez d'abord les pions auxquels l'appliquer.",
+    "VISAGE.ShowTo.LibraryBarTooltip": "Qui voit les superpositions appliquées depuis cette bibliothèque tant qu'elle est ouverte",
     "_comment": "Updated to v5.15.0"
 }

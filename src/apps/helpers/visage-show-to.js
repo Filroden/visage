@@ -1,9 +1,11 @@
+import { MODULE_ID } from "../../core/visage-constants.js";
 import { VisageAudience } from "../../core/visage-audience.js";
 
 /**
- * The Show to popover: who sees an overlay. Used by the Selector HUD in three ways:
- * - `bar`: the apply bar's audience, used for every overlay the user applies while the HUD is open;
- * - `tile`: one Visage, from a right-click on its tile, with its own Apply;
+ * The Show to popover: who sees an overlay. Used by the Selector HUD and the library in three ways:
+ * - `bar`: the apply bar's audience, used for every overlay the user applies while the window is
+ *   open;
+ * - `tile`: one Visage or layer, from a right-click, with its own Apply;
  * - `notice`: a short message beside a tile that can't have an audience (an identity, say).
  *
  * The popover is placed in the document body, so it isn't cut off by the HUD's edges, and is
@@ -21,11 +23,12 @@ export class VisageShowTo {
 
     /**
      * @param {Object} options
-     * @param {() => Token|null} options.getToken - The token wearing the layers.
+     * @param {() => Token[]} options.getTokens - The tokens wearing, or about to wear, the layer.
+     *   The list of tokens to choose from is their scene's.
      * @param {() => void} [options.onClose] - Called whenever the popover closes.
      */
-    constructor({ getToken, onClose } = {}) {
-        this.getToken = getToken;
+    constructor({ getTokens, onClose } = {}) {
+        this.getTokens = getTokens;
         this.onClose = onClose;
         this.element = null;
         this.state = null;
@@ -140,6 +143,51 @@ export class VisageShowTo {
         const { shown, leftOut } = VisageAudience.split(changes);
         const names = (groups) => groups.map((group) => game.i18n.localize(`VISAGE.Audience.Group.${group}`)).join(", ");
         return { shown: names(shown), leftOut: names(leftOut) };
+    }
+
+    /**
+     * Whether this user may choose who sees an overlay: a GM always may, a player unless the GM
+     * has turned audiences off for players.
+     * @returns {boolean}
+     */
+    static mayChoose() {
+        return game.user.isGM || game.settings.get(MODULE_ID, "playerAudiences");
+    }
+
+    /**
+     * A Visage's own region rule, or null.
+     * @param {Object} visage - A Visage (or its presentation context).
+     * @returns {{kind: string, region: string|null}|null}
+     */
+    static regionRule(visage) {
+        const rule = VisageAudience.normalise(visage?.audience);
+        return rule?.kind === VisageAudience.KINDS.REGION ? rule : null;
+    }
+
+    /**
+     * Why Show to can't open for a Visage or layer, as a notice, or null when it can.
+     * @param {Object} subject
+     * @param {string} subject.mode - "identity" or "overlay".
+     * @param {Object} [subject.audience] - Its own rule, or the layer's audience.
+     * @param {Object} subject.changes
+     * @param {boolean} [subject.isIdentity] - A layer that is the token's identity.
+     * @returns {string|null}
+     */
+    static refusal({ mode, audience, changes, isIdentity = false }) {
+        if (isIdentity || mode !== "overlay") return game.i18n.localize("VISAGE.ShowTo.IdentityNotice");
+        const region = VisageShowTo.regionRule({ audience });
+        if (region) return VisageShowTo.regionText(region);
+        if (!VisageShowTo.mayChoose()) return game.i18n.localize("VISAGE.ShowTo.PlayersOff");
+        if (!VisageAudience.canShow(changes)) {
+            const { leftOut } = VisageShowTo.summary(changes);
+            return leftOut ? game.i18n.format("VISAGE.ShowTo.NothingToShow", { list: leftOut }) : game.i18n.localize("VISAGE.ShowTo.NothingAtAll");
+        }
+        return null;
+    }
+
+    /** Who a region rule shows a layer to, as a sentence. */
+    static regionText(rule) {
+        return rule.region ? game.i18n.format("VISAGE.ShowTo.RegionNamed", { region: rule.region }) : game.i18n.localize("VISAGE.ShowTo.RegionAny");
     }
 
     // ----------------------------------------------------------------------
@@ -270,14 +318,17 @@ export class VisageShowTo {
      * @private
      */
     _tokens() {
-        const bearer = this.getToken();
-        if (!bearer) return [];
+        const bearers = this.getTokens().filter(Boolean);
+        if (!bearers.length) return [];
+        const scene = bearers[0].document.parent;
+        const bearerIds = new Set(bearers.map((token) => token.id));
+        const bearerBadge = game.i18n.localize(bearers.length === 1 ? "VISAGE.ShowTo.ThisToken" : "VISAGE.ShowTo.WearingIt");
         const targets = new Set(this._targetIds());
         const chosen = this.state.tokens;
         const lang = game.i18n.lang;
 
         return canvas.tokens.placeables
-            .filter((token) => token.document.parent === bearer.document.parent && (game.user.isGM || token.isVisible))
+            .filter((token) => token.document.parent === scene && (game.user.isGM || token.isVisible))
             .map((token) => {
                 const src = token.document.texture?.src ?? "";
                 return {
@@ -287,7 +338,7 @@ export class VisageShowTo {
                     isVideo: foundry.helpers.media.VideoHelper.hasVideoExtension(src),
                     checked: chosen.has(token.id),
                     targeted: targets.has(token.id),
-                    isBearer: token.id === bearer.id,
+                    bearerBadge: bearerIds.has(token.id) ? bearerBadge : null,
                     owner: VisageShowTo._ownerLabel(token.document),
                 };
             })
@@ -296,7 +347,7 @@ export class VisageShowTo {
 
     /** This user's targeted tokens on the bearer's scene. @private */
     _targetIds() {
-        const scene = this.getToken()?.document.parent;
+        const scene = this.getTokens().find(Boolean)?.document.parent;
         return [...game.user.targets].filter((token) => token.document.parent === scene).map((token) => token.id);
     }
 

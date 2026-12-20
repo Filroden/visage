@@ -56,7 +56,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         /** The Visages on the Apply tab, by key, for the right-click and the apply bar. */
         this._visages = new Map();
 
-        this._showTo = new VisageShowTo({ getToken: () => canvas.tokens.get(this.tokenId) });
+        this._showTo = new VisageShowTo({ getTokens: () => [canvas.tokens.get(this.tokenId)] });
 
         this._activeHooks = [];
     }
@@ -497,7 +497,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
 
         this._visages = new Map([...identities, ...overlays].filter((v) => !v.isEnforced).map((v) => [v.key, v]));
 
-        const mayChoose = VisageSelector._mayChooseAudience();
+        const mayChoose = VisageShowTo.mayChoose();
         const applyBar = {
             show: overlays.length > 0,
             label: VisageShowTo.label(this.barAudience),
@@ -575,7 +575,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         const { KINDS } = VisageAudience;
 
         if (audience.kind === KINDS.REGION) {
-            return { text: game.i18n.localize("VISAGE.ShowTo.Region"), tooltip: VisageSelector._regionText(audience), icon: "region", isRegion: true };
+            return { text: game.i18n.localize("VISAGE.ShowTo.Region"), tooltip: VisageShowTo.regionText(audience), icon: "region", isRegion: true };
         }
 
         const isGM = game.user.isGM;
@@ -887,7 +887,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         // The apply bar's audience goes to overlays only, and not to a Visage with its own region rule
         const visage = this._visages.get(formKey);
         const options = {};
-        if (this.barAudience && visage?.mode === "overlay" && !VisageSelector._regionRule(visage)) options.audience = this.barAudience;
+        if (this.barAudience && visage?.mode === "overlay" && !VisageShowTo.regionRule(visage)) options.audience = this.barAudience;
 
         await this._applyVisage(formKey, options);
     }
@@ -972,13 +972,8 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         if (!visage) return;
 
         const themeClass = visage.themeClass ?? "visage-theme-local";
-        const notice = (text) => this._showTo.notice({ anchor: tile, text, themeClass });
-        const region = VisageSelector._regionRule(visage);
-
-        if (visage.mode !== "overlay") return notice(game.i18n.localize("VISAGE.ShowTo.IdentityNotice"));
-        if (region) return notice(VisageSelector._regionText(region));
-        if (!VisageSelector._mayChooseAudience()) return notice(game.i18n.localize("VISAGE.ShowTo.PlayersOff"));
-        if (!VisageAudience.canShow(visage.changes)) return notice(VisageSelector._nothingToShowText(visage.changes));
+        const refusal = VisageShowTo.refusal(visage);
+        if (refusal) return this._showTo.notice({ anchor: tile, text: refusal, themeClass });
 
         const token = canvas.tokens.get(this.tokenId);
         const applied = token ? VisageStack.read(token).find((layer) => layer.id === key) : null;
@@ -1014,14 +1009,10 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         if (!layer) return;
 
         const themeClass = anchor.closest(".visage-theme-global") ? "visage-theme-global" : "visage-theme-local";
-        const notice = (text) => this._showTo.notice({ anchor, text, themeClass });
         const rule = VisageAudience.normalise(layer.audience);
         const isIdentity = layer.mode === "identity" || token.document.getFlag(MODULE_ID, "identity") === layerId;
-
-        if (isIdentity) return notice(game.i18n.localize("VISAGE.ShowTo.IdentityNotice"));
-        if (rule?.kind === VisageAudience.KINDS.REGION) return notice(VisageSelector._regionText(rule));
-        if (!VisageSelector._mayChooseAudience()) return notice(game.i18n.localize("VISAGE.ShowTo.PlayersOff"));
-        if (!VisageAudience.canShow(layer.changes)) return notice(VisageSelector._nothingToShowText(layer.changes));
+        const refusal = VisageShowTo.refusal({ mode: layer.mode, audience: rule, changes: layer.changes, isIdentity });
+        if (refusal) return this._showTo.notice({ anchor, text: refusal, themeClass });
 
         this._showTo.open({
             anchor,
@@ -1032,38 +1023,6 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             changes: layer.changes,
             onConfirm: (chosen) => Visage.setAudience(token, layerId, chosen),
         });
-    }
-
-    /**
-     * Whether this user may choose who sees an overlay: a GM always may, a player unless the GM
-     * has turned audiences off for players.
-     * @returns {boolean}
-     * @private
-     */
-    static _mayChooseAudience() {
-        return game.user.isGM || game.settings.get(MODULE_ID, "playerAudiences");
-    }
-
-    /**
-     * A Visage's own region rule, or null.
-     * @param {Object} visage
-     * @returns {{kind: string, region: string|null}|null}
-     * @private
-     */
-    static _regionRule(visage) {
-        const rule = VisageAudience.normalise(visage?.audience);
-        return rule?.kind === VisageAudience.KINDS.REGION ? rule : null;
-    }
-
-    /** The notice for a Visage with a region rule. @private */
-    static _regionText(rule) {
-        return rule.region ? game.i18n.format("VISAGE.ShowTo.RegionNamed", { region: rule.region }) : game.i18n.localize("VISAGE.ShowTo.RegionAny");
-    }
-
-    /** The notice for a Visage with nothing an audience can be shown. @private */
-    static _nothingToShowText(changes) {
-        const { leftOut } = VisageShowTo.summary(changes);
-        return leftOut ? game.i18n.format("VISAGE.ShowTo.NothingToShow", { list: leftOut }) : game.i18n.localize("VISAGE.ShowTo.NothingAtAll");
     }
 
     _onOpenConfig(_event, _target) {
