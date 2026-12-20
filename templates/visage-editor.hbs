@@ -1,11 +1,12 @@
 {{!--
     VISAGE EDITOR
-    Three areas share the workstation grid: the Layers list, the preview stage and the settings
-    for the selected layer (Design view), or the automation panel and the stage (Automation view).
-    Every panel stays in the DOM in both views and is only hidden with CSS, because the editor
-    reads the whole form when it saves: a panel removed from the DOM would drop its values.
+    The workstation grid shows one of three views: the Layers list, the preview stage and the
+    settings for the selected layer (Design); the automation panel and the stage (Automation); or
+    the audience panel alone (Audience). Every panel stays in the DOM in every view and is only
+    hidden with CSS, because the editor reads the whole form when it saves: a panel removed from
+    the DOM would drop its values.
 --}}
-<div class="visage-editor-container workstation-layout {{#if isAutomationView}}mode-automation{{else}}mode-design{{/if}}">
+<div class="visage-editor-container workstation-layout mode-{{editorView}}">
 
     {{!-- 1. HEADER --}}
     <header class="visage-editor-header">
@@ -16,15 +17,20 @@
             <input type="text" id="visage-label-{{appId}}" name="label" value="{{label}}" placeholder="{{localize 'VISAGE.GlobalEditor.DefaultLabel'}}" required>
         </div>
 
-        {{!-- Design / Automation view switch --}}
+        {{!-- Design / Automation / Audience view switch. Audience can't be chosen for an identity:
+              it stays in the switch, so nothing moves when Mode changes, and its tooltip says why --}}
         <div class="header-form-group view-group">
             <span class="visage-group-label">{{localize "VISAGE.Editor.View.Label"}}</span>
-            <div class="visage-segmented" role="group" aria-label="{{localize 'VISAGE.Editor.View.Label'}}">
-                <button type="button" class="{{#unless isAutomationView}}active{{/unless}}" data-action="setEditorView" data-view="design" aria-pressed="{{#if isAutomationView}}false{{else}}true{{/if}}">
+            <div class="visage-segmented visage-view-switch" role="group" aria-label="{{localize 'VISAGE.Editor.View.Label'}}">
+                <button type="button" class="{{#if (eq editorView 'design')}}active{{/if}}" data-action="setEditorView" data-view="design" aria-pressed="{{#if (eq editorView 'design')}}true{{else}}false{{/if}}">
                     <i class="visage-icon stacks"></i> {{localize "VISAGE.Editor.View.Design"}}
                 </button>
-                <button type="button" class="{{#if isAutomationView}}active{{/if}}" data-action="setEditorView" data-view="automation" aria-pressed="{{#if isAutomationView}}true{{else}}false{{/if}}">
+                <button type="button" class="{{#if (eq editorView 'automation')}}active{{/if}}" data-action="setEditorView" data-view="automation" aria-pressed="{{#if (eq editorView 'automation')}}true{{else}}false{{/if}}">
                     <i class="visage-icon power"></i> {{localize "VISAGE.Editor.Tabs.Triggers"}}
+                </button>
+                <button type="button" class="{{#if (eq editorView 'audience')}}active{{/if}}" data-action="setEditorView" data-view="audience" aria-pressed="{{#if (eq editorView 'audience')}}true{{else}}false{{/if}}"
+                        {{#if audience.isIdentity}}aria-disabled="true" data-tooltip="{{localize 'VISAGE.ShowTo.IdentityNotice'}}"{{/if}}>
+                    <i class="visage-icon audience"></i> {{localize "VISAGE.Editor.View.Audience"}}
                 </button>
             </div>
         </div>
@@ -203,6 +209,11 @@
         {{!-- D. AUTOMATION (Automation view) --}}
         <div class="visage-automation-panel">
             {{> "modules/visage/templates/parts/visage-editor-triggers.hbs"}}
+        </div>
+
+        {{!-- E. AUDIENCE (Audience view) --}}
+        <div class="visage-audience-panel">
+            {{> "modules/visage/templates/parts/visage-editor-audience.hbs"}}
         </div>
     </div>
 

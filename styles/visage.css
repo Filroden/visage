@@ -2235,9 +2235,9 @@ li.context-item .visage-icon-domino {
 
 /* --- Workstation Layout ---
    One grid holds every panel. The Design view shows the Layers list, the stage and the settings
-   for the selected layer; the Automation view shows the automation panel and the stage. Panels
-   that are not part of the current view are hidden rather than removed, because the editor reads
-   the whole form when it previews or saves. */
+   for the selected layer; the Automation view shows the automation panel and the stage; the
+   Audience view shows the audience panel alone. Panels that are not part of the current view are
+   hidden rather than removed, because the editor reads the whole form when it previews or saves. */
 
 .visage-workstation {
     flex: 1;
@@ -2255,9 +2255,16 @@ li.context-item .visage-icon-domino {
     grid-template-areas: "automation stage";
 }
 
+.visage-editor-container.mode-audience .visage-workstation {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "audience";
+}
+
 .visage-editor-container.mode-automation .visage-layers-panel,
 .visage-editor-container.mode-automation .visage-inspector-panel,
-.visage-editor-container.mode-design .visage-automation-panel {
+.visage-editor-container.mode-design .visage-automation-panel,
+.visage-editor-container:not(.mode-audience) .visage-audience-panel,
+.visage-editor-container.mode-audience :is(.visage-layers-panel, .visage-inspector-panel, .visage-automation-panel, .visage-stage-panel) {
     display: none;
 }
 
@@ -2330,6 +2337,26 @@ li.context-item .visage-icon-domino {
     background: var(--visage-fill-accent);
     color: var(--visage-text-on-accent);
     font-weight: bold;
+}
+
+/* The Editor's View switch: as tall as the Sharing and Mode switches beside it */
+.visage .visage-view-switch button {
+    min-height: 0;
+    padding: var(--visage-size-4) var(--visage-size-8);
+}
+
+.visage .visage-view-switch .visage-icon {
+    width: var(--visage-size-14);
+    height: var(--visage-size-14);
+    min-width: var(--visage-size-14);
+}
+
+.visage .visage-view-switch button[aria-disabled="true"],
+.visage .visage-view-switch button[aria-disabled="true"]:hover {
+    background: transparent;
+    color: var(--visage-text-muted);
+    opacity: 0.55;
+    cursor: not-allowed;
 }
 
 /* --- Mode Toggle --- */
@@ -3366,6 +3393,226 @@ li.context-item .visage-icon-domino {
     min-height: 0;
     background: var(--visage-bg-base);
     border-inline-end: 1px solid var(--visage-border-main);
+}
+
+/* --- Audience view ---
+   Who sees the Visage: everyone, or the tokens inside a region attached to the token wearing it.
+   The chosen option is magenta, the colour of audience markers. */
+
+.visage .visage-audience-panel {
+    grid-area: audience;
+    display: flex;
+    min-height: 0;
+    background: var(--visage-bg-base);
+}
+
+.visage .visage-audience {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.visage .visage-audience-header {
+    display: flex;
+    align-items: center;
+    gap: var(--visage-size-8);
+    padding: var(--visage-size-10) var(--visage-size-16);
+    border-block-end: 1px solid var(--visage-border-main);
+    background: var(--visage-bg-panel);
+    color: var(--visage-accent-secondary);
+}
+
+.visage .visage-audience-heading {
+    margin: 0;
+    border: none;
+    color: var(--visage-text-primary);
+    font-size: var(--visage-size-16);
+    line-height: var(--visage-line-height-heading);
+}
+
+.visage .visage-audience-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: var(--visage-size-16);
+    padding: var(--visage-size-16);
+    overflow-y: auto;
+}
+
+.visage .visage-audience-body > * {
+    max-width: 56rem;
+}
+
+.visage .visage-audience-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    gap: var(--visage-size-10);
+}
+
+.visage.visage-editor .visage-audience-option {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: var(--visage-size-10);
+    padding: var(--visage-size-10) var(--visage-size-12);
+    border: 1px solid var(--visage-border-main);
+    border-radius: var(--visage-radius-medium);
+    background: var(--visage-bg-raised);
+    color: var(--visage-text-primary);
+    font-size: var(--visage-size-14);
+    font-weight: normal;
+    text-transform: none;
+    cursor: pointer;
+}
+
+.visage .visage-audience-option:hover {
+    background: var(--visage-bg-hover);
+}
+
+.visage .visage-audience-option.is-chosen {
+    border-color: var(--visage-border-selected);
+    background: var(--visage-bg-selected);
+}
+
+/* The card is the choice: its radio is kept for the keyboard and screen readers only */
+.visage .visage-audience-option input[type="radio"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.visage .visage-audience-option:has(input:focus-visible) {
+    outline: 2px solid var(--visage-border-focus);
+    outline-offset: 1px;
+}
+
+.visage .visage-audience-option-text {
+    display: flex;
+    flex-direction: column;
+    gap: var(--visage-size-2);
+    color: var(--visage-text-primary);
+    font-size: var(--visage-size-14);
+}
+
+.visage .visage-audience-option-text span {
+    color: var(--visage-text-secondary);
+    font-size: var(--visage-size-12);
+}
+
+.visage .visage-audience-region {
+    display: flex;
+    flex-direction: column;
+    gap: var(--visage-size-4);
+    max-width: 24rem;
+}
+
+.visage .visage-audience-region label {
+    color: var(--visage-text-secondary);
+    font-size: var(--visage-size-12);
+    font-weight: bold;
+}
+
+.visage .visage-audience-region[hidden] {
+    display: none;
+}
+
+.visage .visage-audience-region input {
+    min-height: var(--visage-size-32);
+}
+
+.visage .visage-audience-hint {
+    margin: 0;
+    color: var(--visage-text-muted);
+    font-size: var(--visage-size-12);
+}
+
+.visage .visage-audience-words,
+.visage .visage-audience-changes {
+    padding: var(--visage-size-12);
+    border: 1px solid var(--visage-border-main);
+    border-radius: var(--visage-radius-medium);
+    background: var(--visage-bg-raised);
+    color: var(--visage-text-primary);
+    font-size: var(--visage-size-13);
+}
+
+.visage .visage-audience-words {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--visage-size-10);
+}
+
+.visage .visage-audience-words > .visage-icon {
+    flex: none;
+    color: var(--visage-accent-secondary);
+}
+
+.visage .visage-audience-words-text {
+    margin: var(--visage-size-4) 0 0;
+    color: var(--visage-text-secondary);
+}
+
+.visage .visage-audience-changes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--visage-size-8);
+}
+
+.visage .visage-audience-change-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: var(--visage-size-6) var(--visage-size-24);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.visage .visage-audience-change-list li {
+    display: flex;
+    align-items: center;
+    gap: var(--visage-size-8);
+    margin: 0;
+}
+
+.visage .visage-audience-change-list li > span::first-letter {
+    text-transform: uppercase;
+}
+
+.visage .visage-audience-change-list li .visage-icon {
+    flex: none;
+    width: var(--visage-size-16);
+    height: var(--visage-size-16);
+    min-width: var(--visage-size-16);
+}
+
+.visage .visage-audience-change-list li.is-shown .visage-icon {
+    color: var(--visage-color-success);
+}
+
+.visage .visage-audience-change-list li.is-left-out,
+.visage .visage-audience-problem {
+    color: var(--visage-color-warning);
+}
+
+.visage .visage-audience-change-list li.is-empty {
+    color: var(--visage-text-muted);
+}
+
+.visage .visage-audience-problem {
+    display: flex;
+    align-items: center;
+    gap: var(--visage-size-6);
+    margin: 0;
+    font-weight: bold;
+}
+
+.visage .visage-audience-problem[hidden] {
+    display: none;
 }
 
 /* The automation rule: a header with the on/off switch and priority, the lead sentence, one card

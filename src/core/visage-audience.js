@@ -244,6 +244,14 @@ export class VisageAudience {
     }
 
     /**
+     * Every part an audience can show, and every part it leaves out, in the order split lists them.
+     * @type {{shown: string[], leftOut: string[]}}
+     */
+    static get GROUPS() {
+        return { shown: Object.keys(SHOWN), leftOut: Object.keys(LEFT_OUT) };
+    }
+
+    /**
      * Whether a Visage has anything an audience can be shown. One that doesn't can't be given
      * an audience.
      * @param {Object|null|undefined} changes

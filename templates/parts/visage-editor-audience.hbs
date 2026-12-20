@@ -1,0 +1,78 @@
+{{!--
+    AUDIENCE
+    Who sees this Visage once it's applied: everyone, or the tokens inside a region attached to the
+    token wearing it. The rule belongs to the Visage, so it applies however the Visage is applied.
+    Only overlays can have one, so the view is switched off for identities.
+
+    The heading, "In words" and the list of changes are rewritten by the editor as the form changes.
+--}}
+<section class="visage-audience" aria-label="{{localize 'VISAGE.Editor.View.Audience'}}">
+
+    <header class="visage-audience-header">
+        <i class="visage-icon audience"></i>
+        <h3 class="visage-audience-heading">{{audience.heading}}</h3>
+    </header>
+
+    <div class="visage-audience-body visage-scrollable">
+
+        {{!-- Who sees it --}}
+        <div class="visage-audience-options" role="radiogroup" aria-label="{{localize 'VISAGE.Editor.View.Audience'}}">
+            <label class="visage-audience-option {{#unless audience.isRegion}}is-chosen{{/unless}}">
+                <input type="radio" name="audienceKind" value="everyone" {{checked (not audience.isRegion)}}>
+                <span class="visage-audience-option-text">
+                    <strong>{{localize "VISAGE.Audience.Editor.Everyone"}}</strong>
+                    <span>{{localize "VISAGE.Audience.Editor.EveryoneHint"}}</span>
+                </span>
+            </label>
+            <label class="visage-audience-option {{#if audience.isRegion}}is-chosen{{/if}}">
+                <input type="radio" name="audienceKind" value="region" {{checked audience.isRegion}}>
+                <span class="visage-audience-option-text">
+                    <strong>{{localize "VISAGE.Audience.Editor.Region"}}</strong>
+                    <span>{{localize "VISAGE.Audience.Editor.RegionHint"}}</span>
+                </span>
+            </label>
+        </div>
+
+        {{!-- The region, by name; empty is any region attached to the token --}}
+        <div class="visage-audience-region" {{#unless audience.isRegion}}hidden{{/unless}}>
+            <label for="visage-audience-region-{{appId}}">{{localize "VISAGE.Audience.Editor.RegionName"}}</label>
+            <input type="text" id="visage-audience-region-{{appId}}" name="audienceRegion" value="{{audience.region}}"
+                   list="visage-audience-regions-{{appId}}" placeholder="{{localize 'VISAGE.Audience.Editor.AnyRegion'}}" autocomplete="off">
+            <datalist id="visage-audience-regions-{{appId}}">
+                {{#each audience.suggestions}}
+                <option value="{{this}}"></option>
+                {{/each}}
+            </datalist>
+            <p class="visage-audience-hint">{{localize "VISAGE.Audience.Editor.RegionNameHint"}}</p>
+        </div>
+
+        {{!-- In words --}}
+        <div class="visage-audience-words">
+            <i class="visage-icon info"></i>
+            <div>
+                <strong>{{localize "VISAGE.Audience.Editor.InWords"}}</strong>
+                <p class="visage-audience-words-text">{{audience.words}}</p>
+            </div>
+        </div>
+
+        {{!-- What an audience can change, from this Visage's own changes --}}
+        <div class="visage-audience-changes">
+            <strong>{{localize "VISAGE.Audience.Editor.CanChange"}}</strong>
+            <p class="visage-audience-hint">{{localize "VISAGE.Audience.Editor.CanChangeIntro"}}</p>
+            <ul class="visage-audience-change-list">
+                {{#each audience.rows}}
+                <li class="{{#if this.leftOut}}is-left-out{{else}}is-shown{{/if}}">
+                    <i class="visage-icon {{#if this.leftOut}}warning{{else}}check-circle{{/if}}"></i>
+                    <span>{{this.text}}</span>
+                </li>
+                {{else}}
+                <li class="is-empty">{{localize "VISAGE.Audience.Editor.NoChanges"}}</li>
+                {{/each}}
+            </ul>
+            <p class="visage-audience-problem" {{#unless audience.problem}}hidden{{/unless}}>
+                <i class="visage-icon warning"></i> <span>{{audience.problem}}</span>
+            </p>
+            <p class="visage-audience-hint">{{audience.groups}}</p>
+        </div>
+    </div>
+</section>
