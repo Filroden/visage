@@ -560,8 +560,10 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
 
     /**
      * The label under a stack row's name saying who sees the layer, and its tooltip, which also
-     * names what an audience leaves out for everyone. Null for a layer everyone sees. A player is
-     * only told the names of tokens they can see now; the rest are counted.
+     * names what an audience leaves out for everyone. Null for a layer everyone sees. A GM is
+     * told every token (any no longer on the scene are counted). A player is only told the names
+     * of tokens they can see now, and nothing about the rest, so a label can't hint at a token
+     * out of their view; when they can see none of them, it only says the layer is limited.
      * @param {Token} token - The token wearing the layer.
      * @param {Object|null} audience - The layer's audience, normalised.
      * @param {Object} changes - The layer's changes.
@@ -576,17 +578,21 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             return { text: game.i18n.localize("VISAGE.ShowTo.Region"), tooltip: VisageSelector._regionText(audience), icon: "region", isRegion: true };
         }
 
+        const isGM = game.user.isGM;
         const names = [];
         let others = 0;
         for (const id of audience.tokens) {
             const other = canvas.tokens.get(id);
-            if (other && other.document.parent === token.document.parent && (game.user.isGM || other.isVisible)) names.push(other.document.name || other.name);
-            else others++;
+            const onScene = other && other.document.parent === token.document.parent;
+            if (onScene && (isGM || other.isVisible)) names.push(other.document.name || other.name);
+            else if (isGM) others++;
         }
 
+        const isOnly = audience.kind === KINDS.ONLY;
         const describe = (list) => {
-            if (audience.kind === KINDS.ONLY) return list ? game.i18n.format("VISAGE.HUD.SeenBy", { list }) : game.i18n.localize("VISAGE.HUD.SeenByNobody");
-            return game.i18n.format("VISAGE.HUD.HiddenFrom", { list });
+            if (list) return game.i18n.format(isOnly ? "VISAGE.HUD.SeenBy" : "VISAGE.HUD.HiddenFrom", { list });
+            if (isOnly && audience.tokens.length === 0) return game.i18n.localize("VISAGE.HUD.SeenByNobody");
+            return game.i18n.localize(isOnly ? "VISAGE.HUD.SeenBySome" : "VISAGE.HUD.HiddenFromSome");
         };
         const text = describe(VisageSelector._nameList(names, others, 2));
 
@@ -599,7 +605,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
 
     /**
      * A list of token names for an audience label: up to `max` names, then a count of the rest
-     * (and of tokens this user can't see), such as "Guard 1, Guard 2 and 3 others".
+     * and of any tokens counted but not named, such as "Guard 1, Guard 2 and 3 others".
      * @param {string[]} names
      * @param {number} hidden - Tokens counted but not named.
      * @param {number} max

@@ -794,5 +794,7 @@
     "VISAGE.HUD.OneOther": "1 pion",
     "VISAGE.HUD.Others": "{count} pions",
     "VISAGE.HUD.LeftOutForAll": "Laissé de côté pour tous : {list}.",
+    "VISAGE.HUD.SeenBySome": "Vu par certains pions",
+    "VISAGE.HUD.HiddenFromSome": "Caché à certains pions",
     "_comment": "Updated to v5.15.0"
 }

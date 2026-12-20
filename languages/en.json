@@ -829,5 +829,7 @@
     "VISAGE.HUD.AndOthers": "{list} and {count} others",
     "VISAGE.HUD.OneOther": "1 token",
     "VISAGE.HUD.Others": "{count} tokens",
-    "VISAGE.HUD.LeftOutForAll": "Left out for everyone: {list}."
+    "VISAGE.HUD.LeftOutForAll": "Left out for everyone: {list}.",
+    "VISAGE.HUD.SeenBySome": "Seen by some tokens",
+    "VISAGE.HUD.HiddenFromSome": "Hidden from some tokens"
 }
