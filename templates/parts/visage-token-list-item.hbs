@@ -1,21 +1,18 @@
 <div class="visage-token-row" data-token-id="{{this.id}}">
     <span class="visage-hud-thumb"><img src="{{this.img}}" alt=""></span>
 
-    <span class="visage-token-row-text">
-        <span class="visage-token-row-name" data-tooltip="{{this.name}}">{{this.name}}</span>
-        <span class="visage-token-row-state {{#if this.hasAudience}}has-audience{{/if}}" data-tooltip="{{this.state}}">{{this.state}}</span>
+    <span class="visage-token-row-name" data-tooltip="{{this.name}}">{{this.name}}</span>
+
+    <span class="visage-token-row-tools">
+        <button type="button" class="visage-hud-row-btn" data-action="pingToken" data-token-id="{{this.id}}"
+                data-tooltip="{{localize 'VISAGE.Gallery.PingToken'}}" aria-label="{{localize 'VISAGE.Gallery.PingToken'}}">
+            <i class="visage-icon center-focus"></i>
+        </button>
+        <button type="button" class="visage-hud-row-btn" data-action="openTokenHud" data-token-id="{{this.id}}"
+                data-tooltip="{{localize 'VISAGE.Gallery.OpenHud'}}" aria-label="{{localize 'VISAGE.Gallery.OpenHud'}}">
+            <i class="visage-icon domino"></i>
+        </button>
     </span>
 
-    <button type="button" class="visage-hud-row-btn" data-action="pingToken" data-token-id="{{this.id}}"
-            data-tooltip="{{localize 'VISAGE.Gallery.PingToken'}}" aria-label="{{localize 'VISAGE.Gallery.PingToken'}}">
-        <i class="visage-icon center-focus"></i>
-    </button>
-    <button type="button" class="visage-hud-row-btn" data-action="openLocalLibrary" data-token-id="{{this.id}}"
-            data-tooltip="{{localize 'VISAGE.Directory.OpenLocalLibrary'}}" aria-label="{{localize 'VISAGE.Directory.OpenLocalLibrary'}}">
-        <i class="visage-icon library"></i>
-    </button>
-    <button type="button" class="visage-hud-row-btn" data-action="openTokenHud" data-token-id="{{this.id}}"
-            data-tooltip="{{localize 'VISAGE.Gallery.OpenHud'}}" aria-label="{{localize 'VISAGE.Gallery.OpenHud'}}">
-        <i class="visage-icon domino"></i>
-    </button>
+    <span class="visage-token-row-state {{#if this.hasAudience}}has-audience{{/if}}" data-tooltip="{{this.state}}">{{this.state}}</span>
 </div>

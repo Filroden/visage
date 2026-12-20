@@ -651,13 +651,13 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             // Closing here on pointerdown would let the click open it again.
             if (ev.target instanceof Element && ev.target.closest(this.toggleSelector)) return;
 
-            const dirApp = ev.target.closest(".visage-gallery");
-            const editorApp = ev.target.closest(".visage-editor");
-            if (dirApp || editorApp) return;
-
+            // Anywhere else (the library and the Editor included) closes the floating HUD, so a
+            // click in another window brings that window forward and only one HUD stays open
             this.close();
         };
         document.addEventListener("pointerdown", this._onDocPointerDown, true);
+
+        if (!this.isWindowMode) this._raiseAboveWindows();
 
         // Enter or Space on a tile, and right-click on a tile (the element itself stays across
         // renders, so these are bound once)
@@ -674,6 +674,25 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             });
             this._activeHooks.push({ name: "updateToken", id: hookId });
         }
+    }
+
+    /**
+     * Opens the floating HUD above the window it was opened from. Foundry's `bringToFront` does
+     * nothing for an application without a frame, so this does the same by hand: one above the
+     * highest window open now, and never below Foundry's window layer. The next window clicked
+     * comes forward through Foundry's own count, and that click closes the HUD.
+     * @private
+     */
+    _raiseAboveWindows() {
+        const base = Number.parseInt(getComputedStyle(document.body).getPropertyValue("--z-index-window"), 10) || 100;
+        const windows = [...foundry.applications.instances.values(), ...Object.values(ui.windows ?? {})];
+        const top = windows.reduce((highest, app) => {
+            if (app === this || !app.element) return highest;
+            const element = app.element instanceof HTMLElement ? app.element : app.element[0];
+            const z = Number.parseInt(element?.style.zIndex, 10);
+            return Number.isFinite(z) ? Math.max(highest, z) : highest;
+        }, base);
+        this.element.style.zIndex = String(top + 1);
     }
 
     _onRender(_context, _options) {

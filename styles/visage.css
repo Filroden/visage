@@ -4904,23 +4904,26 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .visage-token-row {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+        "thumb name tools"
+        "thumb state state";
     align-items: center;
-    gap: var(--visage-size-6);
+    column-gap: var(--visage-size-6);
     padding: var(--visage-size-6);
     border: 1px solid var(--visage-border-strong);
     border-radius: var(--visage-radius-medium);
     background: var(--visage-bg-panel);
 }
 
-.visage .visage-token-row-text {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
+.visage .visage-token-row .visage-hud-thumb {
+    grid-area: thumb;
 }
 
 .visage .visage-token-row-name {
+    grid-area: name;
+    min-width: 0;
     color: var(--visage-text-primary);
     font-size: var(--visage-size-13);
     font-weight: bold;
@@ -4929,7 +4932,15 @@ li.context-item .visage-icon-domino {
     text-overflow: ellipsis;
 }
 
+.visage .visage-token-row-tools {
+    grid-area: tools;
+    display: flex;
+    gap: var(--visage-size-2);
+}
+
 .visage .visage-token-row-state {
+    grid-area: state;
+    min-width: 0;
     color: var(--visage-text-muted);
     font-size: var(--visage-size-11);
     white-space: nowrap;
@@ -4939,10 +4950,6 @@ li.context-item .visage-icon-domino {
 
 .visage .visage-token-row-state.has-audience {
     color: var(--visage-accent-secondary);
-}
-
-.visage .visage-token-row .visage-hud-row-btn {
-    width: var(--visage-size-24);
 }
 
 /* ==========================================================================
