@@ -392,7 +392,7 @@
     "VISAGE.Gallery.TokenManager": "Gestionnaire de pions",
     "VISAGE.Gallery.BackToList": "Retour aux pions",
     "VISAGE.Gallery.FilterActive": "Visages actifs uniquement",
-    "VISAGE.Gallery.SearchTokens": "Rechercher des pions...",
+    "VISAGE.Gallery.SearchTokens": "Chercher un pion",
     "VISAGE.Warnings.OrphanedToken": "Ce pion est orphelin (acteur manquant dans la barre latérale). Les Visages ne peuvent pas être gérés pour les pions sans acteur valide.",
     "VISAGE.Directory.OpenLocalLibrary": "Ouvrir la bibliothèque locale du pion",
     "VISAGE.Editor.Effects.RelativeOpacityHint": "Cette valeur est un multiplicateur. L'opacité finale à l'écran est limitée par l'opacité globale du pion définie dans l'onglet Apparence.",

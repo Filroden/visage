@@ -417,7 +417,7 @@
     "VISAGE.Gallery.TokenManager": "Token manager",
     "VISAGE.Gallery.BackToList": "Back to tokens",
     "VISAGE.Gallery.FilterActive": "Active Visages only",
-    "VISAGE.Gallery.SearchTokens": "Search scene tokens...",
+    "VISAGE.Gallery.SearchTokens": "Search tokens",
     "VISAGE.Warnings.OrphanedToken": "This token is orphaned (actor missing from sidebar). Visages cannot be managed for tokens without a valid actor.",
     "VISAGE.Directory.OpenLocalLibrary": "Open token's local library",
     "VISAGE.Editor.Effects.RelativeOpacityHint": "This value is a multiplier. The final screen opacity is limited by the token's overall opacity set on the Appearance tab.",

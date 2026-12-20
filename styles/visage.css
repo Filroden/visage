@@ -4298,6 +4298,10 @@ li.context-item .visage-icon-domino {
     color: var(--visage-text-primary);
     width: 100%;
 }
+/* The clear button only shows once something is typed, so an empty box keeps no room for it */
+:is(.visage-filter-bar, .visage-token-panel) .search-bar input:placeholder-shown {
+    padding-inline-end: var(--visage-size-8);
+}
 :is(.visage-filter-bar, .visage-token-panel) .search-bar i {
     position: absolute;
     top: 50%;
@@ -4458,7 +4462,7 @@ li.context-item .visage-icon-domino {
 /* The search box leads the filter bar */
 .visage-filter-bar .search-bar {
     flex: 1 1 12rem;
-    min-width: 9rem;
+    min-width: 12rem;
     max-width: 18rem;
 }
 
