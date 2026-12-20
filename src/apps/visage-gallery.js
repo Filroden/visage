@@ -374,8 +374,6 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
             const context = await VisageData.buildPresentationContext(entry, { isActive: false });
 
             Object.assign(context, context.meta);
-            context.meta.itemTags = (entry.tags || []).map((t) => ({ label: t, active: this.filters.tags.has(t) }));
-            context.changes.img = context.resolvedPath;
 
             context.isLocked = entry.playerVisibility === "locked" && !game.user.isGM;
 
@@ -1019,21 +1017,34 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
         // No manual render needed as save triggers hooks
     }
 
+    /**
+     * Switches a Visage's automation on or off, from a library card or from a tile in the token
+     * manager. A tile's Visage may be local to the selected token's actor.
+     */
     async _onToggleAutomation(event, target) {
         event.preventDefault();
         event.stopPropagation();
 
-        const card = target.closest(".visage-card");
-        const id = card.dataset.id;
-        const source = VisageData.getVisage(id, this.isLocal ? this.actor : null);
+        const tile = target.closest(".visage-tile");
+        const card = tile ?? target.closest(".visage-card");
+        if (!card) return;
+
+        const id = tile ? tile.dataset.formKey : card.dataset.id;
+        const actor = tile ? canvas.tokens.get(this.selectedTokenId)?.actor : this.actor;
+        const isLocal = tile ? !!(actor && VisageData.getLocalDictionary(actor)[id]) : this.isLocal;
+        const source = VisageData.getVisage(id, isLocal ? actor : null);
 
         if (!source?.automation) return;
+        if (!isLocal && !game.user.isGM) {
+            ui.notifications.error("VISAGE.Notifications.Error.PermissionDenied", { localize: true });
+            return;
+        }
 
-        // Toggle state
         const newEnabled = !source.automation.enabled;
         const payload = foundry.utils.mergeObject(foundry.utils.deepClone(source), { "automation.enabled": newEnabled });
 
-        await VisageData.save(payload, this.isLocal ? this.actor : null);
+        await VisageData.save(payload, isLocal ? actor : null);
+        if (tile) this.render();
     }
 
     /**

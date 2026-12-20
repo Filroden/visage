@@ -71,8 +71,10 @@
         ".visage-attribute-list .path",
         // The current value beside each path is data too, and long values are shortened the same way
         ".visage-attribute-list .current-value",
-        // Visage names on the Selector's tiles are the user's own labels, shortened with an ellipsis
-        ".visage-tile-name",
+        // Visage names on cards and tiles are the user's own labels, shortened with an ellipsis
+        ".visage-vcard-name",
+        // So are token names on a card's nameplate
+        ".visage-vcard-plate",
     ];
 
     /** Parts of a window that aren't interface text: the preview stage draws the Visage itself. */
