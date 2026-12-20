@@ -7,7 +7,10 @@ import { VisageAudience } from "../../core/visage-audience.js";
  * - `notice`: a short message beside a tile that can't have an audience (an identity, say).
  *
  * The popover is placed in the document body, so it isn't cut off by the HUD's edges, and is
- * re-rendered from its state on each change, keeping the token list's scroll and the focus.
+ * re-rendered from its state on each change, keeping the token list's scroll and the focus. Only
+ * the latest render is shown: a change made while another render is still building (targeting
+ * one token fires `targetToken` twice) replaces it. The side it opens on is chosen once, from the
+ * taller token list layout, so switching between Everyone, Only and Except doesn't move it.
  * It never decides what is allowed: the API refuses what it can't do, with its own message.
  */
 export class VisageShowTo {
@@ -28,6 +31,9 @@ export class VisageShowTo {
         this.state = null;
         this._onOutside = this._onOutside.bind(this);
         this._targetHook = null;
+
+        /** Counts renders, so one that finishes after a newer one has started is dropped. */
+        this._renderCount = 0;
     }
 
     /** Whether the popover is open. */
@@ -85,7 +91,11 @@ export class VisageShowTo {
 
     /** Closes the popover, returning the focus to its anchor if it was inside the popover. */
     close() {
-        if (!this.element) return;
+        this._renderCount++;
+        if (!this.element) {
+            this.state = null;
+            return;
+        }
         const hadFocus = this.element.contains(document.activeElement);
         document.removeEventListener("pointerdown", this._onOutside, true);
         if (this._targetHook !== null) Hooks.off("targetToken", this._targetHook);
@@ -142,24 +152,24 @@ export class VisageShowTo {
     async _render({ focusFirst = false } = {}) {
         const state = this.state;
         if (!state) return;
+        const ticket = ++this._renderCount;
 
+        const html = await foundry.applications.handlebars.renderTemplate(VisageShowTo.TEMPLATE, this._context());
+        const placement = state.placement ?? (await this._choosePlacement(state));
+        if (this.state !== state || ticket !== this._renderCount) return;
+        state.placement = placement;
+
+        // Read these from what's on screen now, after the await, so the newest render wins
         const previous = this.element;
         const scrollTop = previous?.querySelector(".visage-show-to-list")?.scrollTop ?? 0;
         const focusKey = previous?.contains(document.activeElement) ? document.activeElement.dataset.focusKey : null;
 
-        const html = await foundry.applications.handlebars.renderTemplate(VisageShowTo.TEMPLATE, this._context());
-        if (this.state !== state) return;
-
-        const template = document.createElement("template");
-        template.innerHTML = html.trim();
-        const element = template.content.firstElementChild;
-        element.classList.add(state.themeClass);
-
+        const element = VisageShowTo._build(html, state.themeClass);
         if (previous) previous.replaceWith(element);
         else document.body.append(element);
         this.element = element;
         this._bind(element);
-        this._place(element, state.anchorRect);
+        this._place(element, placement);
 
         const list = element.querySelector(".visage-show-to-list");
         if (list) list.scrollTop = scrollTop;
@@ -171,6 +181,56 @@ export class VisageShowTo {
             document.addEventListener("pointerdown", this._onOutside, true);
             if (state.mode !== "notice") this._targetHook = Hooks.on("targetToken", (user) => user.isSelf && this._render());
         }
+    }
+
+    /**
+     * The popover's element from its rendered HTML, in the mode's hue.
+     * @param {string} html
+     * @param {string} themeClass
+     * @returns {HTMLElement}
+     * @private
+     */
+    static _build(html, themeClass) {
+        const template = document.createElement("template");
+        template.innerHTML = html.trim();
+        const element = template.content.firstElementChild;
+        element.classList.add(themeClass);
+        return element;
+    }
+
+    /**
+     * Chooses the side the popover opens on, once: below its anchor if its tallest layout (with
+     * the token list) fits there, otherwise above if it fits there, otherwise on the side with
+     * more room, where the list scrolls.
+     * @param {Object} state
+     * @returns {Promise<{above: boolean, maxHeight: number}>}
+     * @private
+     */
+    async _choosePlacement(state) {
+        const margin = VisageShowTo.MARGIN;
+        const rect = state.anchorRect;
+        const below = window.innerHeight - rect.bottom - margin * 1.5;
+        const above = rect.top - margin * 1.5;
+
+        let height;
+        if (state.mode === "notice") {
+            height = 0;
+        } else {
+            const tallest = { ...this._context(), isList: true, tokens: this._tokens(), summary: state.changes ? VisageShowTo.summary(state.changes) : null };
+            tallest.hasLeftOut = !!tallest.summary?.leftOut;
+            const html = await foundry.applications.handlebars.renderTemplate(VisageShowTo.TEMPLATE, tallest);
+            const probe = VisageShowTo._build(html, state.themeClass);
+            probe.style.visibility = "hidden";
+            probe.style.top = "0";
+            probe.style.left = "0";
+            document.body.append(probe);
+            height = probe.getBoundingClientRect().height;
+            probe.remove();
+        }
+
+        if (height <= below) return { above: false, maxHeight: below };
+        if (height <= above) return { above: true, maxHeight: above };
+        return above > below ? { above: true, maxHeight: above } : { above: false, maxHeight: below };
     }
 
     /** @private */
@@ -256,6 +316,7 @@ export class VisageShowTo {
     /** @private */
     _bind(element) {
         element.addEventListener("click", (event) => {
+            if (element !== this.element || !this.state) return;
             const control = event.target.closest("[data-show-to]");
             if (!control || !element.contains(control)) return;
             const action = control.dataset.showTo;
@@ -265,6 +326,7 @@ export class VisageShowTo {
             else if (action === "close") this.close();
         });
         element.addEventListener("change", (event) => {
+            if (element !== this.element || !this.state) return;
             const box = event.target.closest("input[data-token-id]");
             if (!box) return;
             if (box.checked) this.state.tokens.add(box.dataset.tokenId);
@@ -294,6 +356,7 @@ export class VisageShowTo {
 
     /** @private */
     _confirm() {
+        if (!this.state) return;
         const { onConfirm } = this.state;
         const audience = this.audience;
         this.close();
@@ -309,19 +372,27 @@ export class VisageShowTo {
     }
 
     /**
-     * Places the popover below its anchor, or above it when there isn't room, lined up with the
-     * anchor's end edge and kept on screen.
+     * Places the popover on the side chosen when it opened, lined up with the anchor's end edge
+     * and kept on screen. Above its anchor, it's held by its bottom edge, so it grows upwards.
+     * @param {HTMLElement} element
+     * @param {{above: boolean, maxHeight: number}} placement
      * @private
      */
-    _place(element, rect) {
+    _place(element, placement) {
         const margin = VisageShowTo.MARGIN;
-        const { width, height } = element.getBoundingClientRect();
-        const below = window.innerHeight - rect.bottom - margin;
-        const top = below >= height + margin ? rect.bottom + margin / 2 : Math.max(margin, rect.top - height - margin / 2);
+        const rect = this.state.anchorRect;
+        element.style.maxHeight = `${Math.max(0, Math.round(placement.maxHeight))}px`;
+        if (placement.above) {
+            element.style.top = "auto";
+            element.style.bottom = `${Math.round(window.innerHeight - rect.top + margin / 2)}px`;
+        } else {
+            element.style.bottom = "auto";
+            element.style.top = `${Math.round(rect.bottom + margin / 2)}px`;
+        }
+        const { width } = element.getBoundingClientRect();
         const isRtl = getComputedStyle(element).direction === "rtl";
         const preferred = isRtl ? rect.left : rect.right - width;
         const left = Math.min(Math.max(margin, preferred), window.innerWidth - width - margin);
-        element.style.top = `${Math.round(top)}px`;
         element.style.left = `${Math.round(left)}px`;
     }
 }
