@@ -33,8 +33,9 @@
     font-family: var(--visage-font-family) !important;
 }
 
-/* Foundry gives form controls its own font (var(--font-sans)); Visage's take the interface font */
-.visage :is(button, input, select, textarea) {
+/* Foundry gives form controls its own font (var(--font-sans)); Visage's own take the interface
+   font. The window header's controls, and any Font Awesome button, keep Foundry's */
+:is(.visage .window-content, .visage.visage-show-to) :is(button, input, select, textarea):not([class*="fa-"]) {
     font-family: inherit;
 }
 
