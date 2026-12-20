@@ -80,7 +80,7 @@ Use `npm run release-check -- --skip-tests` to run steps 1 to 3 without Foundry.
 
 ### Layout checks
 
-`npm test -- --suite layout` checks that Visage's interface text fits its space, in several languages, at several interface font sizes and right to left. For each pass it sets Foundry's language (`core.language`) and font scale (`fontScale` in `core.uiConfig`), reloads, and opens every Visage window: each layer and view of the Editor, the timeline and attribute pickers, the library (global, local, token manager, recycle bin), the Selector HUD, the module settings and the sample importer.
+`npm test -- --suite layout` checks that Visage's interface text fits its space, in several languages, at several interface font sizes and right to left. For each pass it sets Foundry's language (`core.language`) and font scale (`fontScale` in `core.uiConfig`), reloads, and opens every Visage window: each layer and view of the Editor (including the Audience view, and its button greyed out for an identity), the timeline and attribute pickers, the library (global, local, token manager, recycle bin, and at its minimum widths with the icon rail), the Selector HUD and its Show to popover, the module settings and the sample importer. Each check waits for the fonts to load before measuring.
 
 The passes are English at font scale 2, 5 (Foundry's default) and 8, French at 5 and 8, and English at 5 with the page set to right to left. Foundry's scale runs from 1 to 10, but at 1 and 10 Foundry's own interface doesn't fit. The right-to-left pass sets the page's direction rather than a right-to-left language, as it checks that Visage's styles flip, which doesn't depend on the words.
 
