@@ -1084,6 +1084,45 @@ li.context-item .visage-icon-domino {
     color: var(--visage-text-muted);
 }
 
+/* Who sees a layer, under its name: opens Show to for the layer */
+.visage .visage-hud-aud {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--visage-size-4);
+    max-width: 100%;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    padding: 0 var(--visage-size-6);
+    border: 1px solid var(--visage-border-selected);
+    border-radius: var(--visage-radius-small);
+    background: transparent;
+    color: var(--visage-accent-secondary);
+    font-size: var(--visage-size-11);
+    line-height: 1.5;
+}
+
+.visage .visage-hud-aud:not(:disabled):hover {
+    border-color: var(--visage-border-selected);
+    background: var(--visage-bg-selected);
+    color: var(--visage-accent-secondary);
+}
+
+.visage .visage-hud-aud .visage-icon {
+    flex: none;
+    width: var(--visage-size-12);
+    height: var(--visage-size-12);
+    min-width: var(--visage-size-12);
+}
+
+.visage .visage-hud-aud span {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .visage .visage-hud-row-note {
     color: var(--visage-text-secondary);
     font-size: var(--visage-size-12);

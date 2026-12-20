@@ -786,5 +786,13 @@
     "VISAGE.Audience.Group.portrait": "portrait",
     "VISAGE.Audience.Group.filters": "filtres Token Magic FX",
     "VISAGE.Audience.Group.animation": "planche d'animation",
+    "VISAGE.HUD.SeenBy": "Vu par {list}",
+    "VISAGE.HUD.HiddenFrom": "Caché à {list}",
+    "VISAGE.HUD.SeenByNobody": "Vu par personne pour l'instant",
+    "VISAGE.HUD.AndOneOther": "{list} et 1 autre",
+    "VISAGE.HUD.AndOthers": "{list} et {count} autres",
+    "VISAGE.HUD.OneOther": "1 pion",
+    "VISAGE.HUD.Others": "{count} pions",
+    "VISAGE.HUD.LeftOutForAll": "Laissé de côté pour tous : {list}.",
     "_comment": "Updated to v5.15.0"
 }

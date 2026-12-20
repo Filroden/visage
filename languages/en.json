@@ -821,5 +821,13 @@
     "VISAGE.Audience.Group.rotationLock": "rotation lock",
     "VISAGE.Audience.Group.portrait": "portrait",
     "VISAGE.Audience.Group.filters": "Token Magic FX filters",
-    "VISAGE.Audience.Group.animation": "animated sprite sheet"
+    "VISAGE.Audience.Group.animation": "animated sprite sheet",
+    "VISAGE.HUD.SeenBy": "Seen by {list}",
+    "VISAGE.HUD.HiddenFrom": "Hidden from {list}",
+    "VISAGE.HUD.SeenByNobody": "Seen by nobody yet",
+    "VISAGE.HUD.AndOneOther": "{list} and 1 other",
+    "VISAGE.HUD.AndOthers": "{list} and {count} others",
+    "VISAGE.HUD.OneOther": "1 token",
+    "VISAGE.HUD.Others": "{count} tokens",
+    "VISAGE.HUD.LeftOutForAll": "Left out for everyone: {list}."
 }

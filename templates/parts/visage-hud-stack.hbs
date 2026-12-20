@@ -31,6 +31,16 @@
 
             <span class="visage-hud-row-text">
                 <span class="visage-hud-row-name" data-tooltip="{{this.label}}">{{this.label}}</span>
+                {{#if this.audience}}
+                <button type="button" class="visage-hud-aud {{#if this.audience.isRegion}}is-region{{/if}}"
+                        data-action="editAudience"
+                        data-layer-id="{{this.id}}"
+                        aria-haspopup="dialog"
+                        data-tooltip="{{this.audience.tooltip}}">
+                    <i class="visage-icon {{this.audience.icon}}"></i>
+                    <span>{{this.audience.text}}</span>
+                </button>
+                {{/if}}
             </span>
 
             {{#unless this.isEnforced}}
@@ -50,7 +60,7 @@
 
     {{#if stack.identity}}
     <h4 class="visage-hud-sect">{{localize "VISAGE.HUD.Identity"}}</h4>
-    <div class="visage-hud-row {{stack.identity.themeClass}} {{#if stack.identity.isEnforced}}is-enforced{{/if}}">
+    <div class="visage-hud-row {{stack.identity.themeClass}} {{#if stack.identity.isEnforced}}is-enforced{{/if}}" data-layer-id="{{stack.identity.id}}">
         <span class="visage-hud-thumb">
             {{#if stack.identity.isVideo}}<video src="{{stack.identity.icon}}" muted playsinline preload="metadata"></video>{{else}}<img src="{{stack.identity.icon}}" alt="">{{/if}}
         </span>

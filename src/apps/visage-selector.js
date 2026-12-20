@@ -77,6 +77,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             toggleAutomation: VisageSelector.prototype._onToggleAutomation,
             switchTab: VisageSelector.prototype._onSwitchTab,
             openShowTo: VisageSelector.prototype._onOpenShowTo,
+            editAudience: VisageSelector.prototype._onEditAudience,
         },
     };
 
@@ -553,7 +554,65 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             themeClass: isLocal ? "visage-theme-local" : "visage-theme-global",
             disabled: layer.disabled,
             isEnforced: isHidden,
+            audience: isHidden ? null : VisageSelector._audienceLabel(token, VisageAudience.normalise(layer.audience), layer.changes),
         };
+    }
+
+    /**
+     * The label under a stack row's name saying who sees the layer, and its tooltip, which also
+     * names what an audience leaves out for everyone. Null for a layer everyone sees. A player is
+     * only told the names of tokens they can see now; the rest are counted.
+     * @param {Token} token - The token wearing the layer.
+     * @param {Object|null} audience - The layer's audience, normalised.
+     * @param {Object} changes - The layer's changes.
+     * @returns {{text: string, tooltip: string, icon: string, isRegion: boolean}|null}
+     * @private
+     */
+    static _audienceLabel(token, audience, changes) {
+        if (!audience) return null;
+        const { KINDS } = VisageAudience;
+
+        if (audience.kind === KINDS.REGION) {
+            return { text: game.i18n.localize("VISAGE.ShowTo.Region"), tooltip: VisageSelector._regionText(audience), icon: "region", isRegion: true };
+        }
+
+        const names = [];
+        let others = 0;
+        for (const id of audience.tokens) {
+            const other = canvas.tokens.get(id);
+            if (other && other.document.parent === token.document.parent && (game.user.isGM || other.isVisible)) names.push(other.document.name || other.name);
+            else others++;
+        }
+
+        const describe = (list) => {
+            if (audience.kind === KINDS.ONLY) return list ? game.i18n.format("VISAGE.HUD.SeenBy", { list }) : game.i18n.localize("VISAGE.HUD.SeenByNobody");
+            return game.i18n.format("VISAGE.HUD.HiddenFrom", { list });
+        };
+        const text = describe(VisageSelector._nameList(names, others, 2));
+
+        const { leftOut } = VisageShowTo.summary(changes ?? {});
+        const full = describe(VisageSelector._nameList(names, others, Infinity));
+        const tooltip = leftOut ? `${full}. ${game.i18n.format("VISAGE.HUD.LeftOutForAll", { list: leftOut })}` : full;
+
+        return { text, tooltip, icon: audience.kind === KINDS.ONLY ? "audience" : "visage-hidden", isRegion: false };
+    }
+
+    /**
+     * A list of token names for an audience label: up to `max` names, then a count of the rest
+     * (and of tokens this user can't see), such as "Guard 1, Guard 2 and 3 others".
+     * @param {string[]} names
+     * @param {number} hidden - Tokens counted but not named.
+     * @param {number} max
+     * @returns {string}
+     * @private
+     */
+    static _nameList(names, hidden, max) {
+        const shown = names.slice(0, max);
+        const extra = names.length - shown.length + hidden;
+        const list = shown.join(", ");
+        if (!list) return extra ? game.i18n.format(extra === 1 ? "VISAGE.HUD.OneOther" : "VISAGE.HUD.Others", { count: extra }) : "";
+        if (!extra) return list;
+        return game.i18n.format(extra === 1 ? "VISAGE.HUD.AndOneOther" : "VISAGE.HUD.AndOthers", { list, count: extra });
     }
 
     /**
@@ -891,6 +950,13 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
      * @private
      */
     _onTileContextMenu(event) {
+        const row = event.target.closest?.(".visage-hud-panel[data-panel='stack'] .visage-hud-row[data-layer-id]");
+        if (row) {
+            event.preventDefault();
+            if (!row.classList.contains("is-enforced")) this._openLayerShowTo(row, row.dataset.layerId);
+            return;
+        }
+
         const tile = event.target.closest?.(".visage-hud-panel[data-panel='apply'] .visage-tile[data-form-key]");
         if (!tile) return;
         event.preventDefault();
@@ -920,6 +986,45 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             themeClass,
             changes: visage.changes,
             onConfirm: (chosen) => this._applyVisage(key, { audience: chosen }),
+        });
+    }
+
+    /** A click on a stack row's audience label opens Show to for that layer. */
+    _onEditAudience(_event, target) {
+        const id = target.dataset.layerId;
+        if (id) this._openLayerShowTo(target, id);
+    }
+
+    /**
+     * Show to for a layer already on the token, changing who sees it in place (Visage.setAudience).
+     * An identity, a layer with a region rule, or one with nothing to show gets a notice instead.
+     * @param {Element} anchor
+     * @param {string} layerId
+     * @private
+     */
+    _openLayerShowTo(anchor, layerId) {
+        const token = canvas.tokens.get(this.tokenId);
+        const layer = token ? VisageStack.read(token).find((l) => l.id === layerId) : null;
+        if (!layer) return;
+
+        const themeClass = anchor.closest(".visage-theme-global") ? "visage-theme-global" : "visage-theme-local";
+        const notice = (text) => this._showTo.notice({ anchor, text, themeClass });
+        const rule = VisageAudience.normalise(layer.audience);
+        const isIdentity = layer.mode === "identity" || token.document.getFlag(MODULE_ID, "identity") === layerId;
+
+        if (isIdentity) return notice(game.i18n.localize("VISAGE.ShowTo.IdentityNotice"));
+        if (rule?.kind === VisageAudience.KINDS.REGION) return notice(VisageSelector._regionText(rule));
+        if (!VisageSelector._mayChooseAudience()) return notice(game.i18n.localize("VISAGE.ShowTo.PlayersOff"));
+        if (!VisageAudience.canShow(layer.changes)) return notice(VisageSelector._nothingToShowText(layer.changes));
+
+        this._showTo.open({
+            anchor,
+            mode: "tile",
+            audience: rule,
+            title: layer.label,
+            themeClass,
+            changes: layer.changes,
+            onConfirm: (chosen) => Visage.setAudience(token, layerId, chosen),
         });
     }
 
