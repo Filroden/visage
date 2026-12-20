@@ -80,9 +80,11 @@ function removePath(changes, path) {
  * The token's document holds the public appearance (see VisageAudience). On each client, the
  * viewers are the tokens its user is looking through:
  * - the tokens the user controls on the viewed scene;
- * - with none controlled, for a player, the tokens Foundry's vision would look through: those
- *   with sight whose actor the player can observe (any they can observe, on a scene without
- *   token vision);
+ * - with none controlled, for a player, the tokens with sight whose actor they own (any they own,
+ *   on a scene without token vision). Foundry's vision also looks through tokens the player only
+ *   observes, but an audience names tokens, so a player who observes another player's character
+ *   or a shared token would see overlays meant only for it whenever they controlled nothing
+ *   (opening Token Config releases the token it configures, for one);
  * - with none controlled, for a GM, no tokens: the GM sees the public appearance, and every
  *   region layer (the GM runs an aura and needs to see where it is drawn).
  *
@@ -287,7 +289,7 @@ export class VisageView {
         if (game.user.isGM) return new Set();
 
         const needsSight = Boolean(scene.tokenVision);
-        const seeing = scene.tokens.filter((doc) => (!needsSight || doc.sight?.enabled) && doc.actor?.testUserPermission(game.user, "OBSERVER"));
+        const seeing = scene.tokens.filter((doc) => (!needsSight || doc.sight?.enabled) && doc.actor?.testUserPermission(game.user, "OWNER"));
         return new Set(seeing.map((doc) => doc.id));
     }
 

@@ -18,7 +18,8 @@
  * - that a player can set audiences on tokens they own, not on others, and not when the GM has
  *   turned that off (on the player's client and on the GM's, which writes the change);
  * - that each client shows the layers its user's tokens can see: the player's view follows the
- *   tokens they control (or, with none, the tokens with sight they observe), the GM sees the
+ *   tokens they control (or, with none, the tokens with sight they own, not ones they only
+ *   observe), the GM sees the
  *   public appearance until controlling a token, and changing control writes nothing;
  * - that the canvas nameplate and the combat tracker agree with the view;
  * - that no write from the player's client saves what only the player sees, while a real change
@@ -390,7 +391,7 @@
 
     /**
      * As viewOnThisClient for the aura layer, run as the player, with nothing controlled, so the
-     * player looks through the tokens with sight they observe (see lookThroughOther). Control is
+     * player looks through the tokens with sight they own (see lookThroughOther). Control is
      * released at every check: a system can give a player control of a token on its own.
      */
     const playerAuraView = (bearer, options) => kit.runAsPlayer(viewOnThisClient, { bearerId: bearer.id, layerId: IDS.aura, shownAlpha: MARK_ALPHA, shownName: MARK_NAME, control: [], drawn: sceneTokenIds(), ...options });
@@ -644,7 +645,7 @@
             },
         },
         {
-            name: "The player's view follows the tokens they control, or with none, the tokens with sight they observe, and writes nothing",
+            name: "The player's view follows the tokens they control, or with none, the tokens with sight they own, and writes nothing",
             async run({ token, other }, context) {
                 requirePlayer(context);
                 await token.document.update({ "sight.enabled": false });
@@ -667,6 +668,25 @@
                 await playerView(token, { shown: false });
                 await gmView(token, { control: [], shown: false });
                 kit.check(kit.closeTo(token.document._source.alpha, 1) && token.document._source.name === FIXTURE_TOKEN_NAME, "The token's stored appearance should be the public one.");
+            },
+        },
+        {
+            name: "With nothing controlled, the player doesn't look through a token they only observe",
+            async run({ token, other }, context) {
+                requirePlayer(context);
+                const watched = await kit.createActor({ name: `${FIXTURE_TOKEN_NAME} Watched` });
+                restorers.push(() => watched.delete());
+                await watched.update({ [`ownership.${context.player.id}`]: foundry.CONST.DOCUMENT_OWNERSHIP_LEVELS.OBSERVER });
+                const observed = await kit.createToken(context.scene, watched, { base: { name: `${FIXTURE_TOKEN_NAME} Watched`, "sight.enabled": true } });
+                restorers.push(() => kit.deleteToken(context.scene, observed));
+                await token.document.update({ "sight.enabled": false });
+                await other.document.update({ "sight.enabled": true });
+                kit.check((await api().apply(token.id, IDS.mark, { audience: { only: [observed.id] } })) === true, "Expected the GM's apply to succeed.");
+
+                await playerView(token, { control: [other.id], shown: false });
+                await playerView(token, { control: [], shown: false });
+                await gmView(token, { control: [observed.id], shown: true });
+                await gmView(token, { control: [], shown: false });
             },
         },
         {
