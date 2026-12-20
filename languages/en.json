@@ -834,5 +834,12 @@
     "VISAGE.HUD.HiddenFromSome": "Hidden from some tokens",
     "VISAGE.ShowTo.WearingIt": "Wearing it",
     "VISAGE.ShowTo.SelectTokens": "Select the tokens to apply it to first.",
-    "VISAGE.ShowTo.LibraryBarTooltip": "Who sees the overlays you apply from this library while it is open"
+    "VISAGE.ShowTo.LibraryBarTooltip": "Who sees the overlays you apply from this library while it is open",
+    "VISAGE.Gallery.OwnLook": "Own look",
+    "VISAGE.Gallery.OverlayOne": "+1 overlay",
+    "VISAGE.Gallery.OverlayMany": "+{count} overlays",
+    "VISAGE.Gallery.AudienceOne": "1 with an audience",
+    "VISAGE.Gallery.AudienceMany": "{count} with an audience",
+    "VISAGE.Gallery.PingToken": "Ping this token",
+    "VISAGE.Gallery.OpenHud": "Open this token's selector"
 }

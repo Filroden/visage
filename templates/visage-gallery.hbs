@@ -193,49 +193,28 @@
                 </button>
             </div>
 
-            {{#if selectedTokenData}}
-                {{!-- DETAIL VIEW (Specific Token) --}}
-                <div class="token-detail-view">
-
-                    <div class="inspector-header">
-                        <button type="button" class="back-btn" data-action="backToTokenList">
-                            <i class="visage-icon back"></i> 
-                        </button>
-                        <h4 class="inspector-title">
-                            {{localize "VISAGE.Gallery.BackToList"}}
-                        </h4>
+            {{!-- LIST VIEW (All Scene Tokens) --}}
+            <div class="token-list-view">
+                <div class="token-filters">
+                    <div class="search-bar" style="margin-block-end: var(--visage-size-8);">
+                        <i class="visage-icon search"></i>
+                        <input type="text" value="{{tokenSearch}}" placeholder="{{localize 'VISAGE.Gallery.SearchTokens'}}">
+                        {{#if tokenSearch}}
+                        <a data-action="clearTokenSearch"><i class="visage-icon close"></i></a>
+                        {{/if}}
                     </div>
-                    
-                    <h2 class="token-detail-name">{{selectedTokenData.baseName}}</h2>
-                    
-                    {{!-- Inject Partials --}}
-                   {{> "modules/visage/templates/parts/visage-active-stack.hbs" activeStack=selectedTokenData.activeStack}}
-                    {{> "modules/visage/templates/parts/visage-local-grid.hbs" identities=selectedTokenData.identities overlays=selectedTokenData.overlays}}
+                    <label>
+                        <input type="checkbox" class="visage-checkbox" data-action="toggleActiveFilter" {{checked showOnlyActive}}>
+                        {{localize "VISAGE.Gallery.FilterActive"}}
+                    </label>
                 </div>
-            {{else}}
-                {{!-- LIST VIEW (All Scene Tokens) --}}
-                <div class="token-list-view">    
-                    <div class="token-filters">
-                        <div class="search-bar" style="margin-block-end: var(--visage-size-8);">
-                            <i class="visage-icon search"></i>
-                            <input type="text" value="{{tokenSearch}}" placeholder="{{localize 'VISAGE.Gallery.SearchTokens'}}">
-                            {{#if tokenSearch}}
-                            <a data-action="clearTokenSearch"><i class="visage-icon close"></i></a>
-                            {{/if}}
-                        </div>
-                        <label>
-                            <input type="checkbox" class="visage-checkbox" data-action="toggleActiveFilter" {{checked showOnlyActive}}>
-                            {{localize "VISAGE.Gallery.FilterActive"}}
-                        </label>
-                    </div>
 
-                    <div class="token-list visage-scrollable">
-                        {{#each sceneTokens}}
-                            {{> "modules/visage/templates/parts/visage-token-list-item.hbs" this}}
-                        {{/each}}
-                    </div>
+                <div class="token-list visage-scrollable">
+                    {{#each sceneTokens}}
+                        {{> "modules/visage/templates/parts/visage-token-list-item.hbs" this}}
+                    {{/each}}
                 </div>
-            {{/if}}
+            </div>
 
         </div>
     </aside>

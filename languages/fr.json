@@ -799,5 +799,12 @@
     "VISAGE.ShowTo.WearingIt": "Le porte",
     "VISAGE.ShowTo.SelectTokens": "Sélectionnez d'abord les pions auxquels l'appliquer.",
     "VISAGE.ShowTo.LibraryBarTooltip": "Qui voit les superpositions appliquées depuis cette bibliothèque tant qu'elle est ouverte",
+    "VISAGE.Gallery.OwnLook": "Apparence d'origine",
+    "VISAGE.Gallery.OverlayOne": "+1 superposition",
+    "VISAGE.Gallery.OverlayMany": "+{count} superpositions",
+    "VISAGE.Gallery.AudienceOne": "1 avec un public",
+    "VISAGE.Gallery.AudienceMany": "{count} avec un public",
+    "VISAGE.Gallery.PingToken": "Signaler ce pion",
+    "VISAGE.Gallery.OpenHud": "Ouvrir le sélecteur de ce pion",
     "_comment": "Updated to v5.15.0"
 }

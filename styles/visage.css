@@ -1476,117 +1476,7 @@ li.context-item .visage-icon-domino {
     font-size: 1.1em;
 }
 
-/* --- Stack List (the library's token manager) --- */
-
-.visage .visage-stack-list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--visage-size-4);
-    margin-block-end: var(--visage-size-10);
-}
-
-.visage .stack-header {
-    font-size: var(--visage-size-12);
-    font-weight: bold;
-    color: var(--visage-text-muted);
-    text-transform: uppercase;
-    letter-spacing: var(--visage-letter-spacing-wide);
-    margin-block-end: var(--visage-size-2);
-}
-
-.visage .visage-stack-list ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--visage-size-4);
-}
-
-.visage .stack-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    background: var(--visage-bg-panel);
-    border: 1px solid var(--visage-border-strong);
-    border-radius: var(--visage-radius-small);
-    padding: var(--visage-size-4) var(--visage-size-8);
-    min-height: var(--visage-size-32);
-    cursor: default;
-    transition:
-        background-color 0.2s,
-        opacity 0.2s,
-        transform 0.2s;
-}
-
-.visage .stack-item .effect-label {
-    display: flex;
-    align-items: center;
-    gap: var(--visage-size-4);
-    color: var(--visage-accent-main);
-    font-weight: bold;
-    font-size: var(--visage-size-12);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    flex: 1;
-    margin-inline-end: var(--visage-size-8);
-    cursor: help;
-}
-
-.visage .stack-item .remove-layer-btn {
-    flex: 0 0 var(--visage-size-24);
-    width: var(--visage-size-24);
-    height: var(--visage-size-24);
-    background: var(--visage-fill-accent);
-    color: var(--visage-text-on-accent);
-    border: none;
-    border-radius: var(--visage-radius-small);
-    padding: 0;
-    font-size: 10px;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.2s;
-}
-
-.visage .stack-item .remove-layer-btn:hover {
-    background: var(--visage-fill-accent-hover);
-    box-shadow: 0 0 5px var(--visage-accent-main);
-    color: var(--visage-text-on-accent);
-}
-
-.visage .revert-all-btn {
-    align-self: flex-end;
-    background: transparent;
-    border: none;
-    color: var(--visage-text-secondary);
-    font-size: var(--visage-size-12);
-    cursor: pointer;
-    padding: var(--visage-size-2) var(--visage-size-4);
-    opacity: 0.8;
-}
-
-.visage .revert-all-btn:hover {
-    opacity: 1;
-    color: var(--visage-color-danger);
-    background: inherit;
-}
-
-.visage .stack-item.visage-disabled {
-    opacity: 0.5;
-    background: var(--visage-bg-base);
-    border-style: dashed;
-}
-
-.visage .stack-item[draggable="true"] .drag-handle {
-    cursor: grab;
-    color: var(--visage-text-muted);
-    padding-inline-end: var(--visage-size-4);
-    display: flex;
-    align-items: center;
-}
+/* --- Stack rows: dragging to reorder (the HUD's On this token tab) --- */
 
 .visage .stack-item[draggable="true"] .drag-handle:hover {
     color: var(--visage-text-primary);
@@ -1600,34 +1490,6 @@ li.context-item .visage-icon-domino {
 .visage .stack-item.over {
     border-block-start: 2px solid var(--visage-accent-main);
     transform: translateY(2px);
-}
-
-.visage .stack-item .visibility-btn {
-    width: var(--visage-size-24);
-    height: var(--visage-size-24);
-    background: transparent;
-    border: none;
-    color: var(--visage-text-muted);
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin-inline-end: var(--visage-size-4);
-    padding: 0;
-}
-
-.visage .stack-item .visibility-btn:hover {
-    color: var(--visage-text-primary);
-    background: var(--visage-bg-highlight);
-    border-color: var(--visage-accent-main);
-    box-shadow: none;
-}
-
-.visage .stack-item .stack-icon {
-    width: var(--visage-size-20);
-    height: var(--visage-size-20);
-    object-fit: contain;
-    border-radius: 2px;
 }
 
 /* --- Grid Display --- */
@@ -3828,29 +3690,6 @@ li.context-item .visage-icon-domino {
     color: var(--visage-text-on-accent);
 }
 
-.visage .inspector-header {
-    display: flex;
-    align-items: center;
-    gap: var(--visage-size-10);
-    padding-block-end: var(--visage-size-10);
-    border-block-end: 1px solid var(--visage-border-main);
-    margin-block-end: var(--visage-size-10);
-}
-
-.visage .back-btn {
-    width: var(--visage-size-32);
-    height: var(--visage-size-32);
-    padding: 0;
-    flex: 0 0 auto;
-}
-
-.visage .inspector-title {
-    margin: 0;
-    font-family: var(--visage-font-family);
-    font-size: var(--visage-size-16);
-    color: var(--visage-accent-main);
-}
-
 /* Rotation Group (Input + Random Checkbox) */
 .visage .rotation-group .visage-form-fields {
     display: grid;
@@ -5002,30 +4841,18 @@ li.context-item .visage-icon-domino {
 }
 
 .visage-token-panel.open {
-    width: 22rem; /* ~350px */
+    width: 16rem;
     opacity: 1;
 }
 
-.visage .token-detail-view .visage-selector {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 .visage-token-panel .token-panel-inner {
-    width: 22rem;
+    width: 16rem;
     display: flex;
     flex-direction: column;
     flex: 1;
     min-height: 0;
     padding: var(--visage-size-10);
     padding-block-start: 3rem;
-}
-
-.visage-token-panel .token-panel-inner .token-detail-name {
-    color: var(--visage-accent-main);
-    font-family: var(--visage-font-family);
-    font-size: var(--visage-size-20);
-    margin-block-start: var(--visage-size-16);
-    margin-block-end: var(--visage-size-10);
 }
 
 .visage-token-panel .token-panel-header {
@@ -5053,13 +4880,6 @@ li.context-item .visage-icon-domino {
     min-height: 0;
 }
 
-.visage-token-panel .token-detail-view {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-}
-
 .visage-token-panel .token-list-view .token-filters {
     margin-block-end: var(--visage-size-10);
 }
@@ -5083,16 +4903,46 @@ li.context-item .visage-icon-domino {
     overflow-y: auto;
 }
 
-.visage-token-panel .effect-card {
-    background-color: var(--visage-bg-base);
+.visage .visage-token-row {
+    display: flex;
+    align-items: center;
+    gap: var(--visage-size-6);
+    padding: var(--visage-size-6);
+    border: 1px solid var(--visage-border-strong);
+    border-radius: var(--visage-radius-medium);
+    background: var(--visage-bg-panel);
 }
 
-.visage-token-panel .effect-card .token-thumbnail {
-    width: var(--visage-size-32);
-    height: var(--visage-size-32);
-    border-radius: var(--visage-radius-small);
-    object-fit: cover;
-    margin-inline-start: var(--visage-size-8);
+.visage .visage-token-row-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.visage .visage-token-row-name {
+    color: var(--visage-text-primary);
+    font-size: var(--visage-size-13);
+    font-weight: bold;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.visage .visage-token-row-state {
+    color: var(--visage-text-muted);
+    font-size: var(--visage-size-11);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.visage .visage-token-row-state.has-audience {
+    color: var(--visage-accent-secondary);
+}
+
+.visage .visage-token-row .visage-hud-row-btn {
+    width: var(--visage-size-24);
 }
 
 /* ==========================================================================

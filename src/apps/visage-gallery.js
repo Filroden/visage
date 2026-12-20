@@ -3,7 +3,6 @@ import { VisageData } from "../data/visage-data.js";
 import { VisageEditor } from "./visage-editor.js";
 import { VisageUtilities } from "../utils/visage-utilities.js";
 import { cleanVisageData } from "../data/visage-migration.js";
-import { VisageStackController } from "./helpers/visage-stack-controller.js";
 import { MODULE_ID } from "../core/visage-constants.js";
 import { VisageStack } from "../core/visage-stack.js";
 import { VisageAudience } from "../core/visage-audience.js";
@@ -54,7 +53,6 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
 
         // Token Panel
         this.tokenPanelOpen = false;
-        this.selectedTokenId = null;
         this.tokenSearch = "";
         this.showOnlyActive = false;
 
@@ -84,24 +82,13 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
 
         // Scene Change Listener
         this._onCanvasReady = () => {
-            if (this.rendered && !this.isLocal) {
-                // If the GM changes scenes, any previously selected token is no longer valid.
-                // Clear the selection so the side panel returns to the full list view safely.
-                this.selectedTokenId = null;
-                this.render();
-            }
+            if (this.rendered && !this.isLocal) this.render();
         };
 
         // Token Creation/Deletion Listener
-        this._onTokenAddRemove = (doc) => {
+        this._onTokenAddRemove = (_doc) => {
             // Only trigger a re-render if the Global Library's token panel is actively open
-            if (this.rendered && !this.isLocal && this.tokenPanelOpen) {
-                // If the currently selected token was just deleted, clear the selection
-                if (this.selectedTokenId === doc.id) {
-                    this.selectedTokenId = null;
-                }
-                this._debouncedTokenRender();
-            }
+            if (this.rendered && !this.isLocal && this.tokenPanelOpen) this._debouncedTokenRender();
         };
 
         this._activeHooks = [];
@@ -136,7 +123,6 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
         // Reset transient UI state so the library opens fresh next time
         this.barAudience = null;
         this.tokenPanelOpen = false;
-        this.selectedTokenId = null;
         this.tokenSearch = "";
         this.showOnlyActive = false;
 
@@ -190,24 +176,13 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
 
             // Token Panel Actions
             toggleTokenPanel: VisageGallery.prototype._onToggleTokenPanel,
-            openTokenPanel: VisageGallery.prototype._onOpenTokenPanel,
-            backToTokenList: VisageGallery.prototype._onBackToTokenList,
+            openTokenHud: VisageGallery.prototype._onOpenTokenHud,
             pingToken: VisageGallery.prototype._onPingToken,
             openLocalLibrary: VisageGallery.prototype._onOpenLocalLibrary,
             updateTokenSearch: VisageGallery.prototype._onUpdateTokenSearch,
             toggleActiveFilter: VisageGallery.prototype._onToggleActiveFilter,
             clearTokenSearch: VisageGallery.prototype._onClearTokenSearch,
-            selectVisage: VisageGallery.prototype._onSelectVisage,
             openShowTo: VisageGallery.prototype._onOpenShowTo,
-            revertGlobal: async function () {
-                await VisageStackController.revertGlobal(this.selectedTokenId);
-            },
-            removeLayer: async function (e, t) {
-                await VisageStackController.removeLayer(this.selectedTokenId, t.dataset.layerId);
-            },
-            toggleVisibility: async function (e, t) {
-                await VisageStackController.toggleLayerVisibility(this.selectedTokenId, t.dataset.layerId);
-            },
         },
     };
 
@@ -245,15 +220,7 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
         const { identities, overlays } = await this._formatAndSplitItems(filteredItems);
 
         // 5. Prepare Token Panel (Global Gallery Only)
-        let sceneTokens = [];
-        let selectedTokenData = null;
-
-        if (!this.isLocal) {
-            sceneTokens = this._prepareSceneTokens();
-            if (this.selectedTokenId) {
-                selectedTokenData = await this._prepareTokenContext(this.selectedTokenId);
-            }
-        }
+        const sceneTokens = this.isLocal ? [] : this._prepareSceneTokens();
 
         const emptyMsg = this.isLocal ? game.i18n.localize("VISAGE.Directory.Empty.Local") : game.i18n.localize("VISAGE.Directory.Empty.Global");
 
@@ -285,7 +252,6 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
             applyBar,
 
             tokenPanelOpen: this.tokenPanelOpen,
-            selectedTokenData: selectedTokenData,
             sceneTokens: sceneTokens,
             tokenSearch: this.tokenSearch,
             showOnlyActive: this.showOnlyActive,
@@ -543,12 +509,6 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
                 card.setAttribute("draggable", "true");
                 card.addEventListener("dragstart", this._onDragStart.bind(this));
             });
-        }
-
-        // Connect Drag & Drop for the Token Manager's active stack
-        if (this.tokenPanelOpen && this.selectedTokenId) {
-            const list = this.element.querySelector(".visage-sortable-list");
-            VisageStackController.bindDragDrop(list, this.selectedTokenId, () => this.render());
         }
     }
 
@@ -987,14 +947,12 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
 
     /**
      * The tokens a card's Apply works on: the actor's token in a local library; in the global
-     * library, the token open in the token manager, or else the tokens selected on the canvas
-     * that this user owns.
+     * library, the tokens selected on the canvas that this user owns.
      * @returns {Token[]}
      * @private
      */
     _applyTargets() {
         if (this.isLocal) return [canvas.tokens.get(this.tokenId)].filter(Boolean);
-        if (this.tokenPanelOpen && this.selectedTokenId) return [canvas.tokens.get(this.selectedTokenId)].filter(Boolean);
         return canvas.tokens.controlled.filter((t) => t.document.isOwner);
     }
 
@@ -1094,15 +1052,7 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
      * @private
      */
     async _applyGlobalVisage(id, name, options = {}) {
-        // --- 1. Token Panel Override ---
-        // If the GM is inspecting a specific token in the slide-over panel
-        if (this.tokenPanelOpen && this.selectedTokenId) {
-            await Visage.apply(this.selectedTokenId, id, { clearStack: false, ...options });
-            return ui.notifications.info(game.i18n.format("VISAGE.Notifications.Applied", { count: 1, label: name }));
-        }
-
-        // --- 2. Global Canvas Logic ---
-        // Apply to ALL selected tokens on canvas
+        // Apply to every selected token this user owns
         const tokens = canvas.tokens.controlled.filter((t) => t.document.isOwner);
         if (tokens.length === 0) {
             return ui.notifications.warn("VISAGE.Notifications.NoTokens", { localize: true });
@@ -1141,25 +1091,17 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
         // No manual render needed as save triggers hooks
     }
 
-    /**
-     * Switches a Visage's automation on or off, from a library card or from a tile in the token
-     * manager. A tile's Visage may be local to the selected token's actor.
-     */
+    /** Switches a library card's automation on or off. */
     async _onToggleAutomation(event, target) {
         event.preventDefault();
         event.stopPropagation();
 
-        const tile = target.closest(".visage-tile");
-        const card = tile ?? target.closest(".visage-card");
+        const card = target.closest(".visage-card");
         if (!card) return;
 
-        const id = tile ? tile.dataset.formKey : card.dataset.id;
-        const actor = tile ? canvas.tokens.get(this.selectedTokenId)?.actor : this.actor;
-        const isLocal = tile ? !!(actor && VisageData.getLocalDictionary(actor)[id]) : this.isLocal;
-        const source = VisageData.getVisage(id, isLocal ? actor : null);
-
+        const source = VisageData.getVisage(card.dataset.id, this.isLocal ? this.actor : null);
         if (!source?.automation) return;
-        if (!isLocal && !game.user.isGM) {
+        if (!this.isLocal && !game.user.isGM) {
             ui.notifications.error("VISAGE.Notifications.Error.PermissionDenied", { localize: true });
             return;
         }
@@ -1167,8 +1109,7 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
         const newEnabled = !source.automation.enabled;
         const payload = foundry.utils.mergeObject(foundry.utils.deepClone(source), { "automation.enabled": newEnabled });
 
-        await VisageData.save(payload, isLocal ? actor : null);
-        if (tile) this.render();
+        await VisageData.save(payload, this.isLocal ? this.actor : null);
     }
 
     /**
@@ -1180,107 +1121,49 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
             const activeStack = VisageStack.read(t);
             const currentIdentityKey = flags.identity || "default";
 
-            // Grab the clean original name
-            const baseName = flags.originalState?.name || t.document.name;
-
-            // Parse the stack for specific modes
-            let activeIdentityName = null;
+            let identityName = null;
             let overlayCount = 0;
-
-            activeStack.forEach((layer) => {
-                if (layer.mode === "identity" || layer.id === currentIdentityKey) {
-                    activeIdentityName = layer.label;
-                } else {
-                    overlayCount++;
-                }
-            });
+            let audienceCount = 0;
+            for (const layer of activeStack) {
+                if (layer.mode === "identity" || layer.id === currentIdentityKey) identityName = layer.label;
+                else overlayCount++;
+                if (VisageAudience.normalise(layer.audience)) audienceCount++;
+            }
 
             return {
                 id: t.id,
-                name: baseName,
+                name: flags.originalState?.name || t.document.name,
                 img: t.document.texture.src,
-                activeIdentityName: activeIdentityName,
-                overlayCount: overlayCount,
-                hasActiveLayers: activeIdentityName !== null || overlayCount > 0,
-                isActive: this.selectedTokenId === t.id,
+                state: VisageGallery._tokenState(identityName, overlayCount, audienceCount),
+                hasAudience: audienceCount > 0,
+                hasActiveLayers: identityName !== null || overlayCount > 0,
             };
         });
 
-        // Apply Filters
-        if (this.showOnlyActive) {
-            sceneTokens = sceneTokens.filter((t) => t.hasActiveLayers);
-        }
+        if (this.showOnlyActive) sceneTokens = sceneTokens.filter((t) => t.hasActiveLayers);
 
         if (this.tokenSearch) {
-            const term = this.tokenSearch.toLowerCase();
-            sceneTokens = sceneTokens.filter((t) => t.name.toLowerCase().includes(term));
+            const term = this.tokenSearch.toLocaleLowerCase(game.i18n.lang);
+            sceneTokens = sceneTokens.filter((t) => t.name.toLocaleLowerCase(game.i18n.lang).includes(term));
         }
 
         return sceneTokens;
     }
 
     /**
-     * Extracts the specific data needed for the HUD partials.
+     * A token manager row's state line: its identity (or its own look), how many overlays it
+     * wears, and how many of its layers have an audience.
+     * @param {string|null} identityName
+     * @param {number} overlayCount
+     * @param {number} audienceCount
+     * @returns {string}
+     * @private
      */
-    async _prepareTokenContext(tokenId) {
-        const token = canvas.tokens.get(tokenId);
-        if (!token) return null;
-
-        const flags = token.document.flags[MODULE_ID] || {};
-        const currentFormKey = flags.identity || "default";
-
-        // Grab the original name for the detail header
-        const baseName = flags.originalState?.name || token.document.name;
-
-        // Generate Default Form
-        const defaultRaw = VisageData.getDefaultAsVisage(token.document);
-        const defaultForm = await VisageData.buildPresentationContext(defaultRaw, { isActive: currentFormKey === "default" });
-        defaultForm.key = "default";
-        defaultForm.themeClass = "visage-theme-local";
-
-        // Fetch and process all available Visages
-        // Exclude global visages as they are already visible in the main gallery,
-        // UNLESS the global visage is the currently active Identity.
-        let allVisages = Visage.getAvailable(tokenId).filter((v) => {
-            if (v.deleted) return false;
-            return v.type !== "global" || v.id === currentFormKey;
-        });
-
-        const processedItems = await Promise.all(
-            allVisages.map(async (v) => {
-                const isGlobal = v.type === "global";
-                const p = await VisageData.buildPresentationContext(v, { isActive: v.id === currentFormKey });
-
-                p.key = v.id;
-                p.themeClass = isGlobal ? "visage-theme-global" : "visage-theme-local";
-
-                p.isLocked = v.playerVisibility === "locked" && !game.user.isGM;
-
-                return p;
-            }),
-        );
-
-        processedItems.sort((a, b) => a.label.localeCompare(b.label));
-
-        const localDict = VisageData.getLocalDictionary(token.actor);
-
-        const activeStack = VisageStack.read(token)
-            .filter((layer) => layer.id !== currentFormKey)
-            .map((layer) => ({
-                id: layer.id,
-                label: layer.label,
-                themeClass: !localDict[layer.id] ? "visage-theme-global" : "visage-theme-local",
-                disabled: layer.disabled,
-            }))
-            .reverse();
-
-        return {
-            token: token,
-            baseName: baseName,
-            identities: [defaultForm, ...processedItems.filter((v) => v.mode === "identity")],
-            overlays: processedItems.filter((v) => v.mode === "overlay"),
-            activeStack: activeStack,
-        };
+    static _tokenState(identityName, overlayCount, audienceCount) {
+        const parts = [identityName ?? game.i18n.localize("VISAGE.Gallery.OwnLook")];
+        if (overlayCount) parts.push(game.i18n.format(overlayCount === 1 ? "VISAGE.Gallery.OverlayOne" : "VISAGE.Gallery.OverlayMany", { count: overlayCount }));
+        if (audienceCount) parts.push(game.i18n.format(audienceCount === 1 ? "VISAGE.Gallery.AudienceOne" : "VISAGE.Gallery.AudienceMany", { count: audienceCount }));
+        return parts.join(" · ");
     }
 
     // --- Action Listeners ---
@@ -1298,16 +1181,15 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
         this.render();
     }
 
-    _onOpenTokenPanel(event, target) {
-        // Prevent opening if the user clicked the ping button
-        if (event.target.closest('[data-action="pingToken"]')) return;
-        this.selectedTokenId = target.dataset.tokenId;
-        this.render();
-    }
-
-    _onBackToTokenList(_event, _target) {
-        this.selectedTokenId = null;
-        this.render();
+    /**
+     * Opens a token's Selector HUD beside its row in the token manager, through the API (as
+     * Filroden's HUD for RMU does). It can be pinned from there.
+     */
+    _onOpenTokenHud(event, target) {
+        event.stopPropagation();
+        const tokenId = target.dataset.tokenId;
+        if (!tokenId) return;
+        game.modules.get(MODULE_ID).api.openSelector(tokenId, { anchor: target.closest(".visage-token-row") ?? target });
     }
 
     _onPingToken(event, target) {
@@ -1354,19 +1236,5 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
     _onClearTokenSearch(_event, _target) {
         this.tokenSearch = "";
         this.render();
-    }
-
-    async _onSelectVisage(event, target) {
-        // This catches tile clicks in the side panel
-        const formKey = target.dataset.formKey;
-        if (formKey && this.selectedTokenId) {
-            if (formKey === "default") {
-                const token = canvas.tokens.get(this.selectedTokenId);
-                const currentIdentity = token.document.getFlag(MODULE_ID, "identity");
-                if (currentIdentity) await Visage.remove(this.selectedTokenId, currentIdentity);
-            } else {
-                await Visage.apply(this.selectedTokenId, formKey);
-            }
-        }
     }
 }

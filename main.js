@@ -161,7 +161,6 @@ Hooks.once("init", () => {
             "modules/visage/templates/parts/visage-condition-operator.hbs",
             "modules/visage/templates/parts/visage-condition-test.hbs",
             "modules/visage/templates/parts/visage-editor-triggers.hbs",
-            "modules/visage/templates/parts/visage-active-stack.hbs",
             "modules/visage/templates/parts/visage-hud-stack.hbs",
             "modules/visage/templates/parts/visage-show-to.hbs",
             "modules/visage/templates/parts/visage-local-grid.hbs",
