@@ -1464,7 +1464,7 @@ li.context-item .visage-icon-domino {
     background: var(--visage-bg-panel);
     padding: var(--visage-size-10) var(--visage-size-8);
     margin: 0;
-    margin-block-end: var(--visage-size-10);
+    margin-block: var(--visage-size-10);
     border-radius: var(--visage-radius-small);
     border-block-end: 2px solid var(--visage-accent-main);
     color: var(--visage-accent-main);
