@@ -33,6 +33,11 @@
     font-family: var(--visage-font-family) !important;
 }
 
+/* Foundry gives form controls its own font (var(--font-sans)); Visage's take the interface font */
+.visage :is(button, input, select, textarea) {
+    font-family: inherit;
+}
+
 .visage-error-text {
     color: var(--visage-color-danger) !important;
 }
@@ -642,7 +647,7 @@ li.context-item .visage-icon-domino {
 }
 
 .visage.visage-selector-app .window-content {
-    max-height: 80vh;
+    max-height: min(var(--visage-hud-space, 80vh), 36rem);
     background-color: var(--visage-bg-panel) !important;
     border: 1px solid var(--visage-border-main);
     border-radius: var(--visage-radius-large);
@@ -692,7 +697,7 @@ li.context-item .visage-icon-domino {
     margin: 0;
     padding: 0;
     border: none;
-    font-family: var(--visage-font-display);
+    font-family: var(--visage-font-display) !important;
     font-size: var(--visage-size-14);
     font-weight: 600;
     line-height: var(--visage-line-height-heading);
@@ -714,6 +719,7 @@ li.context-item .visage-icon-domino {
     justify-content: center;
     width: var(--visage-size-32);
     height: var(--visage-size-32);
+    min-height: 0;
     padding: 0;
     border: 1px solid transparent;
     border-radius: var(--visage-radius-small);
@@ -939,6 +945,7 @@ li.context-item .visage-icon-domino {
     margin: var(--visage-size-4) 0 var(--visage-size-2);
     padding: 0;
     border: none;
+    line-height: var(--visage-line-height-heading);
     color: var(--visage-text-muted);
     font-family: var(--visage-font-family);
     font-size: var(--visage-size-11);
@@ -959,6 +966,10 @@ li.context-item .visage-icon-domino {
     margin: 0;
     padding: 0;
     list-style: none;
+}
+
+.visage .visage-hud-rows > li {
+    margin: 0;
 }
 
 .visage .visage-hud .visage-hud-row {
@@ -1075,6 +1086,323 @@ li.context-item .visage-icon-domino {
 .visage .visage-hud-row-note {
     color: var(--visage-text-secondary);
     font-size: var(--visage-size-12);
+}
+
+/* --- Apply bar --- */
+
+.visage .visage-hud-applybar {
+    align-items: center;
+    justify-content: flex-end;
+    background: var(--visage-bg-raised);
+}
+
+.visage .visage-hud-applybar-label {
+    flex: 1;
+    min-width: 0;
+    color: var(--visage-text-secondary);
+    font-size: var(--visage-size-12);
+}
+
+.visage .visage-hud-showto {
+    max-width: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.visage .visage-hud-showto.is-set {
+    border-color: var(--visage-border-selected);
+    color: var(--visage-accent-secondary);
+}
+
+.visage .visage-hud-showto.is-set:not(:disabled):hover {
+    border-color: var(--visage-border-selected);
+    color: var(--visage-accent-secondary);
+}
+
+/* --- Show to popover (placed in the document body, beside its anchor) --- */
+
+.visage.visage-show-to {
+    position: fixed;
+    z-index: 9000;
+    display: flex;
+    flex-direction: column;
+    gap: var(--visage-size-8);
+    width: 20rem;
+    max-height: 70vh;
+    padding: var(--visage-size-10);
+    border: 1px solid var(--visage-border-strong);
+    border-radius: var(--visage-radius-medium);
+    background: var(--visage-bg-panel);
+    box-shadow: var(--visage-shadow-window);
+    color: var(--visage-text-primary);
+    font-family: var(--visage-font-family);
+    font-size: var(--visage-size-13);
+    text-shadow: none;
+}
+
+.visage.visage-show-to.is-notice {
+    flex-direction: row;
+    align-items: flex-start;
+    width: 18rem;
+}
+
+.visage.visage-show-to.is-notice > .visage-icon {
+    flex: none;
+    width: var(--visage-size-16);
+    height: var(--visage-size-16);
+    min-width: var(--visage-size-16);
+    margin-block-start: var(--visage-size-2);
+    color: var(--visage-accent-secondary);
+}
+
+.visage .visage-show-to-text {
+    flex: 1;
+    line-height: var(--visage-line-height-body);
+}
+
+.visage .visage-show-to-head {
+    display: flex;
+    align-items: center;
+    gap: var(--visage-size-8);
+}
+
+.visage .visage-show-to-title {
+    flex: 1;
+    min-width: 0;
+    font-weight: bold;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.visage .visage-show-to-close {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--visage-size-24);
+    height: var(--visage-size-24);
+    min-height: 0;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--visage-radius-small);
+    background: transparent;
+    color: var(--visage-text-secondary);
+}
+
+.visage .visage-show-to-close .visage-icon {
+    width: var(--visage-size-16);
+    height: var(--visage-size-16);
+    min-width: var(--visage-size-16);
+}
+
+.visage .visage-show-to-kinds {
+    display: flex;
+    align-self: flex-start;
+    max-width: 100%;
+    border: 1px solid var(--visage-border-strong);
+    border-radius: var(--visage-radius-small);
+    overflow: hidden;
+}
+
+.visage .visage-show-to-kinds button {
+    width: auto;
+    height: auto;
+    min-height: 0;
+    padding: var(--visage-size-4) var(--visage-size-10);
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--visage-text-secondary);
+    font-size: var(--visage-size-12);
+    white-space: nowrap;
+}
+
+.visage .visage-show-to-kinds button + button {
+    border-inline-start: 1px solid var(--visage-border-strong);
+}
+
+.visage .visage-show-to-kinds button.active,
+.visage .visage-show-to-kinds button.active:not(:disabled):hover {
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
+}
+
+.visage .visage-show-to-targets,
+.visage .visage-show-to-confirm {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--visage-size-6);
+    width: auto;
+    height: auto;
+    min-height: var(--visage-size-32);
+    padding: 0 var(--visage-size-10);
+    border: 1px solid var(--visage-border-strong);
+    border-radius: var(--visage-radius-small);
+    background: transparent;
+    color: var(--visage-text-primary);
+    font-size: var(--visage-size-12);
+}
+
+.visage .visage-show-to-targets .visage-icon,
+.visage .visage-show-to-confirm .visage-icon {
+    width: var(--visage-size-16);
+    height: var(--visage-size-16);
+    min-width: var(--visage-size-16);
+}
+
+.visage .visage-show-to-targets:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.visage .visage-show-to-count {
+    min-width: var(--visage-size-20);
+    padding: 0 var(--visage-size-6);
+    border-radius: 999px;
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
+    font-family: var(--visage-font-readout);
+    font-size: var(--visage-size-11);
+    font-weight: 600;
+    line-height: 1.5;
+}
+
+.visage .visage-show-to-caption {
+    margin: 0;
+    color: var(--visage-text-muted);
+    font-size: var(--visage-size-12);
+}
+
+.visage .visage-show-to-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--visage-size-2);
+    min-height: 0;
+    max-height: 16rem;
+    overflow-y: auto;
+}
+
+.visage .visage-show-to-token {
+    display: flex;
+    align-items: center;
+    gap: var(--visage-size-8);
+    padding: var(--visage-size-4) var(--visage-size-6);
+    border-radius: var(--visage-radius-small);
+    cursor: pointer;
+}
+
+.visage .visage-show-to-token:hover {
+    background: var(--visage-bg-hover);
+}
+
+.visage .visage-show-to-token.checked {
+    background: var(--visage-bg-selected);
+}
+
+.visage .visage-show-to-token input {
+    flex: none;
+    margin: 0;
+}
+
+.visage .visage-show-to-thumb {
+    flex: none;
+    width: var(--visage-size-24);
+    height: var(--visage-size-24);
+    overflow: hidden;
+    border-radius: var(--visage-radius-small);
+    background: var(--visage-bg-base);
+}
+
+.visage .visage-show-to-thumb img,
+.visage .visage-show-to-thumb video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border: none;
+}
+
+.visage .visage-show-to-name {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.visage .visage-show-to-target {
+    flex: none;
+    width: var(--visage-size-14);
+    height: var(--visage-size-14);
+    min-width: var(--visage-size-14);
+    color: var(--visage-accent-secondary);
+}
+
+.visage .visage-show-to-badge {
+    flex: none;
+    max-width: 6rem;
+    padding: 0 var(--visage-size-6);
+    border: 1px solid var(--visage-border-main);
+    border-radius: var(--visage-radius-small);
+    color: var(--visage-text-secondary);
+    font-size: var(--visage-size-11);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.visage .visage-show-to-badge.is-bearer {
+    border-color: var(--visage-border-selected);
+    color: var(--visage-accent-secondary);
+}
+
+.visage .visage-show-to-summary {
+    display: flex;
+    flex-direction: column;
+    gap: var(--visage-size-4);
+    padding-block-start: var(--visage-size-8);
+    border-block-start: 1px solid var(--visage-border-main);
+    font-size: var(--visage-size-12);
+    line-height: var(--visage-line-height-body);
+}
+
+.visage .visage-show-to-line {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--visage-size-6);
+    color: var(--visage-text-secondary);
+}
+
+.visage .visage-show-to-line .visage-icon {
+    flex: none;
+    width: var(--visage-size-14);
+    height: var(--visage-size-14);
+    min-width: var(--visage-size-14);
+    margin-block-start: var(--visage-size-2);
+    color: var(--visage-color-success);
+}
+
+.visage .visage-show-to-line.is-left-out,
+.visage .visage-show-to-line.is-left-out .visage-icon {
+    color: var(--visage-color-warning);
+}
+
+.visage .visage-show-to-foot {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.visage .visage-show-to-confirm {
+    border-color: var(--visage-fill-accent-edge);
+    background: var(--visage-fill-accent);
+    color: var(--visage-text-on-accent);
+}
+
+.visage .visage-show-to-confirm:not(:disabled):hover {
+    border-color: var(--visage-fill-accent-edge);
+    background: var(--visage-fill-accent-hover);
+    color: var(--visage-text-on-accent);
 }
 
 /* --- Section Headers (Sticky) --- */
@@ -1421,6 +1749,12 @@ li.context-item .visage-icon-domino {
 .visage-icon.layers-clear {
     --visage-icon-mask: url("../icons/layers_clear.svg");
 }
+.visage-icon.audience {
+    --visage-icon-mask: url("../icons/person.svg");
+}
+.visage-icon.region {
+    --visage-icon-mask: url("../icons/grid_3x3.svg");
+}
 .visage-icon.add {
     --visage-icon-mask: url("../icons/add.svg");
 }
@@ -1590,9 +1924,6 @@ li.context-item .visage-icon-domino {
 .visage-icon.stars {
     --visage-icon-mask: url("../icons/stars.svg");
     color: var(--visage-accent-main);
-}
-.visage-icon.layers-clear {
-    --visage-icon-mask: url("../icons/layers_clear.svg");
 }
 
 #token-hud .control-icon .visage-icon,
@@ -4223,6 +4554,10 @@ li.context-item .visage-icon-domino {
     color: var(--visage-color-warning);
 }
 
+.visage .visage-vcard-glyph.region {
+    color: var(--visage-accent-secondary);
+}
+
 .visage .visage-vcard-glyph.automation {
     cursor: pointer;
     color: var(--visage-text-muted);
@@ -4363,6 +4698,14 @@ li.context-item .visage-icon-domino {
 /* Card tooltip (inside Foundry's tooltip element) */
 #tooltip.visage-tooltip:has(.visage-vcard-tip) {
     max-width: 22rem !important;
+}
+
+#tooltip.visage-tooltip,
+#tooltip.visage-tooltip *,
+.visage .visage-vcard-name,
+.visage .visage-hud-title,
+.visage .visage-hud-sect {
+    text-shadow: none;
 }
 
 .visage-vcard-tip {
