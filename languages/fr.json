@@ -726,5 +726,18 @@
     "VISAGE.Card.MoreChanges": "Autres changements",
     "VISAGE.Card.MakeOverlay": "En faire une superposition",
     "VISAGE.Card.MakeIdentity": "En faire une identité",
+    "VISAGE.HUD.TabApply": "Appliquer",
+    "VISAGE.HUD.TabOnToken": "Sur ce pion",
+    "VISAGE.HUD.OpenLibrary": "Ouvrir la bibliothèque",
+    "VISAGE.HUD.Search": "Rechercher des Visages",
+    "VISAGE.HUD.NoMatch": "Aucun Visage ne correspond à votre recherche.",
+    "VISAGE.HUD.FilterAll": "Tous",
+    "VISAGE.HUD.FilterOwn": "Cet acteur",
+    "VISAGE.HUD.FilterTooltip": "Afficher tous les Visages utilisables par ce pion, ou seulement ceux de son acteur",
+    "VISAGE.HUD.OverlaysTop": "Superpositions, par priorité décroissante",
+    "VISAGE.HUD.NoOverlays": "Aucune superposition sur ce pion.",
+    "VISAGE.HUD.Identity": "Identité",
+    "VISAGE.HUD.RemoveIdentity": "Retirer cette identité",
+    "VISAGE.HUD.OwnLook": "{name} : apparence d'origine",
     "_comment": "Updated to v5.15.0"
 }

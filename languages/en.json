@@ -761,5 +761,18 @@
     "VISAGE.Card.DefaultNote": "The token's own appearance, with no changes.",
     "VISAGE.Card.MoreChanges": "More changes",
     "VISAGE.Card.MakeOverlay": "Make it an overlay",
-    "VISAGE.Card.MakeIdentity": "Make it an identity"
+    "VISAGE.Card.MakeIdentity": "Make it an identity",
+    "VISAGE.HUD.TabApply": "Apply",
+    "VISAGE.HUD.TabOnToken": "On this token",
+    "VISAGE.HUD.OpenLibrary": "Open the library",
+    "VISAGE.HUD.Search": "Search Visages",
+    "VISAGE.HUD.NoMatch": "No Visages match your search.",
+    "VISAGE.HUD.FilterAll": "All",
+    "VISAGE.HUD.FilterOwn": "This actor's",
+    "VISAGE.HUD.FilterTooltip": "Show every Visage this token can use, or only its actor's own",
+    "VISAGE.HUD.OverlaysTop": "Overlays, highest priority first",
+    "VISAGE.HUD.NoOverlays": "No overlays on this token.",
+    "VISAGE.HUD.Identity": "Identity",
+    "VISAGE.HUD.RemoveIdentity": "Remove this identity",
+    "VISAGE.HUD.OwnLook": "{name}'s own look"
 }

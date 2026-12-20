@@ -671,6 +671,15 @@
             },
         },
         {
+            name: "Selector HUD: on this token",
+            async run(token) {
+                await kit.applyVisage(token, LOCAL_ID);
+                const selector = await openSelector(token);
+                await click(selector, '.visage-hud-tab[data-tab="stack"]', "the On this token tab");
+                await checkWindow("selector-stack", `#${selector.id}`);
+            },
+        },
+        {
             name: "Module settings",
             async run() {
                 await openSettings();
