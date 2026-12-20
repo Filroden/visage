@@ -24,7 +24,8 @@ export class VisageShowTo {
     /**
      * @param {Object} options
      * @param {() => Token[]} options.getTokens - The tokens wearing, or about to wear, the layer.
-     *   The list of tokens to choose from is their scene's.
+     *   The list of tokens to choose from is their scene's, or the viewed scene's when there are
+     *   none yet (the apply bar, before any token is selected).
      * @param {() => void} [options.onClose] - Called whenever the popover closes.
      */
     constructor({ getTokens, onClose } = {}) {
@@ -319,8 +320,8 @@ export class VisageShowTo {
      */
     _tokens() {
         const bearers = this.getTokens().filter(Boolean);
-        if (!bearers.length) return [];
-        const scene = bearers[0].document.parent;
+        const scene = this._scene();
+        if (!scene) return [];
         const bearerIds = new Set(bearers.map((token) => token.id));
         const bearerBadge = game.i18n.localize(bearers.length === 1 ? "VISAGE.ShowTo.ThisToken" : "VISAGE.ShowTo.WearingIt");
         const targets = new Set(this._targetIds());
@@ -345,9 +346,14 @@ export class VisageShowTo {
             .sort((a, b) => Number(b.checked) - Number(a.checked) || Number(b.targeted) - Number(a.targeted) || a.name.localeCompare(b.name, lang));
     }
 
+    /** The scene whose tokens can be chosen: the bearers', or the viewed scene. @private */
+    _scene() {
+        return this.getTokens().find(Boolean)?.document.parent ?? canvas.scene ?? null;
+    }
+
     /** This user's targeted tokens on the bearer's scene. @private */
     _targetIds() {
-        const scene = this.getTokens().find(Boolean)?.document.parent;
+        const scene = this._scene();
         return [...game.user.targets].filter((token) => token.document.parent === scene).map((token) => token.id);
     }
 
