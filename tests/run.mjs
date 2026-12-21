@@ -508,6 +508,7 @@ function printWorld(report) {
 /** The first line of a message, without terminal colour codes. */
 const firstLine = (message) =>
     String(message ?? "")
+        // eslint-disable-next-line no-control-regex -- the escape character starts each colour code
         .replace(/\u001b\[[0-9;]*m/g, "")
         .split("\n")[0]
         .trim();

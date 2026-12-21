@@ -2015,10 +2015,12 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 
     /**
-     * Names of the viewed scene's regions that are attached to a token, offered for the region
-     * field: first those attached to the editor's own token (the local editor), then the rest,
-     * each once. A region attached to no token is left out, since a region audience only looks
-     * at the regions attached to the token wearing the Visage.
+     * Names of regions offered for the region field, each once and in name order. A region
+     * audience only looks at the regions attached to the token wearing the Visage, so a local
+     * Visage (worn by its own token) is offered only the regions attached to the editor's token.
+     * That also keeps a player from learning what is attached to other tokens. A global Visage
+     * can be worn by any token, so the GM is offered the viewed scene's regions attached to any
+     * token.
      * @returns {string[]}
      * @private
      */
@@ -2027,12 +2029,12 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             const token = region.attachment?.token;
             return (typeof token === "string" ? token : token?.id) ?? null;
         };
-        const regions = [...(canvas.scene?.regions ?? [])].filter((region) => region.name && attachedId(region));
-        const tokenId = this.isLocal ? this.tokenId : null;
-        const byName = (a, b) => a.localeCompare(b);
-        const own = regions.filter((region) => tokenId && attachedId(region) === tokenId).map((region) => region.name);
-        const others = regions.map((region) => region.name);
-        return [...new Set([...own.sort(byName), ...others.sort(byName)])];
+        const regions = [...(canvas.scene?.regions ?? [])].filter((region) => {
+            if (!region.name) return false;
+            const bearer = attachedId(region);
+            return this.isLocal ? Boolean(this.tokenId) && bearer === this.tokenId : Boolean(bearer);
+        });
+        return [...new Set(regions.map((region) => region.name))].sort((a, b) => a.localeCompare(b));
     }
 
     /**

@@ -316,7 +316,7 @@
 
     /** Puts the bearer in an active combat, so the tracker's row can be checked. */
     async function startCombat(context, bearer) {
-        const combat = await Combat.implementation.create({ scene: context.scene.id, active: true });
+        const combat = await CONFIG.Combat.documentClass.create({ scene: context.scene.id, active: true });
         restorers.push(() => combat.delete());
         await combat.createEmbeddedDocuments("Combatant", [{ tokenId: bearer.id, sceneId: context.scene.id, actorId: bearer.actor?.id }]);
         return combat;
@@ -911,7 +911,7 @@
         },
         {
             name: "A player may apply a Visage's own region rule with audiences turned off, but not choose a region audience",
-            async run({ token, other }, context) {
+            async run({ token }, context) {
                 requireActiveGM();
                 requirePlayer(context);
                 await withSetting("playerAudiences", false, async () => {
