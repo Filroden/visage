@@ -1058,6 +1058,9 @@ export class VisageSequencer {
     }
 
     static _stopAudioInstance(soundOrPromise) {
+        // A sound waiting for its delay, or still loading, is held in a wrapper (see _playAudioEffects)
+        if (soundOrPromise?.isTimeout) return clearTimeout(soundOrPromise.id);
+        if (soundOrPromise?.isPromise) soundOrPromise = soundOrPromise.playResult;
         if (soundOrPromise instanceof Promise) {
             soundOrPromise.then((s) => {
                 if (s && typeof s.stop === "function") {

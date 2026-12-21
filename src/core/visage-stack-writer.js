@@ -371,10 +371,26 @@ export class VisageStackWriter {
      * @private
      */
     static _audienceRefusal(tokenDoc, layer, { switchIdentity, clearStack }, user) {
-        if (!Object.hasOwn(layer, "audience") || layer.audience === null) return null;
-        if (VisageAudience.problem(layer.audience)) return REFUSALS.badPayload;
-        if (!VisageAudience.normalise(layer.audience)) return null;
+        if (!Object.hasOwn(layer, "audience")) return null;
+        if (layer.audience !== null && VisageAudience.problem(layer.audience)) return REFUSALS.badPayload;
+        if (!VisageAudience.normalise(layer.audience)) return this._overridesOwnRule(tokenDoc, layer.id, user) ? REFUSALS.playerAudiences : null;
         return this._newAudienceRefusal(tokenDoc, layer, layer.audience, switchIdentity || clearStack, user);
+    }
+
+    /**
+     * Whether showing a layer to everyone would set aside its Visage's own region rule for a
+     * player the world setting stops from setting audiences. That is a choice of audience too, so
+     * a hidden aura can't be shown to everyone by applying it with no audience.
+     * @param {TokenDocument} tokenDoc
+     * @param {string} visageId - The layer's id (its Visage's).
+     * @param {User} user
+     * @returns {boolean}
+     * @private
+     */
+    static _overridesOwnRule(tokenDoc, visageId, user) {
+        if (user.isGM || game.settings.get(MODULE_ID, "playerAudiences")) return false;
+        const found = VisageVisibility.find(tokenDoc.actor, visageId);
+        return Boolean(VisageAudience.normalise(found?.data?.audience));
     }
 
     /**

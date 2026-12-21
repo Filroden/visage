@@ -862,5 +862,6 @@
     "VISAGE.Audience.Editor.Groups": "Shown with an audience: {shown}. Left out: {leftOut}.",
     "VISAGE.Audience.Editor.NothingToShow": "Nothing this Visage changes can be shown to only some tokens, so it can't have a region audience.",
     "VISAGE.Audience.Editor.NothingSave": "Visage | Nothing this Visage changes can be shown to only some tokens, so it can't keep its region audience. Choose Everyone in Audience.",
-    "VISAGE.Audience.Editor.IdentitySave": "Visage | Identities are seen by everyone, so this one can't keep its region audience. Make it an overlay, or switch to Overlay and choose Everyone in Audience."
+    "VISAGE.Audience.Editor.IdentitySave": "Visage | Identities are seen by everyone, so this one can't keep its region audience. Make it an overlay, or switch to Overlay and choose Everyone in Audience.",
+    "VISAGE.Notifications.IdentityRegionRule": "Visage | {label} has a region audience, and identities are seen by everyone. Choose Everyone in its Audience view first."
 }

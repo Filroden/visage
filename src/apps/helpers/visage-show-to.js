@@ -115,7 +115,10 @@ export class VisageShowTo {
     /** The audience the popover holds: null for everyone, otherwise `{ kind, tokens }`. */
     get audience() {
         if (!this.state || this.state.kind === "everyone") return null;
-        return VisageAudience.normalise({ kind: this.state.kind, tokens: [...this.state.tokens] });
+        // A token deleted since the audience was set can't be ticked off, so it is left out
+        const scene = this._scene();
+        const tokens = [...this.state.tokens].filter((id) => !scene || scene.tokens.has(id));
+        return VisageAudience.normalise({ kind: this.state.kind, tokens });
     }
 
     /**
@@ -328,8 +331,7 @@ export class VisageShowTo {
         const chosen = this.state.tokens;
         const lang = game.i18n.lang;
 
-        return canvas.tokens.placeables
-            .filter((token) => token.document.parent === scene && (game.user.isGM || token.isVisible))
+        return this._listed(scene)
             .map((token) => {
                 const src = token.document.texture?.src ?? "";
                 return {
@@ -405,9 +407,27 @@ export class VisageShowTo {
         this._render();
     }
 
-    /** Replaces the ticked tokens with this user's targets. @private */
+    /**
+     * The scene's tokens this user can choose from: every token for a GM, and for a player the
+     * tokens they can see now.
+     * @param {Scene} scene
+     * @returns {Token[]}
+     * @private
+     */
+    _listed(scene) {
+        return canvas.tokens.placeables.filter((token) => token.document.parent === scene && (game.user.isGM || token.isVisible));
+    }
+
+    /**
+     * Replaces the ticked tokens with this user's targets. Tokens in the audience that a player
+     * can't see now aren't in their list, so they are kept rather than dropped unseen.
+     * @private
+     */
     _useTargets() {
-        this.state.tokens = new Set(this._targetIds());
+        const scene = this._scene();
+        const listed = new Set(scene ? this._listed(scene).map((token) => token.id) : []);
+        const unseen = [...this.state.tokens].filter((id) => !listed.has(id) && scene?.tokens.has(id));
+        this.state.tokens = new Set([...unseen, ...this._targetIds()]);
         this._render();
     }
 

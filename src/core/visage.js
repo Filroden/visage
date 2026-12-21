@@ -202,6 +202,8 @@ export class Visage {
             audience = this._resolveAudience(token, options.audience);
             if (audience === undefined) return false;
             if (audience && !this._mayHaveAudience(data, becomesIdentity, VisageAudience.same(audience, ownRule))) return false;
+            // Showing a Visage with its own region rule to everyone is a choice of audience too
+            if (!audience && ownRule && !this._playersMaySetAudiences()) return false;
         } else if (ownRule && !this._mayHaveAudience(data, becomesIdentity, true)) {
             return false;
         }

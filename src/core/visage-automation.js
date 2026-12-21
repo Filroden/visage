@@ -3,6 +3,7 @@ import { MODULE_ID } from "./visage-constants.js";
 import { VisageDataPaths } from "./visage-data-paths.js";
 import { Visage } from "./visage.js";
 import { VisageStack } from "./visage-stack.js";
+import { VisageAudience } from "./visage-audience.js";
 
 /**
  * What an evaluation does with a Visage that is already applied (see _layerChange): nothing, a
@@ -537,6 +538,8 @@ export class VisageAutomation {
 
         for (const visage of finalApplies) {
             const needsRefresh = refreshSet.has(visage.id);
+            // A refresh removes the layer first, so an audience chosen for it is read beforehand
+            const audience = needsRefresh ? this._keptAudience(token, visage) : undefined;
 
             // Force a synchronous teardown to bypass the API's duplicate prevention guard
             if (needsRefresh) {
@@ -547,9 +550,30 @@ export class VisageAutomation {
             }
 
             if (needsRefresh || !(await VisageApi.isActive(token.id, visage.id))) {
-                await VisageApi.apply(token.id, visage.id, { triggeringEffects: triggeringEffects.get(visage.id) ?? [] });
+                const options = { triggeringEffects: triggeringEffects.get(visage.id) ?? [] };
+                if (audience) options.audience = audience;
+                await VisageApi.apply(token.id, visage.id, options);
             }
         }
+    }
+
+    /**
+     * The "only" or "except" audience a refreshed layer had, to give it again once it is applied
+     * afresh, so a refresh can't show it to tokens it was hidden from. Tokens no longer on the
+     * scene are left out. A region rule isn't kept (it comes from the Visage each time), and
+     * neither is any audience the Visage can no longer have (it became an identity, or has
+     * nothing an audience can be shown).
+     * @param {Token} token
+     * @param {Object} visage - The Visage as the automation holds it.
+     * @returns {Object|undefined}
+     * @private
+     */
+    static _keptAudience(token, visage) {
+        const audience = Visage.getAudience(token, visage.id);
+        if (!audience || audience.kind === VisageAudience.KINDS.REGION) return undefined;
+        if (visage.mode === "identity" || !VisageAudience.canShow(visage.changes ?? {})) return undefined;
+        const scene = token.document.parent;
+        return { kind: audience.kind, tokens: audience.tokens.filter((id) => scene.tokens.has(id)) };
     }
 
     /**

@@ -80,8 +80,8 @@ function removePath(changes, path) {
  * The token's document holds the public appearance (see VisageAudience). On each client, the
  * viewers are the tokens its user is looking through:
  * - the tokens the user controls on the viewed scene;
- * - with none controlled, for a player, the tokens with sight whose actor they own (any they own,
- *   on a scene without token vision). Foundry's vision also looks through tokens the player only
+ * - with none controlled, for a player, the tokens with sight whose actor they own and the GM
+ *   hasn't hidden (any they own and can see, on a scene without token vision). Foundry's vision also looks through tokens the player only
  *   observes, but an audience names tokens, so a player who observes another player's character
  *   or a shared token would see overlays meant only for it whenever they controlled nothing
  *   (opening Token Config releases the token it configures, for one);
@@ -156,6 +156,10 @@ export class VisageView {
         for (const hook of ["createRegion", "updateRegion", "deleteRegion"]) Hooks.on(hook, (region) => this._onRegionChanged(region));
         Hooks.on("updateActor", (actor, changes) => {
             if ("ownership" in changes && !game.user.isGM) this.schedule();
+        });
+        // Switching token vision on or off changes which tokens a player with none selected sees through
+        Hooks.on("updateScene", (scene, changes) => {
+            if ("tokenVision" in changes && scene === canvas.scene && !game.user.isGM) this.schedule();
         });
     }
 
@@ -289,7 +293,7 @@ export class VisageView {
         if (game.user.isGM) return new Set();
 
         const needsSight = Boolean(scene.tokenVision);
-        const seeing = scene.tokens.filter((doc) => (!needsSight || doc.sight?.enabled) && doc.actor?.testUserPermission(game.user, "OWNER"));
+        const seeing = scene.tokens.filter((doc) => !doc.hidden && (!needsSight || doc.sight?.enabled) && doc.actor?.testUserPermission(game.user, "OWNER"));
         return new Set(seeing.map((doc) => doc.id));
     }
 
@@ -439,7 +443,7 @@ export class VisageView {
      * @private
      */
     static _changesViewers(changes) {
-        if ("sight" in changes || "actorLink" in changes || "actorId" in changes || foundry.utils.hasProperty(changes, "delta.ownership")) return true;
+        if ("sight" in changes || "hidden" in changes || "actorLink" in changes || "actorId" in changes || foundry.utils.hasProperty(changes, "delta.ownership")) return true;
         return "_regions" in changes && this._regionBearers.size > 0;
     }
 

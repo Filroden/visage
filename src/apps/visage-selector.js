@@ -458,7 +458,8 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         const identityLayer = currentFormKey === "default" ? null : activeStack.find((layer) => layer.id === currentFormKey);
         const identityRow = identityLayer ? stackRow(identityLayer) : null;
 
-        const tokenName = token.document.name || token.name || "";
+        // The token's own name, not one a Visage gives it
+        const tokenName = token.document.getFlag(MODULE_ID, "originalState")?.name || token.document.name || token.name || "";
         const ownLook = {
             label: game.i18n.format("VISAGE.HUD.OwnLook", { name: tokenName }),
             icon: defaultForm.resolvedPath || token.document.texture?.src || "icons/svg/mystery-man.svg",

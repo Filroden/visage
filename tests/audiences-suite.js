@@ -910,7 +910,7 @@
             },
         },
         {
-            name: "A player may apply a Visage's own region rule with audiences turned off, but not choose a region audience",
+            name: "A player may apply a Visage's own region rule with audiences turned off, but not choose a region audience or show it to everyone",
             async run({ token }, context) {
                 requireActiveGM();
                 requirePlayer(context);
@@ -923,6 +923,9 @@
                     expectRefused(await playerCalls(token, "apply", IDS.mark, { audience: { region: AURA_REGION } }), "the player's apply with a region audience it chose");
                     expectRefused(await playerCalls(token, "setAudience", IDS.aura, { region: OTHER_REGION }), "the player's setAudience with a region other than the Visage's rule");
                     expectRefusedByGM(await playerSendsChange(token, "setAudience", { layerId: IDS.aura, audience: { kind: "region", region: OTHER_REGION } }), "a region audience sent straight to the writer");
+                    expectRefused(await playerCalls(token, "apply", IDS.aura, { audience: null }), "the player's apply showing the Visage with a region rule to everyone");
+                    const toEveryone = { ...foundry.utils.deepClone(layerOf(token, IDS.aura)), audience: null };
+                    expectRefusedByGM(await playerSendsChange(token, "apply", { layer: toEveryone }), "a layer with a region rule shown to everyone, sent straight to the writer");
                     await expectUnchanged(token, before, "with audiences turned off for players");
                 });
             },

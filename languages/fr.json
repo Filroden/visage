@@ -827,5 +827,6 @@
     "VISAGE.Audience.Editor.NothingToShow": "Rien de ce que change ce Visage ne peut être montré à certains pions seulement : il ne peut pas avoir de public de région.",
     "VISAGE.Audience.Editor.NothingSave": "Visage | Rien de ce que change ce Visage ne peut être montré à certains pions seulement : il ne peut pas garder son public de région. Choisissez Tout le monde dans Public.",
     "VISAGE.Audience.Editor.IdentitySave": "Visage | Les identités sont vues par tous : celle-ci ne peut pas garder son public de région. Faites-en une superposition, ou passez en Superposition et choisissez Tout le monde dans Public.",
+    "VISAGE.Notifications.IdentityRegionRule": "Visage | {label} a un public de région, et les identités sont vues par tous. Choisissez d'abord Tout le monde dans sa vue Public.",
     "_comment": "Updated to v5.15.0"
 }

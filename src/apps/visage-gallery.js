@@ -81,7 +81,9 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
         };
 
         // Scene Change Listener
+        // The apply bar's tokens belong to the scene it was set on, so it starts again on a new one
         this._onCanvasReady = () => {
+            this.barAudience = null;
             if (this.rendered && !this.isLocal) this.render();
         };
 
@@ -645,16 +647,11 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
 
         const card = target.closest(".visage-card");
         const visageId = card.dataset.id;
-        const requestedMode = target.dataset.mode;
+        const name = card.querySelector(".card-title")?.innerText || "Visage";
 
-        // Translate the requested mode into the API option
-        const switchIdentity = requestedMode === "identity";
-
-        await game.modules.get("visage").api.apply(this.tokenId, visageId, { switchIdentity });
-
-        // Close the popover menu after application
-        const menu = target.closest(".visage-popover-menu");
-        if (menu) menu.classList.remove("show");
+        // Close the popover menu, then apply to the tokens a card's Apply works on
+        target.closest(".visage-popover-menu")?.classList.remove("active");
+        await this._applyVisage(visageId, name, { switchIdentity: target.dataset.mode === "identity" });
     }
 
     /**
@@ -1038,9 +1035,9 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
         if (id === "default") {
             const token = canvas.tokens.get(this.tokenId);
             const currentIdentity = token?.document.getFlag(MODULE_ID, "identity");
-            if (currentIdentity) await Visage.remove(this.tokenId, currentIdentity);
-        } else {
-            await Visage.apply(this.tokenId, id, options);
+            if (currentIdentity && (await Visage.remove(this.tokenId, currentIdentity)) === false) return;
+        } else if ((await Visage.apply(this.tokenId, id, options)) === false) {
+            return;
         }
 
         ui.notifications.info(game.i18n.format("VISAGE.Notifications.Updated", { name }));
@@ -1060,11 +1057,12 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
         const visageData = VisageData.getVisage(id);
         if (!visageData) return;
 
+        let applied = 0;
         for (const token of tokens) {
-            await Visage.apply(token, id, { clearStack: false, ...options });
+            if ((await Visage.apply(token, id, { clearStack: false, ...options })) !== false) applied++;
         }
 
-        ui.notifications.info(game.i18n.format("VISAGE.Notifications.Applied", { count: tokens.length, label: name }));
+        if (applied) ui.notifications.info(game.i18n.format("VISAGE.Notifications.Applied", { count: applied, label: name }));
     }
 
     /**
@@ -1080,6 +1078,11 @@ export class VisageGallery extends HandlebarsApplicationMixin(ApplicationV2) {
 
         // Flip Mode
         const newMode = source.mode === "identity" ? "overlay" : "identity";
+
+        // An identity is seen by everyone, so it can't keep a region audience (as the Editor refuses)
+        if (newMode === "identity" && VisageAudience.normalise(source.audience)) {
+            return ui.notifications.warn(game.i18n.format("VISAGE.Notifications.IdentityRegionRule", { label: source.label }));
+        }
 
         // Prepare Update Payload
         // We merge the change into the existing source to ensure all properties are preserved

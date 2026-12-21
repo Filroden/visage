@@ -1457,6 +1457,26 @@
             },
         },
         {
+            name: "Editing an applied automated overlay keeps the audience it was given",
+            async run(token) {
+                const id = automationId(63);
+                const conditions = [statusCondition()];
+                await automate(token, automatedVisage(id, { conditions }));
+                await setStatus(token.actor, true);
+                await expectApplied(token, id, "when the status is added");
+                // "Except" layers are part of the token's own appearance, so the edit can be seen on it
+                const exceptBearer = { kind: "except", tokens: [token.id] };
+                kit.check((await kit.api().setAudience(token.id, id, exceptBearer)) === true, "Expected the overlay to take an audience.");
+                await kit.api().Data.save(automatedVisage(id, { conditions, changes: { alpha: EDITED_ALPHA } }), worldActorOf(token));
+                await expectAlpha(token, EDITED_ALPHA);
+                await kit.expectEventually(
+                    "the refreshed overlay to keep its audience",
+                    () => kit.describe(kit.api().getAudience(token.id, id)) === kit.describe(exceptBearer),
+                    () => kit.api().getAudience(token.id, id),
+                );
+            },
+        },
+        {
             name: "Switching an automation off removes its Visage",
             async run(token) {
                 const id = automationId(41);
