@@ -4707,8 +4707,19 @@ li.context-item .visage-icon-domino {
 }
 
 .visage .visage-vcard:has(.visage-popover-menu.active) {
-    z-index: 200;
+    z-index: auto;
     border-color: var(--visage-accent-main);
+}
+
+/* A card with its menu open stays below the sticky section headers, so it sets no stacking order
+   of its own (z-index auto); its menu goes above them instead. The art keeps its own stacking, so
+   anything layered inside it stays inside it. */
+.visage .visage-vcard .visage-popover-menu {
+    z-index: 250;
+}
+
+.visage .visage-vcard-art {
+    isolation: isolate;
 }
 
 .visage .visage-vcard.is-tile {

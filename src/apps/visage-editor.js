@@ -2015,22 +2015,24 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 
     /**
-     * Names of the regions on the viewed scene, offered for the region field: first those
-     * attached to the editor's own token (the local editor), then the rest, each once.
+     * Names of the viewed scene's regions that are attached to a token, offered for the region
+     * field: first those attached to the editor's own token (the local editor), then the rest,
+     * each once. A region attached to no token is left out, since a region audience only looks
+     * at the regions attached to the token wearing the Visage.
      * @returns {string[]}
      * @private
      */
     _regionSuggestions() {
-        const regions = [...(canvas.scene?.regions ?? [])];
-        const tokenId = this.isLocal ? this.tokenId : null;
         const attachedId = (region) => {
             const token = region.attachment?.token;
             return (typeof token === "string" ? token : token?.id) ?? null;
         };
+        const regions = [...(canvas.scene?.regions ?? [])].filter((region) => region.name && attachedId(region));
+        const tokenId = this.isLocal ? this.tokenId : null;
         const byName = (a, b) => a.localeCompare(b);
-        const attached = regions.filter((region) => tokenId && attachedId(region) === tokenId).map((region) => region.name);
-        const all = regions.map((region) => region.name);
-        return [...new Set([...attached.filter(Boolean).sort(byName), ...all.filter(Boolean).sort(byName)])];
+        const own = regions.filter((region) => tokenId && attachedId(region) === tokenId).map((region) => region.name);
+        const others = regions.map((region) => region.name);
+        return [...new Set([...own.sort(byName), ...others.sort(byName)])];
     }
 
     /**
