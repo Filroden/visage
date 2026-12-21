@@ -317,7 +317,7 @@ export class VisageStackWriter {
     static async _writeApply(tokenDoc, current, { layer, switchIdentity = false, clearStack = false }, user) {
         if (typeof layer?.id !== "string") return refused(REFUSALS.badPayload);
 
-        const audienceRefusal = this._audienceRefusal(tokenDoc, layer, { switchIdentity, clearStack }, user);
+        const audienceRefusal = this._audienceRefusal(tokenDoc, current, layer, { switchIdentity, clearStack }, user);
         if (audienceRefusal) return refused(audienceRefusal);
 
         const refusal = this._applyRefusal(tokenDoc, current, layer.id, { switchIdentity, clearStack }, user);
@@ -364,31 +364,37 @@ export class VisageStackWriter {
      * Why a layer being applied can't have the audience it carries, or null. A layer without an
      * `audience` key keeps the one it replaces (see VisageStackOps.apply); null is everyone.
      * @param {TokenDocument} tokenDoc
+     * @param {{stack: Object[]}} current - The token's stack as it is.
      * @param {Object} layer
      * @param {{switchIdentity: boolean, clearStack: boolean}} options
      * @param {User} user
      * @returns {string|null} One of REFUSALS.
      * @private
      */
-    static _audienceRefusal(tokenDoc, layer, { switchIdentity, clearStack }, user) {
+    static _audienceRefusal(tokenDoc, current, layer, { switchIdentity, clearStack }, user) {
         if (!Object.hasOwn(layer, "audience")) return null;
         if (layer.audience !== null && VisageAudience.problem(layer.audience)) return REFUSALS.badPayload;
-        if (!VisageAudience.normalise(layer.audience)) return this._overridesOwnRule(tokenDoc, layer.id, user) ? REFUSALS.playerAudiences : null;
+        if (!VisageAudience.normalise(layer.audience)) return this._clearsAudience(tokenDoc, current, layer.id, user) ? REFUSALS.playerAudiences : null;
         return this._newAudienceRefusal(tokenDoc, layer, layer.audience, switchIdentity || clearStack, user);
     }
 
     /**
-     * Whether showing a layer to everyone would set aside its Visage's own region rule for a
-     * player the world setting stops from setting audiences. That is a choice of audience too, so
-     * a hidden aura can't be shown to everyone by applying it with no audience.
+     * Whether showing a layer to everyone would set aside an audience, for a player the world
+     * setting stops from setting audiences: its Visage's own region rule, or the audience the
+     * layer already has on the token. That is a choice of audience too, as it is through
+     * setAudience, so a hidden aura or an illusion can't be shown to everyone by applying it again
+     * with no audience.
      * @param {TokenDocument} tokenDoc
+     * @param {{stack: Object[]}} current - The token's stack as it is.
      * @param {string} visageId - The layer's id (its Visage's).
      * @param {User} user
      * @returns {boolean}
      * @private
      */
-    static _overridesOwnRule(tokenDoc, visageId, user) {
+    static _clearsAudience(tokenDoc, current, visageId, user) {
         if (user.isGM || game.settings.get(MODULE_ID, "playerAudiences")) return false;
+        const applied = current.stack?.find((l) => l.id === visageId);
+        if (VisageAudience.normalise(applied?.audience)) return true;
         const found = VisageVisibility.find(tokenDoc.actor, visageId);
         return Boolean(VisageAudience.normalise(found?.data?.audience));
     }

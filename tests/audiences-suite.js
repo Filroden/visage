@@ -640,6 +640,9 @@
                     expectRefused(await playerCalls(token, "setAudience", IDS.mark, { only: [other.id] }), "the player's setAudience with audiences turned off");
                     expectRefused(await playerCalls(token, "apply", IDS.sun, { audience: { only: [other.id] } }), "the player's apply with an audience, with audiences turned off");
                     expectRefusedByGM(await playerSendsChange(token, "setAudience", { layerId: IDS.mark, audience: only(other) }), "the player's audience sent straight to the writer, with audiences turned off");
+                    expectRefused(await playerCalls(token, "apply", IDS.mark, { audience: null }), "the player's apply showing an overlay with an audience to everyone, with audiences turned off");
+                    const toEveryone = { ...foundry.utils.deepClone(layerOf(token, IDS.mark)), audience: null };
+                    expectRefusedByGM(await playerSendsChange(token, "apply", { layer: toEveryone }), "a layer with an audience shown to everyone, sent straight to the writer");
                     await expectUnchanged(token, before, "with audiences turned off for players");
                 });
             },
