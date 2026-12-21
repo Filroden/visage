@@ -8,7 +8,7 @@ if (fs.existsSync("./dist")) {
 copyFiles(
     ".",
     "./dist",
-    ["js", "json", "css", "hbs", "svg", "md", "html"],
+    ["js", "json", "css", "hbs", "svg", "md", "html", "woff2", "txt"],
     [],
     // Folders that are never part of the module: build and test tooling, internal notes, the wiki
     // checkout and a Python virtual environment used by the video tooling. Names match at any depth.

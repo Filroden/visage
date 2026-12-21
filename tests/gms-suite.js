@@ -15,7 +15,13 @@
  * - that the other GM's change is sent to the active GM and written there;
  * - that both GMs changing the same token at the same moment keep their change;
  * - with Sequencer, that when a layer stops, the GM who isn't active ends only the copies of its
- *   effects that it created (the active GM ends the rest), so each copy is ended once.
+ *   effects that it created (the active GM ends the rest), so each copy is ended once;
+ * - that a request waiting for an active GM who leaves isn't left to time out: a player's is sent
+ *   again to the GM who takes over, and the other GM's is written at once on its own client.
+ *
+ * The last two close the second GM's session while a request waits for it, so they need the
+ * second GM to be the active one; when Foundry picks this session instead, they are skipped. A GM
+ * reloading while a request waits for it (the request is sent to it again) is checked by hand.
  *
  * The second GM's session is closed when the suite ends, so the suites after it run with one GM.
  */
@@ -175,6 +181,75 @@
     }
 
     // ======================================================================
+    // An active GM who leaves
+    // ======================================================================
+
+    /**
+     * Opens the second GM's session (again, if a scenario closed it), and skips the scenario
+     * unless that GM is the active one, as the scenarios that close it need.
+     */
+    async function secondGMIsActive() {
+        const secondGM = await kit.runAsSecondGM(() => ({ id: game.user.id, name: game.user.name }));
+        await kit.expectEventually(`this client to see ${secondGM.name} connected`, () => game.users.get(secondGM.id)?.active === true, () => game.users.get(secondGM.id)?.active);
+        if (game.users.activeGM?.id !== secondGM.id) kit.skip(`${game.users.activeGM?.name} is the active GM, not ${secondGM.name}, so the active GM can't be made to leave.`);
+        return secondGM;
+    }
+
+    /** Makes the second GM's stack writer ignore requests, as a GM who has stopped answering would. */
+    const secondGMIgnoresRequests = () =>
+        kit.runAsSecondGM(async () => {
+            const { VisageStackWriter } = await globalThis.VisageTestKit.importModuleFile("src/core/visage-stack-writer.js");
+            const { VisageSocket } = await globalThis.VisageTestKit.importModuleFile("src/core/visage-socket.js");
+            if (!VisageSocket._handlers.has("stack.request")) throw new Error("The test imported a second copy of Visage's stack writer, not the one this browser is running.");
+            VisageStackWriter._onRequest = async () => {};
+            return true;
+        });
+
+    /**
+     * Sends an apply straight to the stack writer of the client it runs on, and returns the
+     * result, whether that client wrote it itself, how long it took and any "No reply from the
+     * GM" warning (the timeout's). Written to run as session code too.
+     */
+    async function sendApplyHere({ sceneId, tokenId, visageId }) {
+        const sessionKit = globalThis.VisageTestKit;
+        const { VisageStackWriter } = await sessionKit.importModuleFile("src/core/visage-stack-writer.js");
+        const { VisageData } = await sessionKit.importModuleFile("src/data/visage-data.js");
+        const tokenDoc = game.scenes.get(sceneId).tokens.get(tokenId);
+        const layer = await VisageData.toLayer(VisageData.getVisage(visageId, tokenDoc.actor), "local");
+
+        const warnings = [];
+        const warn = console.warn;
+        console.warn = (...args) => {
+            warnings.push(args.map(String).join(" "));
+            return warn.apply(console, args);
+        };
+        try {
+            const started = performance.now();
+            const result = await VisageStackWriter.change(tokenDoc, "apply", { layer });
+            return { result, wroteHere: VisageStackWriter._isWriter(), ms: Math.round(performance.now() - started), timedOut: warnings.some((w) => w.includes("No reply from the GM")) };
+        } finally {
+            console.warn = warn;
+        }
+    }
+
+    /** How many of the stack writer's requests are waiting for a reply on the client it runs on. */
+    async function waitingRequests() {
+        const { VisageStackWriter } = await globalThis.VisageTestKit.importModuleFile("src/core/visage-stack-writer.js");
+        return VisageStackWriter._pending.size;
+    }
+
+    /** Waits until a client (through `read`) has a request waiting for a reply. */
+    async function expectWaiting(read, who) {
+        const deadline = performance.now() + GM_REPLY_LIMIT_MS;
+        let waiting = await read();
+        while (waiting === 0 && performance.now() < deadline) {
+            await kit.sleep(50);
+            waiting = await read();
+        }
+        kit.check(waiting > 0, `Expected the ${who}'s request to be waiting for the GM's reply.`);
+    }
+
+    // ======================================================================
     // Scenarios
     // ======================================================================
 
@@ -262,6 +337,48 @@
                 } finally {
                     await asOtherGM(() => globalThis.visageTestStopRecording?.(), {});
                 }
+            },
+        },
+        {
+            name: "A player's request is sent again to the GM who takes over when the active GM leaves",
+            async run(token, context) {
+                const player = await kit.runAsPlayer(() => ({ id: game.user.id, isGM: game.user.isGM }));
+                if (player.isGM) kit.skip("The player session joined as a GM.");
+                await secondGMIsActive();
+
+                // The fixture actor is deleted when the suite ends, so the player keeps owning it until then.
+                // (Setting a world actor's level back to "inherit" would make every unlinked token's actor
+                // ask its token for its level while being built, which never ends.)
+                await context.actor.update({ [`ownership.${player.id}`]: foundry.CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER });
+                await kit.runAsPlayer(({ actorId }) => globalThis.VisageTestKit.expectEventually("the player to own the actor", () => game.actors.get(actorId)?.isOwner === true, () => false), { actorId: context.actor.id });
+                await secondGMIgnoresRequests();
+
+                const sending = kit.runAsPlayer(sendApplyHere, { sceneId: token.document.parent.id, tokenId: token.id, visageId: IDS.first });
+                await expectWaiting(() => kit.runAsPlayer(waitingRequests), "player");
+                await kit.closeSecondGM();
+                const sent = await sending;
+
+                kit.check(!sent.timedOut, `Expected the player's request to be sent again to the GM who took over, not to wait out the timeout; it took ${sent.ms}ms.`);
+                kit.check(!sent.wroteHere, "Expected the player's client not to write stacks itself.");
+                kit.check(sent.result?.ok === true && sent.result.changed === true, `Expected the GM who took over to write the change; the reply was ${kit.describe(sent.result)}.`);
+                await kit.expectEventually(`${IDS.first} to be applied`, () => isApplied(token, IDS.first), () => stackIds(token));
+            },
+        },
+        {
+            name: "The other GM's request is written at once on its own client when the active GM leaves",
+            async run(token) {
+                await secondGMIsActive();
+                await secondGMIgnoresRequests();
+
+                const sending = sendApplyHere({ sceneId: token.document.parent.id, tokenId: token.id, visageId: IDS.first });
+                await expectWaiting(waitingRequests, "GM");
+                await kit.closeSecondGM();
+                const sent = await sending;
+
+                kit.check(!sent.timedOut, `Expected the request to stop waiting once this GM became the active GM, not to wait out the timeout; it took ${sent.ms}ms.`);
+                kit.check(sent.wroteHere, "Expected this GM to be the writer once the other GM left.");
+                kit.check(sent.result?.ok === true && sent.result.changed === true, `Expected the change to be written here; the result was ${kit.describe(sent.result)}.`);
+                await kit.expectEventually(`${IDS.first} to be applied`, () => isApplied(token, IDS.first), () => stackIds(token));
             },
         },
     ];

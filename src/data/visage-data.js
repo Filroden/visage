@@ -3,6 +3,7 @@ import { VisageDataModel } from "./visage-data-model.js";
 import { MODULE_ID, DATA_NAMESPACE } from "../core/visage-constants.js";
 import { VisageAutomationText } from "../core/visage-automation-text.js";
 import { VisageStack } from "../core/visage-stack.js";
+import { VisageAudience } from "../core/visage-audience.js";
 
 /**
  * The primary data controller class for Visage.
@@ -456,6 +457,12 @@ export class VisageData {
             updated: cleanData.updated,
         };
 
+        // The Visage's own audience rule goes with every layer made from it. A Visage without one
+        // gives the layer no `audience` key, so a layer applied again keeps the audience it had
+        // (see VisageStackOps.apply).
+        const audience = VisageAudience.normalise(cleanData.audience);
+        if (audience) layer.audience = audience;
+
         // 2. Resolve Wildcard Paths
         if (layer.changes.texture.src) {
             const resolved = await VisageUtilities.resolvePath(layer.changes.texture.src);
@@ -688,8 +695,22 @@ export class VisageData {
         const hasMissingDependencies = missingDependencies.length > 0;
         const missingDependencyTooltip = hasMissingDependencies ? `${game.i18n.localize("VISAGE.Directory.Tooltip.MissingDependencies")}: ${missingDependencies.join(", ")}` : "";
 
+        const card = this._cardPresentation(data, {
+            isWildcard,
+            resolvedPortrait: options.resolvedPortrait,
+            mirrorData,
+            dispData,
+            activeEffects,
+            missingDependencies,
+            slots: {
+                scale: isScaleActive ? `${Math.round(finalScale * 100)}%` : null,
+                anchor: isAnchorActive ? `${anchorXVal} / ${anchorYVal}` : null,
+            },
+        });
+
         return {
             ...data,
+            card,
             isActive: options.isActive ?? false,
             isVideo,
             isWildcard,
@@ -925,6 +946,203 @@ export class VisageData {
         return rows;
     }
 
+    /**
+     * The name of an RMU light's illumination tier, or a generic label when only "magical" or
+     * "constant" is set.
+     * @private
+     */
+    static _rmuTierName(rmu) {
+        const tierMap = {
+            "-1": "rmu.light.tiers.none",
+            0: "rmu.light.tiers.bright",
+            1: "rmu.light.tiers.uneven",
+            2: "rmu.light.tiers.dim",
+            3: "rmu.light.tiers.shadowy",
+            4: "rmu.light.tiers.dark",
+            5: "rmu.light.tiers.extremelyDark",
+            6: "rmu.light.tiers.pitchBlack",
+        };
+        const key = tierMap[rmu?.baseIllumination];
+        return key ? game.i18n.localize(key) : game.i18n.localize("VISAGE.Editor.Switch.On");
+    }
+
+    /**
+     * The name of the light's animation, or an empty string when it has none.
+     * @private
+     */
+    static _lightAnimationLabel(c) {
+        const type = c.light?.animation?.type;
+        if (!type) return "";
+        const key = `VISAGE.LightAnim.${type.charAt(0).toUpperCase() + type.slice(1)}`;
+        const label = game.i18n.has(key) ? game.i18n.localize(key) : type;
+        return label.replace(" (*)", "");
+    }
+
+    /**
+     * What the Visage card shows: the token name as a nameplate, a stacked edge when the image is
+     * a wildcard, whether the Visage has changes the art can't show, and a tooltip with one line
+     * per kind of change.
+     * @param {Object} data - The raw Visage data.
+     * @param {Object} parts - Values toPresentation has already worked out.
+     * @returns {{plate: string, wildcard: boolean, more: boolean, tooltip: string}}
+     * @private
+     */
+    static _cardPresentation(data, parts) {
+        if (data.isDefault) {
+            return {
+                plate: "",
+                wildcard: false,
+                region: false,
+                more: false,
+                tooltip: this._cardTooltip(data, [{ value: foundry.utils.escapeHTML(game.i18n.localize("VISAGE.Card.DefaultNote")) }]),
+            };
+        }
+
+        const rows = this._cardRows(data, parts);
+        return {
+            plate: data.changes?.name || "",
+            wildcard: parts.isWildcard,
+            region: VisageAudience.normalise(data.audience)?.kind === VisageAudience.KINDS.REGION,
+            more: rows.some((row) => row.more),
+            tooltip: this._cardTooltip(data, rows),
+        };
+    }
+
+    /**
+     * The card tooltip's lines, in a fixed order. Each line is one kind of change, with its icon,
+     * its label and its value as safe HTML. `more` marks changes the card's art doesn't show.
+     * @private
+     */
+    static _cardRows(data, { isWildcard, resolvedPortrait, mirrorData, dispData, activeEffects, missingDependencies, slots }) {
+        const c = data.changes || {};
+        const { ON, OFF } = VisageDataModel.SWITCH;
+        const esc = (text) => foundry.utils.escapeHTML(String(text));
+        const t = (key, values) => (values ? game.i18n.format(key, values) : game.i18n.localize(key));
+        const join = (items) => items.map(esc).join(" · ");
+        const rows = [];
+
+        if (missingDependencies.length) {
+            rows.push({ icon: "warning", label: t("VISAGE.Directory.Tooltip.MissingDependencies"), value: esc(missingDependencies.join(", ")), cls: "warning" });
+        }
+
+        if (c.name) {
+            rows.push({ icon: "id-card", label: t("VISAGE.Card.Row.TokenName"), value: esc(c.name) });
+        }
+
+        if (c.portrait) {
+            const src = VisageUtilities.cleanPath(resolvedPortrait || c.portrait);
+            rows.push({ icon: "portrait", label: t("VISAGE.Card.Row.Portrait"), value: `<img src="${esc(src)}" class="visage-tooltip-image" alt="">`, more: true });
+        }
+
+        const wildcardFields = [];
+        if (this._isWildcardPath(c.texture?.src)) wildcardFields.push(t("VISAGE.Card.Wildcard.TokenImage"));
+        if (this._isWildcardPath(c.portrait)) wildcardFields.push(t("VISAGE.Card.Wildcard.Portrait"));
+        if (this._isWildcardPath(c.ring?.subject?.texture)) wildcardFields.push(t("VISAGE.Card.Wildcard.RingSubject"));
+        if (wildcardFields.length) {
+            const fields = wildcardFields.join(", ");
+            rows.push({ icon: "wildcard", label: t("VISAGE.Wildcard.Label"), value: esc(fields.charAt(0).toLocaleUpperCase(game.i18n.lang) + fields.slice(1)), more: !isWildcard });
+        }
+
+        const image = [];
+        for (const [axis, mirror] of [
+            ["X", mirrorData.x],
+            ["Y", mirrorData.y],
+        ]) {
+            if (mirror.active) image.push(t(`VISAGE.Card.${mirror.flipped ? "Mirrored" : "NotMirrored"}${axis}`));
+        }
+        if (c.alpha !== undefined && c.alpha !== null && c.alpha !== 1) image.push(t("VISAGE.Card.Opacity", { value: `${Math.round(c.alpha * 100)}%` }));
+        if (slots.anchor) image.push(t("VISAGE.Card.Anchor", { value: slots.anchor }));
+        if (image.length) rows.push({ icon: "flip", label: t("VISAGE.Card.Row.Image"), value: join(image), more: true });
+
+        if (c.ring?.state === ON) {
+            const ringCtx = this.prepareRingContext(c.ring);
+            const effects = ringCtx.effects.filter((e) => e.isActive).map((e) => t(e.label));
+            const value = effects.length ? t("VISAGE.Card.OnWith", { list: effects.join(", ") }) : t("VISAGE.Editor.Switch.On");
+            rows.push({ icon: "ring", label: t("VISAGE.Editor.Tabs.Ring"), value: esc(value), more: true });
+        } else if (c.ring?.state === OFF) {
+            rows.push({ icon: "ring", label: t("VISAGE.Editor.Tabs.Ring"), value: esc(t("VISAGE.Editor.Layers.Off")), more: true });
+        }
+
+        const size = [];
+        const hasDimensions = [c.width, c.height, c.depth].some((v) => v !== undefined && v !== null);
+        if (hasDimensions) size.push(c.depth !== undefined && c.depth !== null && c.depth !== 1 ? `${c.width ?? 1}x${c.height ?? 1}x${c.depth}` : `${c.width ?? 1}x${c.height ?? 1}`);
+        if (slots.scale) size.push(slots.scale);
+        if (c.lockRotation === true) size.push(t("VISAGE.Card.RotationLocked"));
+        else if (c.lockRotation === false) size.push(t("VISAGE.Card.RotationUnlocked"));
+        if (size.length) rows.push({ icon: "dimensions", label: t("VISAGE.Card.Row.SizeScale"), value: `<span class="visage-readout">${join(size)}</span>`, more: true });
+
+        if (dispData.class !== "none") {
+            rows.push({ icon: "visible", label: t("VISAGE.Disposition.Label"), value: esc(dispData.val), more: true });
+        }
+
+        const lights = this._lightSummary(c);
+        if (c.light?.state === OFF) {
+            rows.push({ icon: "light", label: t("VISAGE.Editor.Light.Title"), value: esc(t("VISAGE.Editor.Layers.Off")), more: true });
+        } else if (lights.rmu || lights.native) {
+            const animation = this._lightAnimationLabel(c);
+            const base = lights.rmu ? this._rmuTierName(c.flags?.["rmu-lighting-vision"]) : t("VISAGE.Card.LightRadii", { dim: c.light.dim, bright: c.light.bright });
+            const label = t(lights.rmu ? "VISAGE.Editor.Light.RMUTitle" : "VISAGE.Editor.Light.Title");
+            rows.push({ icon: "light", label, value: join(animation ? [base, animation] : [base]), more: true });
+        }
+
+        if (activeEffects.length) {
+            const kinds = { audio: "VISAGE.Card.Effect.Sound", macro: "VISAGE.Card.Effect.Macro", tmfx: "VISAGE.Card.Effect.Filter" };
+            const list = activeEffects.map((e) => {
+                const kind = kinds[e.type] ?? (e.zOrder === "below" ? "VISAGE.Card.Effect.Below" : "VISAGE.Card.Effect.Above");
+                return `${e.label || t("VISAGE.Editor.Tabs.Effects")} (${t(kind)})`;
+            });
+            rows.push({ icon: "wand-stars", label: t("VISAGE.Editor.Tabs.Effects"), value: esc(list.join(", ")), more: true });
+        }
+
+        const rule = VisageAudience.normalise(data.audience);
+        if (rule?.kind === VisageAudience.KINDS.REGION) {
+            const value = rule.region ? t("VISAGE.ShowTo.RegionNamed", { region: rule.region }) : t("VISAGE.ShowTo.RegionAny");
+            rows.push({ icon: "region", label: t("VISAGE.Card.Row.Audience"), value: esc(value) });
+        }
+
+        if (data.automation?.conditions?.length) {
+            rows.push({
+                icon: "power",
+                label: t("VISAGE.Editor.Tabs.Triggers"),
+                value: esc(VisageAutomationText.describe(data.automation)),
+                cls: data.automation.enabled ? "on" : "off",
+            });
+        }
+
+        if (data.tags?.length) {
+            rows.push({ icon: "tag", label: t("VISAGE.Card.Row.Tags"), value: esc(data.tags.join(", ")) });
+        }
+
+        return rows;
+    }
+
+    /**
+     * The card tooltip as HTML: the Visage's name and kind, then its lines. A line without a
+     * label spans both columns.
+     * @private
+     */
+    static _cardTooltip(data, rows) {
+        const esc = (text) => foundry.utils.escapeHTML(String(text ?? ""));
+        const kind = game.i18n.localize(data.mode === "overlay" ? "VISAGE.Mode.Overlay" : "VISAGE.Mode.Identity");
+        const lines = rows
+            .map((row) => {
+                if (!row.label) return `<p class="visage-vcard-tip-note">${row.value}</p>`;
+                const cls = row.cls ? ` class="${row.cls}"` : "";
+                return `<dt${cls}><i class="visage-icon ${row.icon}"></i>${esc(row.label)}</dt><dd>${row.value}</dd>`;
+            })
+            .join("");
+        const body = rows.some((row) => row.label) ? `<dl class="visage-vcard-tip-rows">${lines}</dl>` : lines;
+        return `<div class="visage-vcard-tip"><div class="visage-vcard-tip-head"><strong>${esc(data.label)}</strong><span class="visage-vcard-tip-kind">${esc(kind)}</span></div>${body}</div>`;
+    }
+
+    /**
+     * Whether a file path is a wildcard (picks one of several files).
+     * @private
+     */
+    static _isWildcardPath(path) {
+        return typeof path === "string" && (path.includes("*") || path.includes("?"));
+    }
+
     /** @private */
     static _getTooltipContent(c, activeEffects) {
         let content = "";
@@ -942,52 +1160,15 @@ export class VisageData {
             </div>`;
         }
 
-        if (lights.rmu) {
-            const tierMap = {
-                "-1": "rmu.light.tiers.none",
-                0: "rmu.light.tiers.bright",
-                1: "rmu.light.tiers.uneven",
-                2: "rmu.light.tiers.dim",
-                3: "rmu.light.tiers.shadowy",
-                4: "rmu.light.tiers.dark",
-                5: "rmu.light.tiers.extremelyDark",
-                6: "rmu.light.tiers.pitchBlack",
-            };
-
-            let tierName = "Active"; // Fallback if no tier is set but magical/constant is checked
-            if (rmu.baseIllumination && tierMap[rmu.baseIllumination]) {
-                tierName = game.i18n.localize(tierMap[rmu.baseIllumination]);
-            }
-
-            // Append native Foundry animation data if present
-            let animLabel = "";
-            if (c.light?.animation?.type) {
-                const type = c.light.animation.type;
-                const key = `VISAGE.LightAnim.${type.charAt(0).toUpperCase() + type.slice(1)}`;
-                const label = game.i18n.has(key) ? game.i18n.localize(key) : type;
-                animLabel = ` • ${label.replace(" (*)", "")}`;
-            }
-
+        if (lights.rmu || lights.native) {
+            const animLabel = this._lightAnimationLabel(c);
+            const meta = lights.rmu ? this._rmuTierName(rmu) : `${c.light.dim} / ${c.light.bright}`;
+            const title = lights.rmu ? "VISAGE.Editor.Light.RMUTitle" : "VISAGE.Editor.Light.Title";
             content += `
             <div class='visage-tooltip-row header'>
                 <i class='visage-icon light'></i> 
-                <span class='label'>${game.i18n.localize("VISAGE.Editor.Light.RMUTitle")}</span>
-                <span class='meta'>${tierName}${animLabel}</span>
-            </div>`;
-        } else if (lights.native) {
-            // Standard Light tooltip
-            let animLabel = "";
-            if (c.light.animation?.type) {
-                const type = c.light.animation.type;
-                const key = `VISAGE.LightAnim.${type.charAt(0).toUpperCase() + type.slice(1)}`;
-                const label = game.i18n.has(key) ? game.i18n.localize(key) : type;
-                animLabel = ` • ${label.replace(" (*)", "")}`;
-            }
-            content += `
-            <div class='visage-tooltip-row header'>
-                <i class='visage-icon light'></i> 
-                <span class='label'>${game.i18n.localize("VISAGE.Editor.Light.Title")}</span>
-                <span class='meta'>${c.light.dim} / ${c.light.bright}${animLabel}</span>
+                <span class='label'>${game.i18n.localize(title)}</span>
+                <span class='meta'>${meta}${animLabel ? ` • ${animLabel}` : ""}</span>
             </div>`;
         }
 

@@ -29,6 +29,7 @@ import { VisageDAT } from "../integrations/visage-dat.js";
 import { VisageRMU } from "../integrations/visage-rmu.js";
 import { VisageTokenizer } from "../integrations/visage-tokenizer.js";
 import { VisageAutomationText } from "../core/visage-automation-text.js";
+import { VisageAudience } from "../core/visage-audience.js";
 import { VisageRangeDisplay } from "../utils/visage-range-display.js";
 import { VisageDataPaths } from "../core/visage-data-paths.js";
 import { VisageArtFit } from "../integrations/visage-art-fit.js";
@@ -42,7 +43,7 @@ const SLIDER_PREVIEW_DEBOUNCE_MS = 50;
 const PERCENT = 100;
 
 /** The two views of the editor's workstation. */
-const EDITOR_VIEWS = Object.freeze({ DESIGN: "design", AUTOMATION: "automation" });
+const EDITOR_VIEWS = Object.freeze({ DESIGN: "design", AUTOMATION: "automation", AUDIENCE: "audience" });
 
 /** The layers that can be selected in the Layers list. */
 const LAYERS = Object.freeze({ TOKEN: "token", RING: "ring", LIGHT: "light", EFFECT: "effect" });
@@ -187,8 +188,9 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         this._mediaController = new VisageMediaController();
         this._sections = new VisageSettingsSections();
 
-        // Which view the workstation shows: "design" (layers, stage and settings) or
-        // "automation" (automation and stage). Kept here so it survives re-renders.
+        // Which view the workstation shows: "design" (layers, stage and settings), "automation"
+        // (automation and stage) or "audience" (the audience panel). Kept here so it survives
+        // re-renders.
         this._editorView = EDITOR_VIEWS.DESIGN;
 
         // Data Persistence & Layer Selection State. At most one of these selects a layer; when
@@ -201,6 +203,10 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
 
         // Automation Trackers
         this._automationData = null;
+
+        // The Visage's audience rule (see VisageAudience): null for everyone, or a region rule set
+        // in the Audience view. Undefined until the Visage is read.
+        this._audienceData = undefined;
 
         // Sub-Data Containers for hidden UI components
         this._lightData = null;
@@ -448,7 +454,8 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             tagsString: (data.tags || []).join(","),
             mode: data.mode || (this.isLocal ? "identity" : "overlay"),
             appId: this.id,
-            isAutomationView: this._editorView === EDITOR_VIEWS.AUTOMATION,
+            editorView: this._editorView,
+            audience: { ...this._audienceContext(data.changes ?? {}, data.mode || (this.isLocal ? "identity" : "overlay")), suggestions: this._regionSuggestions() },
             canCopyFromToken: !!this._getCopySourceToken(),
             selectedLayer: this._selectedLayer,
             layers: this._buildLayersContext(),
@@ -607,6 +614,12 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
                 if (e.target.matches?.('input[name="effectRadius"], input[name="effectRadiusPath"]')) this._refreshRadiusReading();
             });
 
+            // The Audience view's heading and "In words" follow the region name as it's typed
+            const debouncedAudienceRefresh = foundry.utils.debounce(() => this._refreshAudience(), 150);
+            this.element.addEventListener("input", (e) => {
+                if (e.target.matches?.('input[name="audienceRegion"]')) debouncedAudienceRefresh();
+            });
+
             this._rootListenersBound = true;
         }
 
@@ -692,6 +705,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         await this._updatePreview();
         this._refreshOverrideSummaries();
         this._refreshAutomationSummary();
+        this._refreshAudience();
     }
 
     // --- Private Context Builders ---
@@ -746,6 +760,10 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         // Automation Sync
         if (this._automationData === null) {
             this._automationData = data.automation ? foundry.utils.deepClone(data.automation) : VisageData.getDefaultAutomation();
+        }
+
+        if (this._audienceData === undefined) {
+            this._audienceData = data.audience ? foundry.utils.deepClone(data.audience) : null;
         }
     }
 
@@ -1299,6 +1317,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
         this._syncEffectState(formData);
         this._syncRingState(formData);
         this._syncAutomationState(formData);
+        this._syncAudienceState(formData);
         this._syncRMUState(formData);
 
         // -----------------------------------------------------------
@@ -1386,6 +1405,7 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             public: formData.public === "true",
             playerVisibility: formData.playerVisibility || fallbackVisibility,
             automation: this._automationData,
+            audience: this._audienceData ?? null,
             changes: {
                 ...formData,
                 name: formData.nameOverride_active && formData.nameOverride !== "" ? formData.nameOverride : null,
@@ -1762,6 +1782,9 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
             const payload = this._prepareSaveData();
             if (!payload.label) return ui.notifications.warn(game.i18n.localize("VISAGE.Notifications.LabelRequired"));
 
+            const audienceProblem = this._audienceSaveProblem(payload);
+            if (audienceProblem) return ui.notifications.warn(audienceProblem);
+
             // Validate TMFX JSON Payloads
             for (const effect of payload.changes.effects || []) {
                 if (effect.type === "tmfx" && effect.tmfxPayload) {
@@ -1916,6 +1939,175 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     _refreshAutomationSummary() {
         const summary = this.element.querySelector(".visage-automation-summary-text");
         if (summary) summary.textContent = VisageAutomationText.describe(this._automationData);
+    }
+
+    /**
+     * Reads the Audience view's fields into the audience rule: null for everyone, or a region
+     * rule whose region is the name typed (null, for any attached region, when it's empty). The
+     * fields are then taken out of the form data, so they don't reach the Visage's changes.
+     * @param {Object} formData
+     * @private
+     */
+    _syncAudienceState(formData) {
+        if (formData.audienceKind === undefined) return;
+        if (formData.audienceKind === VisageAudience.KINDS.REGION) {
+            const name = typeof formData.audienceRegion === "string" ? formData.audienceRegion.trim() : "";
+            this._audienceData = { kind: VisageAudience.KINDS.REGION, region: name || null };
+        } else {
+            this._audienceData = null;
+        }
+        delete formData.audienceKind;
+        delete formData.audienceRegion;
+    }
+
+    /**
+     * What the Audience view shows for a Visage: the rule, the heading and "In words" that read it
+     * back, one row for each kind of change the Visage makes (shown, or left out for everyone),
+     * and why the rule can't be kept, if it can't.
+     *
+     * @param {Object} changes - The Visage's changes.
+     * @param {string} mode - "identity" or "overlay".
+     * @param {Object|null} [rule] - The audience rule; the editor's own by default.
+     * @returns {Object}
+     * @private
+     */
+    _audienceContext(changes, mode, rule = this._audienceData) {
+        const audience = VisageAudience.normalise(rule);
+        const isRegion = audience?.kind === VisageAudience.KINDS.REGION;
+        const region = isRegion ? audience.region : null;
+        const which = !isRegion ? "Everyone" : region ? "Named" : "Any";
+        const group = (key) => game.i18n.localize(`VISAGE.Audience.Group.${key}`);
+        const list = (keys) => keys.map(group).join(", ");
+
+        return {
+            isIdentity: mode === "identity",
+            isRegion,
+            region: region ?? "",
+            heading: game.i18n.format(`VISAGE.Audience.Editor.Heading${which}`, { region }),
+            words: game.i18n.format(`VISAGE.Audience.Editor.Words${which}`, { region }),
+            rows: this._audienceRows(changes),
+            problem: isRegion && !VisageAudience.canShow(changes) ? game.i18n.localize("VISAGE.Audience.Editor.NothingToShow") : null,
+            groups: game.i18n.format("VISAGE.Audience.Editor.Groups", { shown: list(VisageAudience.GROUPS.shown), leftOut: list(VisageAudience.GROUPS.leftOut) }),
+        };
+    }
+
+    /**
+     * One row for each kind of change a Visage makes, those an audience can show first. Effects,
+     * sounds and Token Magic FX filters name the ones switched on.
+     * @param {Object} changes
+     * @returns {{text: string, leftOut: boolean}[]}
+     * @private
+     */
+    _audienceRows(changes) {
+        const { shown, leftOut } = VisageAudience.split(changes);
+        const effectNames = { effects: "visual", sounds: "audio", filters: "tmfx" };
+        const part = (key) => {
+            const label = game.i18n.localize(`VISAGE.Audience.Group.${key}`);
+            const type = effectNames[key];
+            if (!type) return label;
+            const names = (changes.effects ?? []).filter((effect) => effect?.type === type && !effect.disabled).map((effect) => effect.label).filter(Boolean);
+            return names.length ? game.i18n.format("VISAGE.Audience.Editor.Detail", { part: label, names: names.join(", ") }) : label;
+        };
+        return [
+            ...shown.map((key) => ({ text: part(key), leftOut: false })),
+            ...leftOut.map((key) => ({ text: game.i18n.format("VISAGE.Audience.Editor.LeftOutRow", { part: part(key) }), leftOut: true })),
+        ];
+    }
+
+    /**
+     * Names of regions offered for the region field, each once and in name order. A region
+     * audience only looks at the regions attached to the token wearing the Visage, so a local
+     * Visage (worn by its own token) is offered only the regions attached to the editor's token.
+     * That also keeps a player from learning what is attached to other tokens. A global Visage
+     * can be worn by any token, so the GM is offered the viewed scene's regions attached to any
+     * token.
+     * @returns {string[]}
+     * @private
+     */
+    _regionSuggestions() {
+        const attachedId = (region) => {
+            const token = region.attachment?.token;
+            return (typeof token === "string" ? token : token?.id) ?? null;
+        };
+        const regions = [...(canvas.scene?.regions ?? [])].filter((region) => {
+            if (!region.name) return false;
+            const bearer = attachedId(region);
+            return this.isLocal ? Boolean(this.tokenId) && bearer === this.tokenId : Boolean(bearer);
+        });
+        return [...new Set(regions.map((region) => region.name))].sort((a, b) => a.localeCompare(b));
+    }
+
+    /**
+     * Brings the Audience view in line with the form without a re-render (so the region field
+     * keeps its focus): the heading, "In words", the region field, the list of changes and the
+     * problem note, and the View switch's Audience button, which an identity can't choose. An
+     * identity open in the Audience view goes back to the Design view.
+     * @param {Object} [data] - The Visage as it would be saved.
+     * @private
+     */
+    _refreshAudience(data = this._prepareSaveData()) {
+        const panel = this.element?.querySelector(".visage-audience");
+        if (!panel) return;
+        const context = this._audienceContext(data.changes ?? {}, data.mode);
+
+        panel.querySelector(".visage-audience-heading").textContent = context.heading;
+        panel.querySelector(".visage-audience-words-text").textContent = context.words;
+        panel.querySelector(".visage-audience-region").hidden = !context.isRegion;
+        for (const option of panel.querySelectorAll(".visage-audience-option")) {
+            option.classList.toggle("is-chosen", Boolean(option.querySelector("input")?.checked));
+        }
+
+        const rows = context.rows.map((row) => {
+            const item = document.createElement("li");
+            item.className = row.leftOut ? "is-left-out" : "is-shown";
+            const icon = document.createElement("i");
+            icon.className = `visage-icon ${row.leftOut ? "warning" : "check-circle"}`;
+            const text = document.createElement("span");
+            text.textContent = row.text;
+            item.append(icon, text);
+            return item;
+        });
+        if (!rows.length) {
+            const empty = document.createElement("li");
+            empty.className = "is-empty";
+            empty.textContent = game.i18n.localize("VISAGE.Audience.Editor.NoChanges");
+            rows.push(empty);
+        }
+        panel.querySelector(".visage-audience-change-list").replaceChildren(...rows);
+
+        const problem = panel.querySelector(".visage-audience-problem");
+        problem.hidden = !context.problem;
+        problem.querySelector("span").textContent = context.problem ?? "";
+
+        const button = this.element.querySelector('[data-action="setEditorView"][data-view="audience"]');
+        if (button) {
+            if (context.isIdentity) {
+                button.setAttribute("aria-disabled", "true");
+                button.dataset.tooltip = game.i18n.localize("VISAGE.ShowTo.IdentityNotice");
+            } else {
+                button.removeAttribute("aria-disabled");
+                delete button.dataset.tooltip;
+            }
+        }
+        if (context.isIdentity && this._editorView === EDITOR_VIEWS.AUDIENCE) {
+            this._editorView = EDITOR_VIEWS.DESIGN;
+            this._applyEditorView();
+        }
+    }
+
+    /**
+     * Why a Visage can't be saved with its audience rule, or null if it can: only an overlay with
+     * something an audience can be shown may have a region rule (an identity is seen by everyone).
+     * The rule is kept in the editor, so switching back to Overlay, or choosing Everyone, fixes it.
+     * @param {Object} payload - The Visage as it would be saved.
+     * @returns {string|null}
+     * @private
+     */
+    _audienceSaveProblem(payload) {
+        if (!VisageAudience.isRegion(payload)) return null;
+        if (payload.mode === "identity") return game.i18n.localize("VISAGE.Audience.Editor.IdentitySave");
+        if (!VisageAudience.canShow(payload.changes)) return game.i18n.localize("VISAGE.Audience.Editor.NothingSave");
+        return null;
     }
 
     /**
@@ -2141,16 +2333,19 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 
     /**
-     * Switches the workstation between the Design view (layers, stage and settings) and the
-     * Automation view (automation and stage). Only classes change, without a re-render: both
-     * views stay in the form, so nothing needs rebuilding.
+     * Switches the workstation between the Design view (layers, stage and settings), the
+     * Automation view (automation and stage) and the Audience view. Only classes change, without
+     * a re-render: every view stays in the form, so nothing needs rebuilding. Audience can't be
+     * chosen for an identity (its button says why).
      */
     _onSetEditorView(event, target) {
-        const view = target.dataset.view === EDITOR_VIEWS.AUTOMATION ? EDITOR_VIEWS.AUTOMATION : EDITOR_VIEWS.DESIGN;
+        if (target.getAttribute("aria-disabled") === "true") return;
+        const view = Object.values(EDITOR_VIEWS).includes(target.dataset.view) ? target.dataset.view : EDITOR_VIEWS.DESIGN;
         if (view === this._editorView) return;
 
         this._editorView = view;
         this._applyEditorView();
+        if (view === EDITOR_VIEWS.AUDIENCE) this._refreshAudience();
 
         // Switching views doesn't re-render, but a status condition added or changed in
         // Automation changes the effects a radius path reads from
@@ -2162,10 +2357,8 @@ export class VisageEditor extends HandlebarsApplicationMixin(ApplicationV2) {
      * @private
      */
     _applyEditorView() {
-        const isAutomation = this._editorView === EDITOR_VIEWS.AUTOMATION;
         const container = this.element.querySelector(".visage-editor-container");
-        container?.classList.toggle("mode-automation", isAutomation);
-        container?.classList.toggle("mode-design", !isAutomation);
+        for (const view of Object.values(EDITOR_VIEWS)) container?.classList.toggle(`mode-${view}`, view === this._editorView);
 
         for (const button of this.element.querySelectorAll('[data-action="setEditorView"]')) {
             const isCurrent = button.dataset.view === this._editorView;

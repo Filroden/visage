@@ -19,6 +19,8 @@
  * - that the GM's client writes the stack changes a player sends it (Visage's stack writer), to
  *   the token's current stack and whatever scene the GM is viewing, and refuses changes the
  *   player may not make (including an apply that would clear Visages hidden from them);
+ * - that the GM's client writes the audience a player sets on an overlay, and refuses one on an
+ *   identity or one that isn't an audience;
  * - that the player and the GM changing the same token at the same moment both keep their change.
  *
  * The test scene is activated for the run, so the player's canvas shows it, and the scene that
@@ -156,7 +158,7 @@
      * Sends a change to Visage's stack writer from the player's session, for the player's copy of
      * the token's document, and returns the writer's result and how long it took. With a
      * `visageId`, the layer to apply is built on the player's client from that Visage, as apply
-     * builds it.
+     * builds it, and `payload.layerExtra` (if given) is added to it.
      *
      * The writer must be the copy the player's browser is running: a second copy has none of the
      * running copy's socket listeners, so its requests would never get a reply. kit.importModuleFile
@@ -181,7 +183,8 @@
                 if (id) {
                     const { VisageData } = await running("src/data/visage-data.js");
                     const source = VisageData.getLocalDictionary(tokenDoc.actor)[id] ? "local" : "global";
-                    full = { ...sent, layer: await VisageData.toLayer(VisageData.getVisage(id, tokenDoc.actor), source) };
+                    const { layerExtra = {}, ...rest } = sent;
+                    full = { ...rest, layer: { ...(await VisageData.toLayer(VisageData.getVisage(id, tokenDoc.actor), source)), ...layerExtra } };
                 }
 
                 const started = performance.now();
@@ -585,6 +588,34 @@
             },
         },
 
+        {
+            name: "The GM writes the audience a player sets on an overlay, and refuses one on an identity",
+            async run(token) {
+                requireActiveGM();
+                const audienceOf = (id) => stackOf(token).find((layer) => layer.id === id)?.audience ?? null;
+                const onlyThisToken = { kind: "only", tokens: [token.id] };
+
+                await kit.applyVisage(token, IDS.visible);
+                expectWritten(await playerSendsChange(token, "setAudience", { layerId: IDS.visible, audience: onlyThisToken }), "the player setting an audience on an overlay");
+                await kit.expectEventually("the overlay to have the player's audience", () => kit.describe(audienceOf(IDS.visible)) === kit.describe(onlyThisToken), () => stackOf(token));
+                const again = await playerSendsChange(token, "setAudience", { layerId: IDS.visible, audience: onlyThisToken });
+                kit.check(again.result?.ok === true && again.result.changed === false, `Expected setting the same audience again to change nothing; the reply was ${kit.describe(again.result)}.`);
+
+                // Applying the Visage again without saying who sees it keeps the audience
+                expectAnsweredByGM(await playerSendsChange(token, "apply", {}, IDS.visible), "the player applying the overlay again");
+                await kit.expectEventually("the overlay to keep its audience when applied again", () => kit.describe(audienceOf(IDS.visible)) === kit.describe(onlyThisToken), () => stackOf(token));
+
+                expectRefusedByGM(await playerSendsChange(token, "setAudience", { layerId: IDS.visible, audience: { kind: "anyone", tokens: [] } }), "an audience Visage doesn't understand");
+                expectWritten(await playerSendsChange(token, "setAudience", { layerId: IDS.visible, audience: null }), "the player showing the overlay to everyone");
+                await kit.expectEventually("the overlay to have no audience", () => audienceOf(IDS.visible) === null, () => stackOf(token));
+
+                await kit.applyVisage(token, IDS.visibleIdentity);
+                const before = stackSummary(token);
+                expectRefusedByGM(await playerSendsChange(token, "setAudience", { layerId: IDS.visibleIdentity, audience: onlyThisToken }), "an audience on the token's identity");
+                expectRefusedByGM(await playerSendsChange(token, "apply", { switchIdentity: true, layerExtra: { audience: onlyThisToken } }, IDS.visibleIdentity), "an identity applied with an audience");
+                await expectStackUnchanged(token, before, "after the refused audiences");
+            },
+        },
         {
             name: "The player and the GM changing the same token at once both keep their change",
             async run(token) {

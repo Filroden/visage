@@ -8,7 +8,7 @@ import { VisageData } from "./src/data/visage-data.js";
 import { VisageEditor } from "./src/apps/visage-editor.js";
 import { VisageGallery } from "./src/apps/visage-gallery.js";
 import { handleTokenHUD } from "./src/apps/visage-hud.js";
-import { migrateWorldData } from "./src/data/visage-migration.js";
+import { migrateWorldData, needsMigration, LATEST_MIGRATION_VERSION } from "./src/data/visage-migration.js";
 import { handleGhostEdit } from "./src/apps/visage-ghost.js";
 import { MODULE_ID } from "./src/core/visage-constants.js";
 import { VisageSequencer } from "./src/integrations/visage-sequencer.js";
@@ -16,6 +16,7 @@ import { VisageAutomation } from "./src/core/visage-automation.js";
 import { VisageMassEdit } from "./src/integrations/visage-mass-edit.js";
 import { VisageSettings } from "./src/core/visage-settings.js";
 import { VisageInterceptor } from "./src/core/visage-interceptor.js";
+import { VisageView } from "./src/core/visage-view.js";
 import { VisageRangeDisplay } from "./src/utils/visage-range-display.js";
 
 /**
@@ -23,14 +24,6 @@ import { VisageRangeDisplay } from "./src/utils/visage-range-display.js";
  * @type {VisageGallery|null}
  */
 let globalDirectoryInstance = null;
-
-/**
- * The version of the latest change to how Visages are stored (5.15: the Dynamic Ring and Light
- * Source states). Worlds last run on an older version run the migration utility, which repeats
- * every step (each is safe to repeat), so this must move whenever a migration step is added.
- * @constant {string}
- */
-const NEEDS_MIGRATION_VERSION = "5.15.0";
 
 /**
  * Opens the Visage Configuration window (Gallery) for a specific actor or token.
@@ -161,7 +154,6 @@ Hooks.once("init", () => {
             "modules/visage/templates/parts/visage-card.hbs",
             "modules/visage/templates/parts/visage-chat-welcome.hbs",
             "modules/visage/templates/parts/visage-effectCard.hbs",
-            "modules/visage/templates/parts/visage-tile.hbs",
             "modules/visage/templates/parts/visage-editor-appearance.hbs",
             "modules/visage/templates/parts/visage-editor-effects.hbs",
             "modules/visage/templates/parts/visage-editor-layers.hbs",
@@ -169,7 +161,9 @@ Hooks.once("init", () => {
             "modules/visage/templates/parts/visage-condition-operator.hbs",
             "modules/visage/templates/parts/visage-condition-test.hbs",
             "modules/visage/templates/parts/visage-editor-triggers.hbs",
-            "modules/visage/templates/parts/visage-active-stack.hbs",
+            "modules/visage/templates/parts/visage-hud-stack.hbs",
+            "modules/visage/templates/parts/visage-editor-audience.hbs",
+            "modules/visage/templates/parts/visage-show-to.hbs",
             "modules/visage/templates/parts/visage-local-grid.hbs",
             "modules/visage/templates/parts/visage-token-list-item.hbs",
             "modules/visage/templates/parts/visage-range.hbs",
@@ -327,6 +321,12 @@ Hooks.on("getSceneControlButtons", (controls) => {
  * Ready hook.
  * Performs environment checks, garbage collection, and data migration if necessary.
  */
+// Each client's own view of layers with an audience. Set up once every module has set its token
+// document class, and before the canvas is drawn.
+Hooks.once("setup", () => {
+    VisageView.initialize();
+});
+
 Hooks.once("ready", async () => {
     // Enforce Active GM strictly to prevent database write race conditions
     const isActiveGM = game.user.isGM && game.users.activeGM?.id === game.user.id;
@@ -368,8 +368,8 @@ Hooks.once("ready", async () => {
         // Check if a migration is required based on the version difference
         if (foundry.utils.isNewerVersion(currentVersion, lastVersion)) {
             // Trigger data migration if the previous version is older than the schema change
-            if (foundry.utils.isNewerVersion(NEEDS_MIGRATION_VERSION, lastVersion)) {
-                console.log(`Visage | Detected legacy data (v${lastVersion}). Migrating to v${NEEDS_MIGRATION_VERSION}...`);
+            if (needsMigration(lastVersion)) {
+                console.log(`Visage | Detected legacy data (v${lastVersion}). Migrating to v${LATEST_MIGRATION_VERSION}...`);
 
                 // Await migration before updating version
                 await migrateWorldData();

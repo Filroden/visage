@@ -5,6 +5,8 @@ import { VisageUtilities } from "../utils/visage-utilities.js";
 import { VisageStackController } from "./helpers/visage-stack-controller.js";
 import { MODULE_ID, DATA_NAMESPACE } from "../core/visage-constants.js";
 import { VisageStack } from "../core/visage-stack.js";
+import { VisageAudience } from "../core/visage-audience.js";
+import { VisageShowTo } from "./helpers/visage-show-to.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -39,6 +41,23 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         this.isWindowMode = options.isWindowMode || false;
         this.showPublic = options.showPublic ?? VisageSelector.showPublic ?? true;
 
+        /** The open tab: "apply" or "stack" (On this token). Kept across renders and pinning. */
+        this.tab = options.tab === "stack" ? "stack" : "apply";
+
+        /** The Apply tab's search text. Kept across renders and pinning. */
+        this.search = options.search ?? "";
+
+        /**
+         * The apply bar's audience: who sees each overlay applied while the HUD is open (null for
+         * everyone). Kept when pinning; forgotten when the HUD closes.
+         */
+        this.barAudience = VisageAudience.normalise(options.barAudience);
+
+        /** The Visages on the Apply tab, by key, for the right-click and the apply bar. */
+        this._visages = new Map();
+
+        this._showTo = new VisageShowTo({ getTokens: () => [canvas.tokens.get(this.tokenId)] });
+
         this._activeHooks = [];
     }
 
@@ -56,13 +75,16 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             togglePin: VisageSelector.prototype._onTogglePin,
             applyAutoImage: VisageSelector.prototype._onApplyAutoImage,
             toggleAutomation: VisageSelector.prototype._onToggleAutomation,
+            switchTab: VisageSelector.prototype._onSwitchTab,
+            openShowTo: VisageSelector.prototype._onOpenShowTo,
+            editAudience: VisageSelector.prototype._onEditAudience,
         },
     };
 
     static PARTS = {
         form: {
             template: "modules/visage/templates/visage-selector.hbs",
-            scrollable: [".visage-selector-grid-wrapper"],
+            scrollable: [".visage-selector-grid-wrapper", ".visage-hud-stack-scroll"],
         },
     };
 
@@ -74,6 +96,12 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
 
     /** With less space than this below the anchor (in pixels), the Selector grows upwards instead. */
     static MIN_SPACE_BELOW = 500;
+
+    /** Space kept between the floating Selector and the edge of the screen it grows towards, in pixels. */
+    static SCREEN_MARGIN = 16;
+
+    /** The floating Selector is never made shorter than this to fit the screen, in pixels. */
+    static MIN_HEIGHT = 240;
 
     /** Where the Selector opens when given no position or anchor: this fraction of the viewport's height from the top. */
     static DEFAULT_TOP_RATIO = 0.1;
@@ -316,6 +344,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         const defaultRaw = VisageData.getDefaultAsVisage(token.document);
         const defaultForm = await VisageData.buildPresentationContext(defaultRaw, { isActive: currentFormKey === "default" });
         defaultForm.key = "default";
+        defaultForm.searchText = VisageSelector._searchText(defaultForm);
         defaultForm.themeClass = "visage-theme-local"; // Default is always Gold/Local
 
         // =======================================================
@@ -353,6 +382,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
                 const presentational = await VisageData.buildPresentationContext(v, { isActive: v.id === currentFormKey });
 
                 presentational.key = v.id;
+                presentational.searchText = VisageSelector._searchText(presentational);
 
                 // Apply Theme Class (Blue for Global, Gold for Local)
                 presentational.themeClass = isGlobal ? "visage-theme-global" : "visage-theme-local";
@@ -402,6 +432,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
                         isGlobal: !isLocal,
                     });
                     p.key = currentFormKey;
+                    p.searchText = VisageSelector._searchText(p);
                     p.themeClass = !isLocal ? "visage-theme-global" : "visage-theme-local";
                     p.isEnforced = false; // Locked visages are NOT enforced in the HUD
                     identities.splice(1, 0, p);
@@ -416,35 +447,24 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         // PART D: ACTIVE STACK (Sidebar)
         // =======================================================
         const activeStack = VisageStack.read(token);
-
-        // Filter out the current identity from the sidebar stack (it's shown in the main grid)
-        const visibleStack = activeStack.filter((layer) => layer.id !== currentFormKey);
-
         const localDict = VisageData.getLocalDictionary(token.actor);
+        const stackRow = (layer) => this._stackRow(token, layer, localDict);
 
-        const stackDisplay = visibleStack
-            .map((layer) => {
-                const img = layer.changes.img || layer.changes.texture?.src || "icons/svg/aura.svg";
-                const isLocal = !!localDict[layer.id];
-                const source = VisageData.getVisage(layer.id, token.actor);
-
-                let isHidden = false;
-
-                if (!game.user.isGM && source) {
-                    if (!isLocal && !source.public) isHidden = true;
-                    if (isLocal && source.playerVisibility === "hidden") isHidden = true;
-                }
-
-                return {
-                    id: layer.id,
-                    label: isHidden ? game.i18n.localize("VISAGE.Selector.HiddenOverlay") : layer.label,
-                    icon: isHidden ? "icons/svg/mystery-man.svg" : img,
-                    themeClass: !isLocal ? "visage-theme-global" : "visage-theme-local",
-                    disabled: layer.disabled,
-                    isEnforced: isHidden, // Only hidden/private visages lose their drag/remove tools
-                };
-            })
+        // Overlays, top of the stack (highest priority) first; the identity has its own row
+        const overlayRows = activeStack
+            .filter((layer) => layer.id !== currentFormKey)
+            .map(stackRow)
             .reverse();
+        const identityLayer = currentFormKey === "default" ? null : activeStack.find((layer) => layer.id === currentFormKey);
+        const identityRow = identityLayer ? stackRow(identityLayer) : null;
+
+        // The token's own name, not one a Visage gives it
+        const tokenName = token.document.getFlag(MODULE_ID, "originalState")?.name || token.document.name || token.name || "";
+        const ownLook = {
+            label: game.i18n.format("VISAGE.HUD.OwnLook", { name: tokenName }),
+            icon: defaultForm.resolvedPath || token.document.texture?.src || "icons/svg/mystery-man.svg",
+            isVideo: !!defaultForm.isVideo,
+        };
 
         // --- Auto-Mapped Images ---
         let autoImages = [];
@@ -476,16 +496,140 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             }
         }
 
+        this._visages = new Map([...identities, ...overlays].filter((v) => !v.isEnforced).map((v) => [v.key, v]));
+
+        const mayChoose = VisageShowTo.mayChoose();
+        const applyBar = {
+            show: overlays.length > 0,
+            label: VisageShowTo.label(this.barAudience),
+            isSet: this.barAudience !== null,
+            disabled: !mayChoose,
+            tooltip: mayChoose ? game.i18n.localize("VISAGE.ShowTo.BarTooltip") : game.i18n.localize("VISAGE.ShowTo.PlayersOff"),
+        };
+
         return {
             identities,
             overlays,
-            activeStack: stackDisplay,
+            applyBar,
+            stack: { overlays: overlayRows, identity: identityRow, ownLook },
+            stackCount: overlayRows.length + (identityRow ? 1 : 0),
+            tokenName,
+            tab: this.tab,
+            search: this.search,
             tokenId: this.tokenId,
             isGM: game.user.isGM,
             showPublic: this.showPublic,
             isWindowMode: this.isWindowMode,
             autoImages: autoImages,
         };
+    }
+
+    /**
+     * A row on the On this token tab. A layer whose Visage is hidden from this user (a private
+     * global Visage, or a local one set to hidden, for a player) is shown without its name or
+     * art, and can't be moved, hidden or removed.
+     * @param {Token} token
+     * @param {Object} layer - A layer from the token's stack.
+     * @param {Object} localDict - The actor's local Visages, by id.
+     * @returns {Object}
+     * @private
+     */
+    _stackRow(token, layer, localDict) {
+        const isLocal = !!localDict[layer.id];
+        const source = VisageData.getVisage(layer.id, token.actor);
+
+        let isHidden = false;
+        if (!game.user.isGM && source) {
+            if (!isLocal && !source.public) isHidden = true;
+            if (isLocal && source.playerVisibility === "hidden") isHidden = true;
+        }
+
+        const isIdentity = layer.mode === "identity";
+        const icon = isHidden ? "icons/svg/mystery-man.svg" : layer.changes?.img || layer.changes?.texture?.src || "icons/svg/aura.svg";
+        const hiddenLabel = isIdentity ? "VISAGE.Selector.HiddenIdentity" : "VISAGE.Selector.HiddenOverlay";
+        return {
+            id: layer.id,
+            label: isHidden ? game.i18n.localize(hiddenLabel) : layer.label,
+            icon,
+            isVideo: foundry.helpers.media.VideoHelper.hasVideoExtension(icon),
+            themeClass: isLocal ? "visage-theme-local" : "visage-theme-global",
+            disabled: layer.disabled,
+            isEnforced: isHidden,
+            audience: isHidden ? null : VisageSelector._audienceLabel(token, VisageAudience.normalise(layer.audience), layer.changes),
+        };
+    }
+
+    /**
+     * The label under a stack row's name saying who sees the layer, and its tooltip, which also
+     * names what an audience leaves out for everyone. Null for a layer everyone sees. A GM is
+     * told every token (any no longer on the scene are counted). A player is only told the names
+     * of tokens they can see now, and nothing about the rest, so a label can't hint at a token
+     * out of their view; when they can see none of them, it only says the layer is limited.
+     * @param {Token} token - The token wearing the layer.
+     * @param {Object|null} audience - The layer's audience, normalised.
+     * @param {Object} changes - The layer's changes.
+     * @returns {{text: string, tooltip: string, icon: string, isRegion: boolean}|null}
+     * @private
+     */
+    static _audienceLabel(token, audience, changes) {
+        if (!audience) return null;
+        const { KINDS } = VisageAudience;
+
+        if (audience.kind === KINDS.REGION) {
+            return { text: game.i18n.localize("VISAGE.ShowTo.Region"), tooltip: VisageShowTo.regionText(audience), icon: "region", isRegion: true };
+        }
+
+        const isGM = game.user.isGM;
+        const names = [];
+        let others = 0;
+        for (const id of audience.tokens) {
+            const other = canvas.tokens.get(id);
+            const onScene = other && other.document.parent === token.document.parent;
+            if (onScene && (isGM || other.isVisible)) names.push(other.document.name || other.name);
+            else if (isGM) others++;
+        }
+
+        const isOnly = audience.kind === KINDS.ONLY;
+        const describe = (list) => {
+            if (list) return game.i18n.format(isOnly ? "VISAGE.HUD.SeenBy" : "VISAGE.HUD.HiddenFrom", { list });
+            if (isOnly && audience.tokens.length === 0) return game.i18n.localize("VISAGE.HUD.SeenByNobody");
+            return game.i18n.localize(isOnly ? "VISAGE.HUD.SeenBySome" : "VISAGE.HUD.HiddenFromSome");
+        };
+        const text = describe(VisageSelector._nameList(names, others, 2));
+
+        const { leftOut } = VisageShowTo.summary(changes ?? {});
+        const full = describe(VisageSelector._nameList(names, others, Infinity));
+        const tooltip = leftOut ? `${full}. ${game.i18n.format("VISAGE.HUD.LeftOutForAll", { list: leftOut })}` : full;
+
+        return { text, tooltip, icon: audience.kind === KINDS.ONLY ? "audience" : "visage-hidden", isRegion: false };
+    }
+
+    /**
+     * A list of token names for an audience label: up to `max` names, then a count of the rest
+     * and of any tokens counted but not named, such as "Guard 1, Guard 2 and 3 others".
+     * @param {string[]} names
+     * @param {number} hidden - Tokens counted but not named.
+     * @param {number} max
+     * @returns {string}
+     * @private
+     */
+    static _nameList(names, hidden, max) {
+        const shown = names.slice(0, max);
+        const extra = names.length - shown.length + hidden;
+        const list = shown.join(", ");
+        if (!list) return extra ? game.i18n.format(extra === 1 ? "VISAGE.HUD.OneOther" : "VISAGE.HUD.Others", { count: extra }) : "";
+        if (!extra) return list;
+        return game.i18n.format(extra === 1 ? "VISAGE.HUD.AndOneOther" : "VISAGE.HUD.AndOthers", { list, count: extra });
+    }
+
+    /**
+     * What the Apply tab's search matches on a tile: its name and tags, in lower case.
+     * @param {Object} visage - A Visage's presentation context.
+     * @returns {string}
+     * @private
+     */
+    static _searchText(visage) {
+        return [visage.label, ...(visage.tags ?? [])].join(" ").toLocaleLowerCase(game.i18n.lang);
     }
 
     /**
@@ -502,18 +646,24 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             if (!root) return;
 
             if (root.contains(ev.target)) return;
+            if (ev.target instanceof Element && ev.target.closest(".visage-show-to")) return;
 
             // A click on a button that toggles the Selector is left to that button's click handler.
             // Closing here on pointerdown would let the click open it again.
             if (ev.target instanceof Element && ev.target.closest(this.toggleSelector)) return;
 
-            const dirApp = ev.target.closest(".visage-gallery");
-            const editorApp = ev.target.closest(".visage-editor");
-            if (dirApp || editorApp) return;
-
+            // Anywhere else (the library and the Editor included) closes the floating HUD, so a
+            // click in another window brings that window forward and only one HUD stays open
             this.close();
         };
         document.addEventListener("pointerdown", this._onDocPointerDown, true);
+
+        if (!this.isWindowMode) this._raiseAboveWindows();
+
+        // Enter or Space on a tile, and right-click on a tile (the element itself stays across
+        // renders, so these are bound once)
+        this._bindTileKeys();
+        this.element.addEventListener("contextmenu", (event) => this._onTileContextMenu(event));
 
         // 2. Bind the Token Update Hook using the Registry
         if (this._activeHooks.length === 0) {
@@ -525,6 +675,25 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             });
             this._activeHooks.push({ name: "updateToken", id: hookId });
         }
+    }
+
+    /**
+     * Opens the floating HUD above the window it was opened from. Foundry's `bringToFront` does
+     * nothing for an application without a frame, so this does the same by hand: one above the
+     * highest window open now, and never below Foundry's window layer. The next window clicked
+     * comes forward through Foundry's own count, and that click closes the HUD.
+     * @private
+     */
+    _raiseAboveWindows() {
+        const base = Number.parseInt(getComputedStyle(document.body).getPropertyValue("--z-index-window"), 10) || 100;
+        const windows = [...foundry.applications.instances.values(), ...Object.values(ui.windows ?? {})];
+        const top = windows.reduce((highest, app) => {
+            if (app === this || !app.element) return highest;
+            const element = app.element instanceof HTMLElement ? app.element : app.element[0];
+            const z = Number.parseInt(element?.style.zIndex, 10);
+            return Number.isFinite(z) ? Math.max(highest, z) : highest;
+        }, base);
+        this.element.style.zIndex = String(top + 1);
     }
 
     _onRender(_context, _options) {
@@ -560,32 +729,98 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             } else if (this.uiPosition.top !== undefined) {
                 el.style.top = `${this.uiPosition.top}px`;
             }
+
+            // The HUD grows away from its anchor, so it may only use the space left on that side
+            const edge = this.uiPosition.bottom ?? this.uiPosition.top;
+            if (Number.isFinite(edge)) {
+                const space = Math.max(VisageSelector.MIN_HEIGHT, window.innerHeight - edge - VisageSelector.SCREEN_MARGIN);
+                el.style.setProperty("--visage-hud-space", `${Math.round(space)}px`);
+            }
         }
 
-        // Re-apply pinning bindings if Handlebars replaced the DOM
-        if (this.isPinned) {
-            const header = this.element.querySelector(".visage-selector-header");
-            if (header) this._enableDragging(header);
+        this._bindSearch();
+    }
+
+    /**
+     * Filters the Apply tab's tiles as the user types, without a render, so the field keeps
+     * focus. The text is kept, so a render (after a Visage is applied, say) filters again.
+     * @private
+     */
+    _bindSearch() {
+        const input = this.element.querySelector(".visage-hud-search input");
+        if (!input) return;
+        input.addEventListener("input", () => {
+            this.search = input.value;
+            this._applySearch();
+        });
+        this._applySearch();
+    }
+
+    /**
+     * Hides the tiles (and auto-mapped images) the search doesn't match, any section left
+     * empty, and shows a note when nothing matches.
+     * @private
+     */
+    _applySearch() {
+        const root = this.element;
+        const query = this.search.trim().toLocaleLowerCase(game.i18n.lang);
+        let shown = 0;
+        for (const section of root.querySelectorAll(".visage-hud-panel[data-panel='apply'] .visage-section")) {
+            let inSection = 0;
+            for (const item of section.querySelectorAll(".visage-tile, .visage-auto-tile")) {
+                const text = item.dataset.search ?? (item.dataset.name ?? "").toLocaleLowerCase(game.i18n.lang);
+                const match = !query || text.includes(query);
+                item.hidden = !match;
+                if (match) inSection++;
+            }
+            section.hidden = inSection === 0;
+            shown += inSection;
         }
+        const note = root.querySelector(".visage-hud-no-match");
+        if (note) note.hidden = shown > 0;
+    }
+
+    /**
+     * Lets Enter or Space apply a focused tile, as a click does.
+     * @private
+     */
+    _bindTileKeys() {
+        this.element.addEventListener("keydown", (event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            const tile = event.target.closest?.("[data-action='selectVisage']");
+            if (!tile || tile !== event.target) return;
+            event.preventDefault();
+            tile.click();
+        });
     }
 
     /* -------------------------------------------- */
     /* Event Listeners                             */
     /* -------------------------------------------- */
 
+    /** Switches the Apply tab between every Visage the token can use and only its actor's own. */
     _onToggleGlobal(_event, _target) {
         this.showPublic = !this.showPublic;
         VisageSelector.showPublic = this.showPublic;
-
-        // Update the native window header icon directly via the DOM to avoid frozen options
-        if (this.isWindowMode) {
-            const btn = this.element.querySelector('.window-header [data-action="toggleGlobal"] .visage-icon');
-            if (btn) {
-                btn.className = `visage-icon ${this.showPublic ? "toggle_on" : "toggle_off"}`;
-            }
-        }
-
         this.render();
+    }
+
+    /**
+     * Switches between the Apply and On this token tabs without a render, so each keeps its
+     * scroll position.
+     */
+    _onSwitchTab(_event, target) {
+        const tab = target.dataset.tab === "stack" ? "stack" : "apply";
+        this.tab = tab;
+        this._showTo.close();
+        for (const button of this.element.querySelectorAll(".visage-hud-tab")) {
+            const selected = button.dataset.tab === tab;
+            button.classList.toggle("active", selected);
+            button.setAttribute("aria-selected", String(selected));
+        }
+        for (const panel of this.element.querySelectorAll(".visage-hud-panel")) {
+            panel.hidden = panel.dataset.panel !== tab;
+        }
     }
 
     async _onTogglePin(_event, _target) {
@@ -620,6 +855,9 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
             tokenId: this.tokenId,
             sceneId: this.sceneId,
             showPublic: this.showPublic,
+            tab: this.tab,
+            search: this.search,
+            barAudience: this.barAudience,
             toggleSelector: this.toggleSelector,
             isWindowMode: isBecomingWindow,
             uiPosition: {
@@ -639,11 +877,6 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
                 title: game.i18n.localize("VISAGE.Selector.Title"),
                 icon: "visage-icon domino",
                 controls: [
-                    {
-                        icon: `visage-icon ${this.showPublic ? "toggle_on" : "toggle_off"}`,
-                        label: "VISAGE.Selector.TogglePublic",
-                        action: "toggleGlobal",
-                    },
                     {
                         icon: "visage-icon unpin",
                         label: "VISAGE.Selector.PinToggle",
@@ -669,9 +902,26 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
 
     async _onSelectVisage(event, target) {
         const formKey = target.dataset.formKey;
+        if (!formKey) return;
 
+        // The apply bar's audience goes to overlays only, and not to a Visage with its own region rule
+        const visage = this._visages.get(formKey);
+        const options = {};
+        if (this.barAudience && visage?.mode === "overlay" && !VisageShowTo.regionRule(visage)) options.audience = this.barAudience;
+
+        await this._applyVisage(formKey, options);
+    }
+
+    /**
+     * Applies a Visage (or, for the Default Visage, removes the identity), then closes a
+     * floating Selector or re-renders a pinned one.
+     * @param {string} formKey
+     * @param {Object} [options] - Passed to Visage.apply.
+     * @private
+     */
+    async _applyVisage(formKey, options = {}) {
         // Block rapid double-clicks and intermediate database hooks
-        if (!formKey || this._isTransitioning) return;
+        if (this._isTransitioning) return;
 
         this._isTransitioning = true;
 
@@ -684,7 +934,7 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
                     if (success === false && !game.user.isGM) return;
                 }
             } else {
-                const success = await Visage.apply(this.tokenId, formKey);
+                const success = await Visage.apply(this.tokenId, formKey, options);
                 if (success === false && !game.user.isGM) return;
             }
 
@@ -698,6 +948,101 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
         } finally {
             this._isTransitioning = false;
         }
+    }
+
+    /** Opens (or closes) Show to for the apply bar's audience. */
+    _onOpenShowTo(_event, target) {
+        if (this._showTo.isOpen && this._showTo.state?.mode === "bar") {
+            this._showTo.close();
+            return;
+        }
+        this._showTo.open({
+            anchor: target,
+            mode: "bar",
+            audience: this.barAudience,
+            title: game.i18n.localize("VISAGE.ShowTo.BarTitle"),
+            themeClass: "visage-theme-local",
+            onConfirm: (audience) => {
+                this.barAudience = audience;
+                this.render();
+            },
+        });
+    }
+
+    /**
+     * A right-click on a tile opens Show to for that Visage, with its own Apply. A Visage that
+     * can't have an audience gets a short notice saying why instead.
+     * @param {MouseEvent} event
+     * @private
+     */
+    _onTileContextMenu(event) {
+        const row = event.target.closest?.(".visage-hud-panel[data-panel='stack'] .visage-hud-row[data-layer-id]");
+        if (row) {
+            event.preventDefault();
+            if (!row.classList.contains("is-enforced")) this._openLayerShowTo(row, row.dataset.layerId);
+            return;
+        }
+
+        const tile = event.target.closest?.(".visage-hud-panel[data-panel='apply'] .visage-tile[data-form-key]");
+        if (!tile) return;
+        event.preventDefault();
+
+        const key = tile.dataset.formKey;
+        const visage = this._visages.get(key);
+        if (!visage) return;
+
+        const themeClass = visage.themeClass ?? "visage-theme-local";
+        const refusal = VisageShowTo.refusal(visage);
+        if (refusal) return this._showTo.notice({ anchor: tile, text: refusal, themeClass });
+
+        const token = canvas.tokens.get(this.tokenId);
+        const applied = token ? VisageStack.read(token).find((layer) => layer.id === key) : null;
+        const audience = applied ? VisageAudience.normalise(applied.audience) : this.barAudience;
+
+        this._showTo.open({
+            anchor: tile,
+            mode: "tile",
+            audience,
+            title: visage.label,
+            themeClass,
+            changes: visage.changes,
+            onConfirm: (chosen) => this._applyVisage(key, { audience: chosen }),
+        });
+    }
+
+    /** A click on a stack row's audience label opens Show to for that layer. */
+    _onEditAudience(_event, target) {
+        const id = target.dataset.layerId;
+        if (id) this._openLayerShowTo(target, id);
+    }
+
+    /**
+     * Show to for a layer already on the token, changing who sees it in place (Visage.setAudience).
+     * An identity, a layer with a region rule, or one with nothing to show gets a notice instead.
+     * @param {Element} anchor
+     * @param {string} layerId
+     * @private
+     */
+    _openLayerShowTo(anchor, layerId) {
+        const token = canvas.tokens.get(this.tokenId);
+        const layer = token ? VisageStack.read(token).find((l) => l.id === layerId) : null;
+        if (!layer) return;
+
+        const themeClass = anchor.closest(".visage-theme-global") ? "visage-theme-global" : "visage-theme-local";
+        const rule = VisageAudience.normalise(layer.audience);
+        const isIdentity = layer.mode === "identity" || token.document.getFlag(MODULE_ID, "identity") === layerId;
+        const refusal = VisageShowTo.refusal({ mode: layer.mode, audience: rule, changes: layer.changes, isIdentity });
+        if (refusal) return this._showTo.notice({ anchor, text: refusal, themeClass });
+
+        this._showTo.open({
+            anchor,
+            mode: "tile",
+            audience: rule,
+            title: layer.label,
+            themeClass,
+            changes: layer.changes,
+            onConfirm: (chosen) => Visage.setAudience(token, layerId, chosen),
+        });
     }
 
     _onOpenConfig(_event, _target) {
@@ -733,6 +1078,8 @@ export class VisageSelector extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 
     async close(options) {
+        this._showTo.close();
+
         // 1. Remove Document Event Listener
         if (this._onDocPointerDown) {
             document.removeEventListener("pointerdown", this._onDocPointerDown, true);

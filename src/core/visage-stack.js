@@ -5,6 +5,7 @@
 
 import { DATA_NAMESPACE } from "./visage-constants.js";
 import { VisageDataModel } from "../data/visage-data-model.js";
+import { VisageAudience } from "./visage-audience.js";
 
 /**
  * The one way to read a token's stack: the Visage layers applied to it, stored in the token's
@@ -47,13 +48,24 @@ export class VisageStack {
      * time it changes).
      *
      * Before 5.15: the ring and light switches (`ring.enabled`, `light.active`), now `state`.
+     *
+     * An audience (see VisageAudience) is read in its stored shape: one that isn't an audience,
+     * or an "everyone except" list with no tokens, is read as everyone (no `audience` key).
      * @param {Object} layer - A stored layer.
      * @returns {Object} The layer in the current shape.
      */
     static normaliseLayer(layer) {
-        if (!VisageDataModel.hasLegacySwitches(layer?.changes)) return layer;
+        const legacySwitches = VisageDataModel.hasLegacySwitches(layer?.changes);
+        const oddAudience = Object.hasOwn(layer ?? {}, "audience") && (layer.audience === null || !VisageAudience.isNormal(layer.audience));
+        if (!legacySwitches && !oddAudience) return layer;
+
         const current = foundry.utils.deepClone(layer);
-        VisageDataModel.migrateSwitches(current.changes);
+        if (legacySwitches) VisageDataModel.migrateSwitches(current.changes);
+        if (oddAudience) {
+            const audience = VisageAudience.normalise(current.audience);
+            if (audience) current.audience = audience;
+            else delete current.audience;
+        }
         return current;
     }
 }

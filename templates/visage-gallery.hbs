@@ -1,34 +1,44 @@
 <div class="visage-directory-container">
-    
-    {{!-- SIDEBAR --}}
+
+    {{!-- The sidebar and the cards: their width is what the layout's container queries measure,
+          so opening the token manager can turn the sidebar into an icon rail --}}
+    <div class="visage-library-body">
+
+    {{!-- SIDEBAR (an icon rail when narrow) --}}
     <aside class="visage-sidebar">
         <div class="visage-mode-switcher">
-            <button type="button" class="visage-btn-first{{#unless isBin}} active{{/unless}}" data-action="toggleBin" data-mode="library">
-                <i class="visage-icon library"></i> {{localize "VISAGE.Directory.Mode.Library"}}
+            <button type="button" class="visage-btn-first{{#unless isBin}} active{{/unless}}" data-action="toggleBin" data-mode="library"
+                    data-tooltip="{{localize 'VISAGE.Directory.Mode.Library'}}" aria-label="{{localize 'VISAGE.Directory.Mode.Library'}}">
+                <i class="visage-icon library"></i> <span class="visage-sidebar-label">{{localize "VISAGE.Directory.Mode.Library"}}</span>
             </button>
-            <button type="button" class="visage-btn-second{{#if isBin}} active{{/if}}" data-action="toggleBin" data-mode="bin">
-                <i class="visage-icon delete"></i> {{localize "VISAGE.Directory.Mode.Bin"}}
+            <button type="button" class="visage-btn-second{{#if isBin}} active{{/if}}" data-action="toggleBin" data-mode="bin"
+                    data-tooltip="{{localize 'VISAGE.Directory.Mode.Bin'}}" aria-label="{{localize 'VISAGE.Directory.Mode.Bin'}}">
+                <i class="visage-icon delete"></i> <span class="visage-sidebar-label">{{localize "VISAGE.Directory.Mode.Bin"}}</span>
             </button>
-        </div>
-
-        <div class="search-bar">
-            <i class="visage-icon search"></i>
-            <input type="text" value="{{filters.search}}" placeholder="{{localize 'VISAGE.Directory.SearchPlaceholder'}}">
-            {{#if filters.search}}
-            <a data-action="clearSearch"><i class="visage-icon close"></i></a>
-            {{/if}}
         </div>
 
         {{#unless isBin}}
-        <button class="visage-create-btn" data-action="create">
-            <i class="visage-icon add"></i> 
-            {{#if isLocal}}
-                {{localize "VISAGE.Directory.CreateNew.Local"}}
-            {{else}}
-                {{localize "VISAGE.Directory.CreateNew.Global"}}
-            {{/if}}
+        <button type="button" class="visage-create-btn" data-action="create"
+                data-tooltip="{{#if isLocal}}{{localize 'VISAGE.Directory.CreateNew.Local'}}{{else}}{{localize 'VISAGE.Directory.CreateNew.Global'}}{{/if}}"
+                aria-label="{{#if isLocal}}{{localize 'VISAGE.Directory.CreateNew.Local'}}{{else}}{{localize 'VISAGE.Directory.CreateNew.Global'}}{{/if}}">
+            <i class="visage-icon add"></i>
+            <span class="visage-sidebar-label">{{#if isLocal}}{{localize "VISAGE.Directory.CreateNew.Local"}}{{else}}{{localize "VISAGE.Directory.CreateNew.Global"}}{{/if}}</span>
         </button>
         {{/unless}}
+
+        {{!-- Categories as a menu, on the rail only --}}
+        <div class="visage-popover-menu-container visage-rail-categories">
+            <button type="button" class="visage-rail-btn {{#if filters.category}}active{{/if}}" data-action="toggleMenu"
+                    data-tooltip="{{localize 'VISAGE.Directory.Categories'}}" aria-label="{{localize 'VISAGE.Directory.Categories'}}" aria-haspopup="menu">
+                <i class="visage-icon tag"></i>
+            </button>
+            <div class="visage-popover-menu" role="menu">
+                <button type="button" class="{{#unless filters.category}}active{{/unless}}" data-action="selectCategory" data-category="" role="menuitem">{{localize "VISAGE.Directory.AllVisages"}}</button>
+                {{#each categories}}
+                <button type="button" class="{{#if this.active}}active{{/if}}" data-action="selectCategory" data-category="{{this.label}}" role="menuitem">{{this.label}}</button>
+                {{/each}}
+            </div>
+        </div>
 
         <nav class="category-list">
             <h3 class="sidebar-header">{{localize "VISAGE.Directory.Categories"}}</h3>
@@ -45,11 +55,11 @@
         </nav>
 
         <div class="visage-sidebar-actions">
-            <button type="button" data-action="export" class="visage-action-btn" data-tooltip="VISAGE.Actions.Export">
-                <i class="visage-icon save"></i> {{localize "VISAGE.Actions.Export"}}
+            <button type="button" data-action="export" class="visage-action-btn" data-tooltip="{{localize 'VISAGE.Actions.Export'}}" aria-label="{{localize 'VISAGE.Actions.Export'}}">
+                <i class="visage-icon save"></i> <span class="visage-sidebar-label">{{localize "VISAGE.Actions.Export"}}</span>
             </button>
-            <button type="button" data-action="import" class="visage-action-btn" data-tooltip="VISAGE.Actions.Import">
-                <i class="visage-icon open"></i> {{localize "VISAGE.Actions.Import"}}
+            <button type="button" data-action="import" class="visage-action-btn" data-tooltip="{{localize 'VISAGE.Actions.Import'}}" aria-label="{{localize 'VISAGE.Actions.Import'}}">
+                <i class="visage-icon open"></i> <span class="visage-sidebar-label">{{localize "VISAGE.Actions.Import"}}</span>
             </button>
         </div>
 
@@ -58,8 +68,16 @@
     {{!-- MAIN BROWSER --}}
     <main class="visage-browser">
 
-        {{!-- TAG FILTER BAR --}}
+        {{!-- FILTER BAR: search, tags and filters --}}
         <div class="visage-filter-bar">
+            <div class="search-bar">
+                <i class="visage-icon search"></i>
+                <input type="text" value="{{filters.search}}" placeholder="{{localize 'VISAGE.Directory.SearchPlaceholder'}}" aria-label="{{localize 'VISAGE.Directory.SearchPlaceholder'}}">
+                {{#if filters.search}}
+                <a data-action="clearSearch"><i class="visage-icon close"></i></a>
+                {{/if}}
+            </div>
+
             <i class="visage-icon filter filter-icon" title="{{localize 'VISAGE.Directory.Filters'}}"></i>
             <div class="filter-pills">
                 {{#each activeTags}}
@@ -82,8 +100,8 @@
                 <div class="filter-divider"></div>
 
                 {{!-- Button 1: Global Public (Disabled in Local) --}}
-                <button class="clear-filters" data-action="filterPublic" 
-                        data-tooltip="{{#if @root.isLocal}}{{localize 'VISAGE.Directory.Filter.GlobalPublicDisabled'}}{{else}}{{localize 'VISAGE.Directory.Filter.GlobalPublic'}}{{/if}}" style="{{#if filters.globalPublic}}background-color: var(--visage-accent-main); color: var(--visage-neutral-000);{{else}}color: var(--visage-text-main);{{/if}}"
+                <button class="clear-filters{{#if filters.globalPublic}} active{{/if}}" data-action="filterPublic" 
+                        data-tooltip="{{#if @root.isLocal}}{{localize 'VISAGE.Directory.Filter.GlobalPublicDisabled'}}{{else}}{{localize 'VISAGE.Directory.Filter.GlobalPublic'}}{{/if}}"
                         {{#if @root.isLocal}}disabled{{/if}}>
                     <i class="visage-icon public"></i>
                 </button>
@@ -91,8 +109,8 @@
                 <div class="filter-divider"></div>
 
                 {{!-- Button 2: Local Restricted (Disabled in Global) --}}
-                <button class="clear-filters" data-action="filterRestricted" 
-                        data-tooltip="{{#if @root.isLocal}}{{localize 'VISAGE.Directory.Filter.LocalRestricted'}}{{else}}{{localize 'VISAGE.Directory.Filter.LocalRestrictedDisabled'}}{{/if}}" style="{{#if filters.localRestricted}}background-color: var(--visage-accent-main); color: var(--visage-neutral-000);{{else}}color: var(--visage-text-main);{{/if}}"
+                <button class="clear-filters{{#if filters.localRestricted}} active{{/if}}" data-action="filterRestricted" 
+                        data-tooltip="{{#if @root.isLocal}}{{localize 'VISAGE.Directory.Filter.LocalRestricted'}}{{else}}{{localize 'VISAGE.Directory.Filter.LocalRestrictedDisabled'}}{{/if}}"
                         {{#unless @root.isLocal}}disabled{{/unless}}>
                     <i class="visage-icon lock"></i>
                 </button>
@@ -102,7 +120,7 @@
             <div class="filter-divider"></div>
 
             {{!-- Automation Filter --}}
-            <button class="clear-filters" data-action="toggleAutomationFilter" data-tooltip="{{localize 'VISAGE.Directory.FilterAutomation'}}" style="{{#if filters.automation}}background-color: var(--visage-accent-main); color: var(--visage-neutral-000);{{else}}color: var(--visage-text-main);{{/if}}">
+            <button class="clear-filters{{#if filters.automation}} active{{/if}}" data-action="toggleAutomationFilter" data-tooltip="{{localize 'VISAGE.Directory.FilterAutomation'}}">
                 <i class="visage-icon power"></i>
             </button>
 
@@ -136,7 +154,7 @@
                 </h4>
                 <div class="visage-grid">
                     {{#each identities}}
-                        {{> "modules/visage/templates/parts/visage-card.hbs" this}}
+                        {{> "modules/visage/templates/parts/visage-card.hbs" this size="card"}}
                     {{/each}}
                 </div>
             </div>
@@ -150,7 +168,7 @@
                 </h4>
                 <div class="visage-grid">
                     {{#each overlays}}
-                        {{> "modules/visage/templates/parts/visage-card.hbs" this}}
+                        {{> "modules/visage/templates/parts/visage-card.hbs" this size="card"}}
                     {{/each}}
                 </div>
             </div>
@@ -163,7 +181,24 @@
         </div>
         {{/if}}
 
+        {{!-- APPLY BAR: who sees the overlays applied from the cards --}}
+        {{#if applyBar.show}}
+        <footer class="visage-hud-footer visage-hud-applybar">
+            <span class="visage-hud-applybar-label">{{localize "VISAGE.ShowTo.BarLabel"}}</span>
+            <button type="button" class="visage-hud-btn visage-hud-showto {{#if applyBar.isSet}}is-set{{/if}}"
+                    data-action="openShowTo"
+                    aria-haspopup="dialog"
+                    data-tooltip="{{applyBar.tooltip}}"
+                    {{#if applyBar.disabled}}disabled{{/if}}>
+                <i class="visage-icon audience"></i>
+                <span class="visage-hud-showto-label">{{applyBar.label}}</span>
+            </button>
+        </footer>
+        {{/if}}
+
 </main>
+
+    </div>
 
     {{!-- SLIDE-OVER TOKEN MANAGER --}}
     {{#unless isLocal}}
@@ -178,49 +213,28 @@
                 </button>
             </div>
 
-            {{#if selectedTokenData}}
-                {{!-- DETAIL VIEW (Specific Token) --}}
-                <div class="token-detail-view">
-
-                    <div class="inspector-header">
-                        <button type="button" class="back-btn" data-action="backToTokenList">
-                            <i class="visage-icon back"></i> 
-                        </button>
-                        <h4 class="inspector-title">
-                            {{localize "VISAGE.Gallery.BackToList"}}
-                        </h4>
+            {{!-- LIST VIEW (All Scene Tokens) --}}
+            <div class="token-list-view">
+                <div class="token-filters">
+                    <div class="search-bar" style="margin-block-end: var(--visage-size-8);">
+                        <i class="visage-icon search"></i>
+                        <input type="text" value="{{tokenSearch}}" placeholder="{{localize 'VISAGE.Gallery.SearchTokens'}}">
+                        {{#if tokenSearch}}
+                        <a data-action="clearTokenSearch"><i class="visage-icon close"></i></a>
+                        {{/if}}
                     </div>
-                    
-                    <h2 class="token-detail-name">{{selectedTokenData.baseName}}</h2>
-                    
-                    {{!-- Inject Partials --}}
-                   {{> "modules/visage/templates/parts/visage-active-stack.hbs" activeStack=selectedTokenData.activeStack}}
-                    {{> "modules/visage/templates/parts/visage-local-grid.hbs" identities=selectedTokenData.identities overlays=selectedTokenData.overlays}}
+                    <label>
+                        <input type="checkbox" class="visage-checkbox" data-action="toggleActiveFilter" {{checked showOnlyActive}}>
+                        {{localize "VISAGE.Gallery.FilterActive"}}
+                    </label>
                 </div>
-            {{else}}
-                {{!-- LIST VIEW (All Scene Tokens) --}}
-                <div class="token-list-view">    
-                    <div class="token-filters">
-                        <div class="search-bar" style="margin-block-end: var(--visage-space-s);">
-                            <i class="visage-icon search"></i>
-                            <input type="text" value="{{tokenSearch}}" placeholder="{{localize 'VISAGE.Gallery.SearchTokens'}}">
-                            {{#if tokenSearch}}
-                            <a data-action="clearTokenSearch"><i class="visage-icon close"></i></a>
-                            {{/if}}
-                        </div>
-                        <label>
-                            <input type="checkbox" class="visage-checkbox" data-action="toggleActiveFilter" {{checked showOnlyActive}}>
-                            {{localize "VISAGE.Gallery.FilterActive"}}
-                        </label>
-                    </div>
 
-                    <div class="token-list visage-scrollable">
-                        {{#each sceneTokens}}
-                            {{> "modules/visage/templates/parts/visage-token-list-item.hbs" this}}
-                        {{/each}}
-                    </div>
+                <div class="token-list visage-scrollable">
+                    {{#each sceneTokens}}
+                        {{> "modules/visage/templates/parts/visage-token-list-item.hbs" this}}
+                    {{/each}}
                 </div>
-            {{/if}}
+            </div>
 
         </div>
     </aside>

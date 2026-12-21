@@ -1,0 +1,89 @@
+<div class="visage-hud-stack-scroll visage-scrollable">
+    <h4 class="visage-hud-sect">{{localize "VISAGE.HUD.OverlaysTop"}}</h4>
+
+    {{#if stack.overlays.length}}
+    <ul class="visage-sortable-list visage-hud-rows">
+        {{#each stack.overlays}}
+        <li class="stack-item visage-hud-row {{this.themeClass}} {{#if this.disabled}}visage-disabled{{/if}} {{#if this.isEnforced}}is-enforced{{/if}}"
+            {{#unless this.isEnforced}}draggable="true"{{/unless}}
+            data-layer-id="{{this.id}}">
+
+            {{#if this.isEnforced}}
+            <span class="visage-hud-row-lock" data-tooltip="{{localize 'VISAGE.Notifications.EnforcedVisage'}}">
+                <i class="visage-icon lock"></i>
+            </span>
+            {{else}}
+            <span class="drag-handle" data-tooltip="{{localize 'VISAGE.Selector.DragToReorder'}}">
+                <i class="visage-icon kebab"></i>
+            </span>
+            <button type="button" class="visage-hud-row-btn"
+                    data-action="toggleVisibility"
+                    data-layer-id="{{this.id}}"
+                    aria-pressed="{{#if this.disabled}}false{{else}}true{{/if}}"
+                    data-tooltip="{{#if this.disabled}}{{localize 'VISAGE.Selector.Show'}}{{else}}{{localize 'VISAGE.Selector.Hide'}}{{/if}}">
+                <i class="visage-icon {{#if this.disabled}}visage-hidden{{else}}visible{{/if}}"></i>
+            </button>
+            {{/if}}
+
+            <span class="visage-hud-thumb">
+                {{#if this.isVideo}}<video src="{{this.icon}}" muted playsinline preload="metadata"></video>{{else}}<img src="{{this.icon}}" alt="">{{/if}}
+            </span>
+
+            <span class="visage-hud-row-text">
+                <span class="visage-hud-row-name" data-tooltip="{{this.label}}">{{this.label}}</span>
+                {{#if this.audience}}
+                <button type="button" class="visage-hud-aud {{#if this.audience.isRegion}}is-region{{/if}}"
+                        data-action="editAudience"
+                        data-layer-id="{{this.id}}"
+                        aria-haspopup="dialog"
+                        data-tooltip="{{this.audience.tooltip}}">
+                    <i class="visage-icon {{this.audience.icon}}"></i>
+                    <span>{{this.audience.text}}</span>
+                </button>
+                {{/if}}
+            </span>
+
+            {{#unless this.isEnforced}}
+            <button type="button" class="visage-hud-row-btn remove"
+                    data-action="removeLayer"
+                    data-layer-id="{{this.id}}"
+                    data-tooltip="{{localize 'VISAGE.Selector.RemoveEffect'}}">
+                <i class="visage-icon close"></i>
+            </button>
+            {{/unless}}
+        </li>
+        {{/each}}
+    </ul>
+    {{else}}
+    <p class="visage-hud-note">{{localize "VISAGE.HUD.NoOverlays"}}</p>
+    {{/if}}
+
+    {{#if stack.identity}}
+    <h4 class="visage-hud-sect">{{localize "VISAGE.HUD.Identity"}}</h4>
+    <div class="visage-hud-row {{stack.identity.themeClass}} {{#if stack.identity.isEnforced}}is-enforced{{/if}}" data-layer-id="{{stack.identity.id}}">
+        <span class="visage-hud-thumb">
+            {{#if stack.identity.isVideo}}<video src="{{stack.identity.icon}}" muted playsinline preload="metadata"></video>{{else}}<img src="{{stack.identity.icon}}" alt="">{{/if}}
+        </span>
+        <span class="visage-hud-row-text">
+            <span class="visage-hud-row-name" data-tooltip="{{stack.identity.label}}">{{stack.identity.label}}</span>
+        </span>
+        {{#unless stack.identity.isEnforced}}
+        <button type="button" class="visage-hud-row-btn remove"
+                data-action="removeLayer"
+                data-layer-id="{{stack.identity.id}}"
+                data-tooltip="{{localize 'VISAGE.HUD.RemoveIdentity'}}">
+            <i class="visage-icon close"></i>
+        </button>
+        {{/unless}}
+    </div>
+    {{/if}}
+
+    <div class="visage-hud-row is-own-look">
+        <span class="visage-hud-thumb">
+            {{#if stack.ownLook.isVideo}}<video src="{{stack.ownLook.icon}}" muted playsinline preload="metadata"></video>{{else}}<img src="{{stack.ownLook.icon}}" alt="">{{/if}}
+        </span>
+        <span class="visage-hud-row-text">
+            <span class="visage-hud-row-note">{{stack.ownLook.label}}</span>
+        </span>
+    </div>
+</div>

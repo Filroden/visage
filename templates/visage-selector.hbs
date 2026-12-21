@@ -1,22 +1,76 @@
-<div class="window-content visage-scrollable">
+<div class="window-content visage-hud">
 
     {{#unless isWindowMode}}
-    <div class="visage-selector-header">
-        <i class="visage-icon domino"></i>
-        <h3 class="visage-title">{{localize "VISAGE.Selector.Title"}}</h3>
-        <button type="button" class="visage-config-button" data-tooltip="{{localize 'VISAGE.Selector.TogglePublic'}}" data-action="toggleGlobal">
-            <i class="visage-icon {{#if showPublic}}toggle_on{{else}}toggle_off{{/if}}"></i>
+    <header class="visage-hud-header">
+        <i class="visage-icon domino visage-hud-mark"></i>
+        <div class="visage-hud-titles">
+            <h3 class="visage-hud-title">{{localize "VISAGE.Selector.Title"}}</h3>
+            <span class="visage-hud-subtitle">{{tokenName}}</span>
+        </div>
+        <button type="button" class="visage-hud-icon-btn" data-action="openConfig" data-tooltip="{{localize 'VISAGE.HUD.OpenLibrary'}}" aria-label="{{localize 'VISAGE.HUD.OpenLibrary'}}">
+            <i class="visage-icon library"></i>
         </button>
-        <button type="button" class="visage-config-button" data-action="togglePin" title="{{localize 'VISAGE.Selector.PinToggle'}}">
+        <button type="button" class="visage-hud-icon-btn" data-action="togglePin" data-tooltip="{{localize 'VISAGE.Selector.PinToggle'}}" aria-label="{{localize 'VISAGE.Selector.PinToggle'}}">
             <i class="visage-icon pin"></i>
         </button>
-        <button type="button" class="visage-config-button" data-tooltip="{{localize 'VISAGE.Selector.Configure'}}" data-action="openConfig">
-            <i class="visage-icon config"></i>
-        </button>
-    </div>
+    </header>
     {{/unless}}
 
-    {{!-- Injected Partials --}}
-    {{> "modules/visage/templates/parts/visage-active-stack.hbs" activeStack=activeStack}}
-    {{> "modules/visage/templates/parts/visage-local-grid.hbs" identities=identities overlays=overlays}}
+    <nav class="visage-hud-tabs" role="tablist">
+        <button type="button" role="tab" class="visage-hud-tab {{#if (visageEq tab 'apply')}}active{{/if}}"
+                data-action="switchTab" data-tab="apply"
+                aria-selected="{{#if (visageEq tab 'apply')}}true{{else}}false{{/if}}">
+            {{localize "VISAGE.HUD.TabApply"}}
+        </button>
+        <button type="button" role="tab" class="visage-hud-tab {{#if (visageEq tab 'stack')}}active{{/if}}"
+                data-action="switchTab" data-tab="stack"
+                aria-selected="{{#if (visageEq tab 'stack')}}true{{else}}false{{/if}}">
+            {{localize "VISAGE.HUD.TabOnToken"}}
+            <span class="visage-hud-count">{{stackCount}}</span>
+        </button>
+    </nav>
+
+    {{!-- Apply tab --}}
+    <section class="visage-hud-panel" data-panel="apply" role="tabpanel" {{#unless (visageEq tab 'apply')}}hidden{{/unless}}>
+        <div class="visage-hud-tools">
+            <label class="visage-hud-search">
+                <i class="visage-icon search"></i>
+                <input type="search" value="{{search}}" placeholder="{{localize 'VISAGE.HUD.Search'}}" aria-label="{{localize 'VISAGE.HUD.Search'}}" autocomplete="off">
+            </label>
+            <button type="button" class="visage-hud-filter" data-action="toggleGlobal" data-tooltip="{{localize 'VISAGE.HUD.FilterTooltip'}}">
+                <i class="visage-icon filter"></i>
+                {{#if showPublic}}{{localize "VISAGE.HUD.FilterAll"}}{{else}}{{localize "VISAGE.HUD.FilterOwn"}}{{/if}}
+            </button>
+        </div>
+
+        {{> "modules/visage/templates/parts/visage-local-grid.hbs" identities=identities overlays=overlays autoImages=autoImages}}
+
+        <p class="visage-hud-note visage-hud-no-match" hidden>{{localize "VISAGE.HUD.NoMatch"}}</p>
+
+        {{#if applyBar.show}}
+        <footer class="visage-hud-footer visage-hud-applybar">
+            <span class="visage-hud-applybar-label">{{localize "VISAGE.ShowTo.BarLabel"}}</span>
+            <button type="button" class="visage-hud-btn visage-hud-showto {{#if applyBar.isSet}}is-set{{/if}}"
+                    data-action="openShowTo"
+                    aria-haspopup="dialog"
+                    data-tooltip="{{applyBar.tooltip}}"
+                    {{#if applyBar.disabled}}disabled{{/if}}>
+                <i class="visage-icon audience"></i>
+                <span class="visage-hud-showto-label">{{applyBar.label}}</span>
+            </button>
+        </footer>
+        {{/if}}
+    </section>
+
+    {{!-- On this token tab --}}
+    <section class="visage-hud-panel" data-panel="stack" role="tabpanel" {{#unless (visageEq tab 'stack')}}hidden{{/unless}}>
+        {{> "modules/visage/templates/parts/visage-hud-stack.hbs" stack=stack}}
+
+        <footer class="visage-hud-footer">
+            <button type="button" class="visage-hud-btn" data-action="revertGlobal" {{#unless stack.overlays.length}}disabled{{/unless}}>
+                <i class="visage-icon layers-clear"></i>
+                {{localize "VISAGE.Selector.ClearAll"}}
+            </button>
+        </footer>
+    </section>
 </div>

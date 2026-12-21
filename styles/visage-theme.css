@@ -1,239 +1,728 @@
+/* ===================================================================
+   --- VISAGE: THEME ---
+   Visage's design tokens: the interface font, sizes, spacing and radii, and the colour tokens of
+   its four themes (gold for local Visages and teal for global ones, each dark and light). Written
+   by design/tokens/build-theme-css.py from design/tokens/tokens.json; change the tokens there and
+   rebuild rather than editing the values here, so that every value stays checked for contrast.
+=================================================================== */
+
+/* --- FONTS ---
+   Vendored in fonts/, each family with its SIL Open Font License */
+
+@font-face {
+    font-family: "Atkinson Hyperlegible";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("../fonts/atkinson-hyperlegible/atkinson-hyperlegible-latin-400-normal.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Atkinson Hyperlegible";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("../fonts/atkinson-hyperlegible/atkinson-hyperlegible-latin-ext-400-normal.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: "Atkinson Hyperlegible";
+    font-style: italic;
+    font-weight: 400;
+    font-display: swap;
+    src: url("../fonts/atkinson-hyperlegible/atkinson-hyperlegible-latin-400-italic.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Atkinson Hyperlegible";
+    font-style: italic;
+    font-weight: 400;
+    font-display: swap;
+    src: url("../fonts/atkinson-hyperlegible/atkinson-hyperlegible-latin-ext-400-italic.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: "Atkinson Hyperlegible";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url("../fonts/atkinson-hyperlegible/atkinson-hyperlegible-latin-700-normal.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Atkinson Hyperlegible";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url("../fonts/atkinson-hyperlegible/atkinson-hyperlegible-latin-ext-700-normal.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: "Atkinson Hyperlegible";
+    font-style: italic;
+    font-weight: 700;
+    font-display: swap;
+    src: url("../fonts/atkinson-hyperlegible/atkinson-hyperlegible-latin-700-italic.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Atkinson Hyperlegible";
+    font-style: italic;
+    font-weight: 700;
+    font-display: swap;
+    src: url("../fonts/atkinson-hyperlegible/atkinson-hyperlegible-latin-ext-700-italic.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: "Sora";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("../fonts/sora/sora-latin-400-normal.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Sora";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("../fonts/sora/sora-latin-ext-400-normal.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: "Sora";
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url("../fonts/sora/sora-latin-600-normal.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Sora";
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url("../fonts/sora/sora-latin-ext-600-normal.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: "Sora";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url("../fonts/sora/sora-latin-700-normal.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Sora";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url("../fonts/sora/sora-latin-ext-700-normal.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: "Barlow Semi Condensed";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("../fonts/barlow-semi-condensed/barlow-semi-condensed-latin-400-normal.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Barlow Semi Condensed";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("../fonts/barlow-semi-condensed/barlow-semi-condensed-latin-ext-400-normal.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: "Barlow Semi Condensed";
+    font-style: italic;
+    font-weight: 400;
+    font-display: swap;
+    src: url("../fonts/barlow-semi-condensed/barlow-semi-condensed-latin-400-italic.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Barlow Semi Condensed";
+    font-style: italic;
+    font-weight: 400;
+    font-display: swap;
+    src: url("../fonts/barlow-semi-condensed/barlow-semi-condensed-latin-ext-400-italic.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: "Barlow Semi Condensed";
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url("../fonts/barlow-semi-condensed/barlow-semi-condensed-latin-500-normal.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Barlow Semi Condensed";
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url("../fonts/barlow-semi-condensed/barlow-semi-condensed-latin-ext-500-normal.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: "Barlow Semi Condensed";
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url("../fonts/barlow-semi-condensed/barlow-semi-condensed-latin-600-normal.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Barlow Semi Condensed";
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url("../fonts/barlow-semi-condensed/barlow-semi-condensed-latin-ext-600-normal.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: "Barlow Semi Condensed";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url("../fonts/barlow-semi-condensed/barlow-semi-condensed-latin-700-normal.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Barlow Semi Condensed";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url("../fonts/barlow-semi-condensed/barlow-semi-condensed-latin-ext-700-normal.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: "Barlow Semi Condensed";
+    font-style: italic;
+    font-weight: 700;
+    font-display: swap;
+    src: url("../fonts/barlow-semi-condensed/barlow-semi-condensed-latin-700-italic.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Barlow Semi Condensed";
+    font-style: italic;
+    font-weight: 700;
+    font-display: swap;
+    src: url("../fonts/barlow-semi-condensed/barlow-semi-condensed-latin-ext-700-italic.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
 :root {
-    --visage-version: 3;
+    --visage-version: 4;
 
-    /* ==========================================
-       LAYOUT & SPACING
-       ========================================== */
+    --visage-font-family: "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+    --visage-font-display: "Sora", "Atkinson Hyperlegible", system-ui, sans-serif;
+    --visage-font-readout: "Barlow Semi Condensed", "Atkinson Hyperlegible", system-ui, sans-serif;
 
-    --visage-radius-small: 3px;
-    --visage-radius-medium: 6px;
-    --visage-radius-large: 12px;
-
-    --visage-font-family: "Roboto", "Segoe UI", "Tahoma", "Geneva", "Verdana", "sans-serif";
-
-    /* Unified size scale. Each token is named after its size in pixels at the default 16px root
-       font size, but is expressed in rem so it follows the user's font size setting. Use these for
-       all spacing and font sizes in new CSS. */
-    --visage-size-1: 0.063rem;
+    /* The type and icon scale: each token is named after its size in pixels at the default 16px
+       root font size, but is rem, so it follows the user's font size setting */
+    --visage-size-1: 0.0625rem;
     --visage-size-2: 0.125rem;
     --visage-size-4: 0.25rem;
     --visage-size-6: 0.375rem;
     --visage-size-8: 0.5rem;
     --visage-size-10: 0.625rem;
+    --visage-size-11: 0.6875rem;
     --visage-size-12: 0.75rem;
-    --visage-size-14: 0.9rem;
+    --visage-size-13: 0.8125rem;
+    --visage-size-14: 0.875rem;
     --visage-size-16: 1rem;
     --visage-size-20: 1.25rem;
     --visage-size-24: 1.5rem;
     --visage-size-32: 2rem;
     --visage-size-40: 2.5rem;
 
-    /* Legacy font size and spacing tokens, kept as aliases of the unified scale so existing rules
-       keep working. Do not use them in new CSS; they will be removed once every rule has been
-       moved to the --visage-size-* names. */
-    --visage-font-size-xxs: var(--visage-size-8);
-    --visage-font-size-xs: var(--visage-size-12);
-    --visage-font-size-s: var(--visage-size-14);
-    --visage-font-size-m: var(--visage-size-16);
-    --visage-font-size-l: var(--visage-size-20);
-    --visage-font-size-xl: var(--visage-size-24);
-    --visage-font-size-xxl: var(--visage-size-32);
+    /* Spacing steps and the height of every inline control */
+    --visage-space-1: 0.25rem;
+    --visage-space-2: 0.5rem;
+    --visage-space-3: 0.75rem;
+    --visage-space-4: 1rem;
+    --visage-space-6: 1.5rem;
+    --visage-control-height: 1.75rem;
 
-    --visage-space-xxs: var(--visage-size-2);
-    --visage-space-xs: var(--visage-size-4);
-    --visage-space-s: var(--visage-size-8);
-    --visage-space-m: var(--visage-size-10);
-    --visage-space-l: var(--visage-size-16);
-    --visage-space-xl: var(--visage-size-24);
-    --visage-space-xxl: var(--visage-size-32);
+    /* Radii: badges and chips, controls and rows, cards, tiles and dialogues */
+    --visage-radius-small: 3px;
+    --visage-radius-medium: 6px;
+    --visage-radius-large: 10px;
 
     --visage-line-height-heading: 1.2;
     --visage-line-height-body: 1.4;
-    --visage-letter-spacing-wide: 0.05em;
+    --visage-letter-spacing-wide: 0.04em;
 
+    /* 1 = left to right, -1 = right to left (mirrors the icons that point a way) */
     --visage-dir-flip: 1;
 
-    /* ==========================================
-       TIER 1: CORE PALETTES (The Raw Colours)
-       ========================================== */
-
-    /* Hue 1: Gold (Local) - HSL: 48 */
-    --visage-hue1: 48;
-    --visage-gold-100: hsl(48, 15%, 95%);
-    --visage-gold-200: hsl(48, 15%, 85%);
-    --visage-gold-300: hsl(48, 15%, 75%);
-    --visage-gold-400: hsl(48, 15%, 60%);
-    --visage-gold-500: hsl(48, 15%, 50%);
-    --visage-gold-600: hsl(48, 15%, 40%);
-    --visage-gold-700: hsl(48, 15%, 30%);
-    --visage-gold-800: hsl(48, 15%, 20%);
-    --visage-gold-900: hsl(48, 15%, 10%);
-
-    --visage-gold-accent: hsl(48, 60%, 50%);
-    --visage-gold-accent-bright: hsl(48, 60%, 60%);
-    --visage-gold-accent-dark: hsl(48, 60%, 40%);
-
-    /* Hue 2: Teal (Global) - HSL: 205 */
-    --visage-hue2: 205;
-    --visage-teal-100: hsl(205, 15%, 95%);
-    --visage-teal-200: hsl(205, 15%, 85%);
-    --visage-teal-300: hsl(205, 15%, 75%);
-    --visage-teal-400: hsl(205, 15%, 60%);
-    --visage-teal-500: hsl(205, 15%, 50%);
-    --visage-teal-600: hsl(205, 15%, 40%);
-    --visage-teal-700: hsl(205, 15%, 30%);
-    --visage-teal-800: hsl(205, 15%, 20%);
-    --visage-teal-900: hsl(205, 15%, 10%);
-
-    --visage-teal-accent: hsl(205, 60%, 50%);
-    --visage-teal-accent-bright: hsl(205, 60%, 60%);
-    --visage-teal-accent-dark: hsl(205, 60%, 40%);
-
-    /* Neutrals */
-    --visage-neutral-000: hsl(0, 0%, 100%);
-    --visage-neutral-100: hsl(0, 0%, 95%);
-    --visage-neutral-200: hsl(0, 0%, 85%);
-    --visage-neutral-300: hsl(0, 0%, 75%);
-    --visage-neutral-400: hsl(0, 0%, 60%);
-    --visage-neutral-500: hsl(0, 0%, 50%);
-    --visage-neutral-600: hsl(0, 0%, 40%);
-    --visage-neutral-700: hsl(0, 0%, 30%);
-    --visage-neutral-800: hsl(0, 0%, 20%);
-    --visage-neutral-900: hsl(0, 0%, 10%);
-    --visage-neutral-999: hsl(0, 0%, 0%);
-
-    /* Dispositions */
+    /* Token dispositions: Foundry's meanings, the same in every theme */
     --visage-friendly: #00ffff;
     --visage-neutral: #ffff00;
     --visage-hostile: #ff0000;
     --visage-secret: #ff00ff;
+
+    /* Text and its backdrop over the art on the preview stage: the same in every theme, because
+       the art behind them doesn't change with the theme */
+    --visage-stage-text: #f1efea;
+    --visage-stage-scrim: rgba(0, 0, 0, 0.5);
 }
 
-/* ==========================================
-   TIER 2: THE HUE ROUTER (Local vs Global)
-   ========================================== */
+/* --- COLOUR THEMES ---
+   Each theme is one block of literal values. An element takes its hue from its own class (gold for
+   .visage, .visage-theme-local and Visage's tooltip; teal for .visage-theme-global), and light or
+   dark from Foundry's theme class on itself or an ancestor (dark with neither). */
 
-/* The base .visage class acts as the fallback default for Local/Gold */
-#tooltip.visage-tooltip,
-.visage,
-.visage-theme-local {
-    --visage-hue: var(--visage-hue1);
-    --visage-accent-rgb: 198, 175, 83;
-
-    --visage-primary-100: var(--visage-gold-100);
-    --visage-primary-200: var(--visage-gold-200);
-    --visage-primary-300: var(--visage-gold-300);
-    --visage-primary-400: var(--visage-gold-400);
-    --visage-primary-500: var(--visage-gold-500);
-    --visage-primary-600: var(--visage-gold-600);
-    --visage-primary-700: var(--visage-gold-700);
-    --visage-primary-800: var(--visage-gold-800);
-    --visage-primary-900: var(--visage-gold-900);
-
-    --visage-primary-accent: var(--visage-gold-accent);
-    --visage-primary-accent-bright: var(--visage-gold-accent-bright);
-    --visage-primary-accent-dark: var(--visage-gold-accent-dark);
+:where(.visage, .visage-theme-local, #tooltip.visage-tooltip) {
+    color-scheme: dark;
+    --visage-bg-base: #1b1913;
+    --visage-bg-panel: #27251b;
+    --visage-bg-raised: #333024;
+    --visage-bg-hover: #423e2e;
+    --visage-bg-highlight: #554d30;
+    --visage-bg-selected: #482e45;
+    --visage-text-primary: #f1efea;
+    --visage-text-secondary: #cfccbf;
+    --visage-text-muted: #aca99a;
+    --visage-text-inverse: #ffffff;
+    --visage-text-on-accent: #ffffff;
+    --visage-border-subtle: #363326;
+    --visage-border-main: #514c38;
+    --visage-border-strong: #837954;
+    --visage-border-selected: #965491;
+    --visage-accent-main: #dac262;
+    --visage-accent-hover: #e5d180;
+    --visage-fill-accent: #867327;
+    --visage-fill-accent-hover: #796720;
+    --visage-fill-accent-edge: #867327;
+    --visage-accent-secondary: #f0a8ea;
+    --visage-accent-secondary-hover: #f6c0f2;
+    --visage-fill-secondary: #8d3a86;
+    --visage-border-focus: #e5cd6c;
+    --visage-range-track: #484432;
+    --visage-range-fill: #ceb13b;
+    --visage-color-success: #6bc77a;
+    --visage-color-warning: #f0a242;
+    --visage-color-danger: #ef756c;
+    --visage-fill-positive: #276832;
+    --visage-fill-caution: #935810;
+    --visage-fill-negative: #a33129;
+    --visage-badge-bg: #403b26;
+    --visage-badge-text: #e2d18d;
+    --visage-shadow-popout: -4px 0 16px rgba(0,0,0,0.55);
+    --visage-shadow-window: 0 8px 24px rgba(0,0,0,0.6);
+    --visage-shadow-focus: 0 0 5px var(--visage-border-focus);
+    --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
 }
 
-.visage-theme-global {
-    --visage-hue: var(--visage-hue2);
-    --visage-accent-rgb: 57, 124, 172;
-
-    --visage-primary-100: var(--visage-teal-100);
-    --visage-primary-200: var(--visage-teal-200);
-    --visage-primary-300: var(--visage-teal-300);
-    --visage-primary-400: var(--visage-teal-400);
-    --visage-primary-500: var(--visage-teal-500);
-    --visage-primary-600: var(--visage-teal-600);
-    --visage-primary-700: var(--visage-teal-700);
-    --visage-primary-800: var(--visage-teal-800);
-    --visage-primary-900: var(--visage-teal-900);
-
-    --visage-primary-accent: var(--visage-teal-accent);
-    --visage-primary-accent-bright: var(--visage-teal-accent-bright);
-    --visage-primary-accent-dark: var(--visage-teal-accent-dark);
+:where(.visage-theme-global, :where(.chat-message:has(.visage-chat-card))) {
+    color-scheme: dark;
+    --visage-bg-base: #13181b;
+    --visage-bg-panel: #1b2227;
+    --visage-bg-raised: #242d33;
+    --visage-bg-hover: #2e3a42;
+    --visage-bg-highlight: #304555;
+    --visage-bg-selected: #482e45;
+    --visage-text-primary: #eaeef1;
+    --visage-text-secondary: #bfc8cf;
+    --visage-text-muted: #9aa5ac;
+    --visage-text-inverse: #ffffff;
+    --visage-text-on-accent: #ffffff;
+    --visage-border-subtle: #262f36;
+    --visage-border-main: #384751;
+    --visage-border-strong: #546f83;
+    --visage-border-selected: #965491;
+    --visage-accent-main: #5aa4d8;
+    --visage-accent-hover: #78b6e3;
+    --visage-fill-accent: #29648e;
+    --visage-fill-accent-hover: #225981;
+    --visage-fill-accent-edge: #3b91ce;
+    --visage-accent-secondary: #f0a8ea;
+    --visage-accent-secondary-hover: #f6c0f2;
+    --visage-fill-secondary: #8d3a86;
+    --visage-border-focus: #6cb2e5;
+    --visage-range-track: #323f48;
+    --visage-range-fill: #3b91ce;
+    --visage-color-success: #6bc77a;
+    --visage-color-warning: #f0a242;
+    --visage-color-danger: #ef756c;
+    --visage-fill-positive: #276832;
+    --visage-fill-caution: #935810;
+    --visage-fill-negative: #a33129;
+    --visage-badge-bg: #263540;
+    --visage-badge-text: #8dbfe2;
+    --visage-shadow-popout: -4px 0 16px rgba(0,0,0,0.55);
+    --visage-shadow-window: 0 8px 24px rgba(0,0,0,0.6);
+    --visage-shadow-focus: 0 0 5px var(--visage-border-focus);
+    --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
 }
 
-/* ==========================================
-   TIER 3: SEMANTIC TOKENS (Light vs Dark)
-   ========================================== */
-
-/* The base .visage class acts as the fallback default for Dark Theme */
-.theme-dark #tooltip.visage-tooltip,
-.visage,
-.theme-dark .visage,
-.theme-dark .visage-theme-local,
-.theme-dark .visage-theme-global {
-    /* --- Backgrounds --- */
-    --visage-bg-base: var(--visage-primary-900);
-    --visage-bg-panel: var(--visage-primary-800);
-    --visage-bg-muted: var(--visage-neutral-600);
-    --visage-bg-hover: var(--visage-primary-700);
-    --visage-bg-highlight: var(--visage-primary-600);
-
-    /* --- Text --- */
-    --visage-text-main: var(--visage-primary-100);
-    --visage-text-secondary: var(--visage-primary-200);
-    --visage-text-muted: var(--visage-primary-300);
-    --visage-text-inverse: var(--visage-primary-900);
-
-    /* --- Borders & Outlines --- */
-    --visage-border-main: var(--visage-primary-700);
-    --visage-border-subtle: var(--visage-primary-800);
-    --visage-border-focus: var(--visage-primary-accent);
-
-    /* --- Accents & Status --- */
-    --visage-accent-main: var(--visage-primary-accent);
-    --visage-accent-hover: var(--visage-primary-accent-bright);
-    --visage-translucent-overlay: color-mix(in srgb, var(--visage-text-main) 10%, transparent);
-
-    --visage-color-success: hsl(130, 50%, 50%);
-    --visage-color-warning: hsl(33, 100%, 50%);
-    --visage-color-danger: hsl(4, 90%, 60%);
-
-    /* --- Shadows --- */
-    --visage-shadow-window: 0 0 10px rgba(0, 0, 0, 0.85);
-    --visage-shadow-popout: inset 0 4px 10px rgba(var(--visage-accent-rgb), 0.5);
-    --visage-shadow-focus: 0 0 5px var(--visage-accent-main);
-    --visage-shadow-inset: inset 0 0 10px var(--visage-primary-500);
-    --visage-shadow-text: 0 2px 4px rgba(0, 0, 0, 0.8);
+:where(.theme-dark) :is(.visage, .visage-theme-local),
+:where(.theme-dark) #tooltip.visage-tooltip {
+    color-scheme: dark;
+    --visage-bg-base: #1b1913;
+    --visage-bg-panel: #27251b;
+    --visage-bg-raised: #333024;
+    --visage-bg-hover: #423e2e;
+    --visage-bg-highlight: #554d30;
+    --visage-bg-selected: #482e45;
+    --visage-text-primary: #f1efea;
+    --visage-text-secondary: #cfccbf;
+    --visage-text-muted: #aca99a;
+    --visage-text-inverse: #ffffff;
+    --visage-text-on-accent: #ffffff;
+    --visage-border-subtle: #363326;
+    --visage-border-main: #514c38;
+    --visage-border-strong: #837954;
+    --visage-border-selected: #965491;
+    --visage-accent-main: #dac262;
+    --visage-accent-hover: #e5d180;
+    --visage-fill-accent: #867327;
+    --visage-fill-accent-hover: #796720;
+    --visage-fill-accent-edge: #867327;
+    --visage-accent-secondary: #f0a8ea;
+    --visage-accent-secondary-hover: #f6c0f2;
+    --visage-fill-secondary: #8d3a86;
+    --visage-border-focus: #e5cd6c;
+    --visage-range-track: #484432;
+    --visage-range-fill: #ceb13b;
+    --visage-color-success: #6bc77a;
+    --visage-color-warning: #f0a242;
+    --visage-color-danger: #ef756c;
+    --visage-fill-positive: #276832;
+    --visage-fill-caution: #935810;
+    --visage-fill-negative: #a33129;
+    --visage-badge-bg: #403b26;
+    --visage-badge-text: #e2d18d;
+    --visage-shadow-popout: -4px 0 16px rgba(0,0,0,0.55);
+    --visage-shadow-window: 0 8px 24px rgba(0,0,0,0.6);
+    --visage-shadow-focus: 0 0 5px var(--visage-border-focus);
+    --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
 }
 
-.theme-light #tooltip.visage-tooltip,
-.theme-light .visage,
-.theme-light .visage-theme-local,
-.theme-light .visage-theme-global {
-    /* --- Backgrounds --- */
-    --visage-bg-base: var(--visage-primary-100);
-    --visage-bg-panel: var(--visage-neutral-000);
-    --visage-bg-muted: var(--visage-neutral-400);
-    --visage-bg-hover: var(--visage-primary-200);
-    --visage-bg-highlight: var(--visage-primary-300);
+:where(.theme-dark) :is(.visage-theme-global, :where(.chat-message:has(.visage-chat-card))) {
+    color-scheme: dark;
+    --visage-bg-base: #13181b;
+    --visage-bg-panel: #1b2227;
+    --visage-bg-raised: #242d33;
+    --visage-bg-hover: #2e3a42;
+    --visage-bg-highlight: #304555;
+    --visage-bg-selected: #482e45;
+    --visage-text-primary: #eaeef1;
+    --visage-text-secondary: #bfc8cf;
+    --visage-text-muted: #9aa5ac;
+    --visage-text-inverse: #ffffff;
+    --visage-text-on-accent: #ffffff;
+    --visage-border-subtle: #262f36;
+    --visage-border-main: #384751;
+    --visage-border-strong: #546f83;
+    --visage-border-selected: #965491;
+    --visage-accent-main: #5aa4d8;
+    --visage-accent-hover: #78b6e3;
+    --visage-fill-accent: #29648e;
+    --visage-fill-accent-hover: #225981;
+    --visage-fill-accent-edge: #3b91ce;
+    --visage-accent-secondary: #f0a8ea;
+    --visage-accent-secondary-hover: #f6c0f2;
+    --visage-fill-secondary: #8d3a86;
+    --visage-border-focus: #6cb2e5;
+    --visage-range-track: #323f48;
+    --visage-range-fill: #3b91ce;
+    --visage-color-success: #6bc77a;
+    --visage-color-warning: #f0a242;
+    --visage-color-danger: #ef756c;
+    --visage-fill-positive: #276832;
+    --visage-fill-caution: #935810;
+    --visage-fill-negative: #a33129;
+    --visage-badge-bg: #263540;
+    --visage-badge-text: #8dbfe2;
+    --visage-shadow-popout: -4px 0 16px rgba(0,0,0,0.55);
+    --visage-shadow-window: 0 8px 24px rgba(0,0,0,0.6);
+    --visage-shadow-focus: 0 0 5px var(--visage-border-focus);
+    --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
+}
 
-    /* --- Text --- */
-    --visage-text-main: var(--visage-primary-900);
-    --visage-text-secondary: var(--visage-primary-800);
-    --visage-text-muted: var(--visage-primary-600);
-    --visage-text-inverse: var(--visage-neutral-000);
+:where(.theme-light) :is(.visage, .visage-theme-local),
+:where(.theme-light) #tooltip.visage-tooltip {
+    color-scheme: light;
+    --visage-bg-base: #f6f5ee;
+    --visage-bg-panel: #ffffff;
+    --visage-bg-raised: #faf9f5;
+    --visage-bg-hover: #efece1;
+    --visage-bg-highlight: #eae4cd;
+    --visage-bg-selected: #faeff9;
+    --visage-text-primary: #262317;
+    --visage-text-secondary: #4e4936;
+    --visage-text-muted: #726d5a;
+    --visage-text-inverse: #ffffff;
+    --visage-text-on-accent: #262317;
+    --visage-border-subtle: #ebe9e0;
+    --visage-border-main: #d6d2c2;
+    --visage-border-strong: #968c64;
+    --visage-border-selected: #debadb;
+    --visage-accent-main: #7a681f;
+    --visage-accent-hover: #635417;
+    --visage-fill-accent: #ddb42c;
+    --visage-fill-accent-hover: #cca41e;
+    --visage-fill-accent-edge: #ad8c1f;
+    --visage-accent-secondary: #842e7d;
+    --visage-accent-secondary-hover: #6d2266;
+    --visage-fill-secondary: #903789;
+    --visage-border-focus: #a08722;
+    --visage-range-track: #e2e0d4;
+    --visage-range-fill: #917c27;
+    --visage-color-success: #227730;
+    --visage-color-warning: #9f5904;
+    --visage-color-danger: #bb251b;
+    --visage-fill-positive: #297a36;
+    --visage-fill-caution: #a05e0d;
+    --visage-fill-negative: #b93127;
+    --visage-badge-bg: #eeebdd;
+    --visage-badge-text: #6a5a1b;
+    --visage-shadow-popout: -4px 0 16px rgba(40,30,10,0.18);
+    --visage-shadow-window: 0 8px 24px rgba(40,30,10,0.2);
+    --visage-shadow-focus: 0 0 5px var(--visage-border-focus);
+    --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
+}
 
-    /* --- Borders & Outlines --- */
-    --visage-border-main: var(--visage-primary-300);
-    --visage-border-subtle: var(--visage-primary-200);
-    --visage-border-focus: var(--visage-primary-accent-dark);
+:where(.theme-light) :is(.visage-theme-global, :where(.chat-message:has(.visage-chat-card))) {
+    color-scheme: light;
+    --visage-bg-base: #eef3f6;
+    --visage-bg-panel: #ffffff;
+    --visage-bg-raised: #f5f8fa;
+    --visage-bg-hover: #e1e9ef;
+    --visage-bg-highlight: #cddeea;
+    --visage-bg-selected: #faeff9;
+    --visage-text-primary: #172026;
+    --visage-text-secondary: #36444e;
+    --visage-text-muted: #5a6872;
+    --visage-text-inverse: #ffffff;
+    --visage-text-on-accent: #ffffff;
+    --visage-border-subtle: #e0e6eb;
+    --visage-border-main: #c2ced6;
+    --visage-border-strong: #6c899d;
+    --visage-border-selected: #debadb;
+    --visage-accent-main: #256593;
+    --visage-accent-hover: #1d547c;
+    --visage-fill-accent: #276591;
+    --visage-fill-accent-hover: #20577e;
+    --visage-fill-accent-edge: #276591;
+    --visage-accent-secondary: #842e7d;
+    --visage-accent-secondary-hover: #6d2266;
+    --visage-fill-secondary: #903789;
+    --visage-border-focus: #2577b1;
+    --visage-range-track: #d4dce2;
+    --visage-range-fill: #2d75a9;
+    --visage-color-success: #227730;
+    --visage-color-warning: #9f5904;
+    --visage-color-danger: #bb251b;
+    --visage-fill-positive: #297a36;
+    --visage-fill-caution: #a05e0d;
+    --visage-fill-negative: #b93127;
+    --visage-badge-bg: #dde7ee;
+    --visage-badge-text: #1b496a;
+    --visage-shadow-popout: -4px 0 16px rgba(10,30,40,0.18);
+    --visage-shadow-window: 0 8px 24px rgba(10,30,40,0.2);
+    --visage-shadow-focus: 0 0 5px var(--visage-border-focus);
+    --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
+}
 
-    /* --- Accents & Status --- */
-    --visage-accent-main: var(--visage-primary-accent-dark);
-    --visage-accent-hover: var(--visage-primary-accent);
-    --visage-translucent-overlay: color-mix(in srgb, var(--visage-text-main) 10%, transparent);
+.theme-dark:is(.visage, .visage-theme-local) {
+    color-scheme: dark;
+    --visage-bg-base: #1b1913;
+    --visage-bg-panel: #27251b;
+    --visage-bg-raised: #333024;
+    --visage-bg-hover: #423e2e;
+    --visage-bg-highlight: #554d30;
+    --visage-bg-selected: #482e45;
+    --visage-text-primary: #f1efea;
+    --visage-text-secondary: #cfccbf;
+    --visage-text-muted: #aca99a;
+    --visage-text-inverse: #ffffff;
+    --visage-text-on-accent: #ffffff;
+    --visage-border-subtle: #363326;
+    --visage-border-main: #514c38;
+    --visage-border-strong: #837954;
+    --visage-border-selected: #965491;
+    --visage-accent-main: #dac262;
+    --visage-accent-hover: #e5d180;
+    --visage-fill-accent: #867327;
+    --visage-fill-accent-hover: #796720;
+    --visage-fill-accent-edge: #867327;
+    --visage-accent-secondary: #f0a8ea;
+    --visage-accent-secondary-hover: #f6c0f2;
+    --visage-fill-secondary: #8d3a86;
+    --visage-border-focus: #e5cd6c;
+    --visage-range-track: #484432;
+    --visage-range-fill: #ceb13b;
+    --visage-color-success: #6bc77a;
+    --visage-color-warning: #f0a242;
+    --visage-color-danger: #ef756c;
+    --visage-fill-positive: #276832;
+    --visage-fill-caution: #935810;
+    --visage-fill-negative: #a33129;
+    --visage-badge-bg: #403b26;
+    --visage-badge-text: #e2d18d;
+    --visage-shadow-popout: -4px 0 16px rgba(0,0,0,0.55);
+    --visage-shadow-window: 0 8px 24px rgba(0,0,0,0.6);
+    --visage-shadow-focus: 0 0 5px var(--visage-border-focus);
+    --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
+}
 
-    --visage-color-success: hsl(130, 60%, 35%);
-    --visage-color-warning: hsl(33, 100%, 35%);
-    --visage-color-danger: hsl(4, 90%, 45%);
+.theme-dark:is(.visage-theme-global, :where(.chat-message:has(.visage-chat-card))) {
+    color-scheme: dark;
+    --visage-bg-base: #13181b;
+    --visage-bg-panel: #1b2227;
+    --visage-bg-raised: #242d33;
+    --visage-bg-hover: #2e3a42;
+    --visage-bg-highlight: #304555;
+    --visage-bg-selected: #482e45;
+    --visage-text-primary: #eaeef1;
+    --visage-text-secondary: #bfc8cf;
+    --visage-text-muted: #9aa5ac;
+    --visage-text-inverse: #ffffff;
+    --visage-text-on-accent: #ffffff;
+    --visage-border-subtle: #262f36;
+    --visage-border-main: #384751;
+    --visage-border-strong: #546f83;
+    --visage-border-selected: #965491;
+    --visage-accent-main: #5aa4d8;
+    --visage-accent-hover: #78b6e3;
+    --visage-fill-accent: #29648e;
+    --visage-fill-accent-hover: #225981;
+    --visage-fill-accent-edge: #3b91ce;
+    --visage-accent-secondary: #f0a8ea;
+    --visage-accent-secondary-hover: #f6c0f2;
+    --visage-fill-secondary: #8d3a86;
+    --visage-border-focus: #6cb2e5;
+    --visage-range-track: #323f48;
+    --visage-range-fill: #3b91ce;
+    --visage-color-success: #6bc77a;
+    --visage-color-warning: #f0a242;
+    --visage-color-danger: #ef756c;
+    --visage-fill-positive: #276832;
+    --visage-fill-caution: #935810;
+    --visage-fill-negative: #a33129;
+    --visage-badge-bg: #263540;
+    --visage-badge-text: #8dbfe2;
+    --visage-shadow-popout: -4px 0 16px rgba(0,0,0,0.55);
+    --visage-shadow-window: 0 8px 24px rgba(0,0,0,0.6);
+    --visage-shadow-focus: 0 0 5px var(--visage-border-focus);
+    --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
+}
 
-    /* --- Shadows --- */
-    --visage-shadow-window: 0 8px 24px rgba(0, 0, 0, 0.15);
-    --visage-shadow-popout: 0 4px 12px rgba(var(--visage-accent-rgb), 0.1);
-    --visage-shadow-focus: 0 0 5px var(--visage-accent-main);
-    --visage-shadow-inset: inset 0 0 10px var(--visage-primary-500);
-    --visage-shadow-text: 0 2px 4px rgba(255, 255, 255, 0.8);
+.theme-light:is(.visage, .visage-theme-local) {
+    color-scheme: light;
+    --visage-bg-base: #f6f5ee;
+    --visage-bg-panel: #ffffff;
+    --visage-bg-raised: #faf9f5;
+    --visage-bg-hover: #efece1;
+    --visage-bg-highlight: #eae4cd;
+    --visage-bg-selected: #faeff9;
+    --visage-text-primary: #262317;
+    --visage-text-secondary: #4e4936;
+    --visage-text-muted: #726d5a;
+    --visage-text-inverse: #ffffff;
+    --visage-text-on-accent: #262317;
+    --visage-border-subtle: #ebe9e0;
+    --visage-border-main: #d6d2c2;
+    --visage-border-strong: #968c64;
+    --visage-border-selected: #debadb;
+    --visage-accent-main: #7a681f;
+    --visage-accent-hover: #635417;
+    --visage-fill-accent: #ddb42c;
+    --visage-fill-accent-hover: #cca41e;
+    --visage-fill-accent-edge: #ad8c1f;
+    --visage-accent-secondary: #842e7d;
+    --visage-accent-secondary-hover: #6d2266;
+    --visage-fill-secondary: #903789;
+    --visage-border-focus: #a08722;
+    --visage-range-track: #e2e0d4;
+    --visage-range-fill: #917c27;
+    --visage-color-success: #227730;
+    --visage-color-warning: #9f5904;
+    --visage-color-danger: #bb251b;
+    --visage-fill-positive: #297a36;
+    --visage-fill-caution: #a05e0d;
+    --visage-fill-negative: #b93127;
+    --visage-badge-bg: #eeebdd;
+    --visage-badge-text: #6a5a1b;
+    --visage-shadow-popout: -4px 0 16px rgba(40,30,10,0.18);
+    --visage-shadow-window: 0 8px 24px rgba(40,30,10,0.2);
+    --visage-shadow-focus: 0 0 5px var(--visage-border-focus);
+    --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
+}
+
+.theme-light:is(.visage-theme-global, :where(.chat-message:has(.visage-chat-card))) {
+    color-scheme: light;
+    --visage-bg-base: #eef3f6;
+    --visage-bg-panel: #ffffff;
+    --visage-bg-raised: #f5f8fa;
+    --visage-bg-hover: #e1e9ef;
+    --visage-bg-highlight: #cddeea;
+    --visage-bg-selected: #faeff9;
+    --visage-text-primary: #172026;
+    --visage-text-secondary: #36444e;
+    --visage-text-muted: #5a6872;
+    --visage-text-inverse: #ffffff;
+    --visage-text-on-accent: #ffffff;
+    --visage-border-subtle: #e0e6eb;
+    --visage-border-main: #c2ced6;
+    --visage-border-strong: #6c899d;
+    --visage-border-selected: #debadb;
+    --visage-accent-main: #256593;
+    --visage-accent-hover: #1d547c;
+    --visage-fill-accent: #276591;
+    --visage-fill-accent-hover: #20577e;
+    --visage-fill-accent-edge: #276591;
+    --visage-accent-secondary: #842e7d;
+    --visage-accent-secondary-hover: #6d2266;
+    --visage-fill-secondary: #903789;
+    --visage-border-focus: #2577b1;
+    --visage-range-track: #d4dce2;
+    --visage-range-fill: #2d75a9;
+    --visage-color-success: #227730;
+    --visage-color-warning: #9f5904;
+    --visage-color-danger: #bb251b;
+    --visage-fill-positive: #297a36;
+    --visage-fill-caution: #a05e0d;
+    --visage-fill-negative: #b93127;
+    --visage-badge-bg: #dde7ee;
+    --visage-badge-text: #1b496a;
+    --visage-shadow-popout: -4px 0 16px rgba(10,30,40,0.18);
+    --visage-shadow-window: 0 8px 24px rgba(10,30,40,0.2);
+    --visage-shadow-focus: 0 0 5px var(--visage-border-focus);
+    --visage-shadow-inset: inset 0 0 10px var(--visage-border-strong);
 }

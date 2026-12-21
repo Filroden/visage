@@ -12,6 +12,8 @@ import { VisageVisibility } from "./visage-visibility.js";
 import { VisageStackWriter } from "./visage-stack-writer.js";
 import { VisageStackOps } from "./visage-stack-ops.js";
 import { VisageStack } from "./visage-stack.js";
+import { VisageAudience } from "./visage-audience.js";
+import { VisageView } from "./visage-view.js";
 
 /** The effect types whose file Visage picks once per application (see Visage._resolveEffectFile). */
 const PICKED_EFFECT_TYPES = new Set(["visual", "audio"]);
@@ -91,6 +93,9 @@ export class Visage {
             resolvePath: VisageUtilities.resolvePath.bind(VisageUtilities),
             toggleLayer: this.toggleLayer.bind(this),
             reorderStack: this.reorderStack.bind(this),
+            setAudience: this.setAudience.bind(this),
+            getAudience: this.getAudience.bind(this),
+            isVisibleHere: this.isVisibleHere.bind(this),
             restoreMassEdit: VisageMassEdit.forceRestore.bind(VisageMassEdit),
         };
 
@@ -139,7 +144,7 @@ export class Visage {
 
         // Terminate all audio gracefully when the scene unloads
         Hooks.on("canvasTearDown", () => {
-            VisageSequencer.stopAllAudio();
+            VisageSequencer.clearCanvas();
         });
     }
 
@@ -154,6 +159,7 @@ export class Visage {
     static _restoreAll() {
         if (!canvas.ready) return;
         if (game.modules.get("sequencer")?.active && !Visage.sequencerReady) return;
+        VisageSequencer.canvasReady();
         canvas.tokens.placeables.forEach((token) => VisageSequencer.restore(token));
     }
 
@@ -166,6 +172,10 @@ export class Visage {
      * @param {ActiveEffect[]} [options.triggeringEffects] - The active effects that made an
      *   automation apply this Visage. `@effect.` paths in its effect settings read from these;
      *   without them (a Visage applied by hand) such paths find nothing and the typed values are used.
+     * @param {Object|string|null} [options.audience] - Who sees the layer (see setAudience for the
+     *   forms). Left out, the Visage's own region rule is used if it has one; otherwise a Visage
+     *   already applied keeps the audience it had, and a new one is seen by everyone. Given, it
+     *   is used instead of the Visage's rule. Only an overlay can have an audience.
      * @returns {Promise<boolean>} True if application was successful, false otherwise.
      */
     static async apply(tokenOrId, maskId, options = {}) {
@@ -183,6 +193,22 @@ export class Visage {
         const switchIdentity = options.switchIdentity ?? mode === "identity";
         const clearStack = options.clearStack ?? false;
 
+        // Who sees the layer, if the caller says (undefined keeps what an applied layer has, or
+        // uses the Visage's own rule, which is refused like any audience where it can't apply)
+        const becomesIdentity = mode === "identity" || switchIdentity || clearStack;
+        const ownRule = VisageAudience.normalise(data.audience);
+        let audience;
+        if (options.audience !== undefined) {
+            audience = this._resolveAudience(token, options.audience);
+            if (audience === undefined) return false;
+            if (audience && !this._mayHaveAudience(data, becomesIdentity, VisageAudience.same(audience, ownRule))) return false;
+            // Showing to everyone a Visage with its own region rule, or a layer that has an
+            // audience, is a choice of audience too
+            if (!audience && (ownRule || this.getAudience(token, maskId)) && !this._playersMaySetAudiences()) return false;
+        } else if (ownRule && !this._mayHaveAudience(data, becomesIdentity, true)) {
+            return false;
+        }
+
         // SECURITY: If switching identities, verify the player has permission to remove the outgoing identity.
         if (switchIdentity && !game.user.isGM) {
             const currentIdentity = token.document.getFlag(DATA_NAMESPACE, "identity");
@@ -199,6 +225,7 @@ export class Visage {
         return this._queueTask(token.id, async () => {
             const layer = await VisageData.toLayer(data, source);
             layer.changes.effects = await this._resolveLayerEffects(token, layer, options.triggeringEffects);
+            if (audience !== undefined) layer.audience = audience;
             const change = { layer, switchIdentity, clearStack };
             const isBase = switchIdentity || clearStack;
 
@@ -218,10 +245,13 @@ export class Visage {
             const minDelaySeconds = activeEffects.length ? Math.min(0, ...activeEffects.map((e) => e.delay)) : 0;
             const offsetMS = Math.abs(minDelaySeconds) * 1000;
 
-            // 4. Orchestrate Subsystems
-            this._runVisualFX(token, layer, stack, matrixChanged, anticipatedState, isBase);
+            // 4. Orchestrate Subsystems. The layer is played as the stack will hold it: applying a
+            // Visage again keeps the audience it had unless told otherwise.
+            const played = stack.find((l) => l.id === layer.id) ?? layer;
+            this._runVisualFX(token, played, stack, matrixChanged, anticipatedState, isBase);
             this._runMacros(token, data, offsetMS, activeEffects);
-            this._runTMFX(token, layer.id, offsetMS, activeEffects);
+            if (VisageAudience.isEveryone(played)) this._runTMFX(token, layer.id, offsetMS, activeEffects);
+            else this._noteFiltersLeftOut(token, played);
 
             if (offsetMS > 0) {
                 // Pause the queue so the pre-effect can play before the stack is written
@@ -497,6 +527,20 @@ export class Visage {
         }
     }
 
+    /**
+     * Says in the console, for a GM, that a layer's Token Magic FX filters aren't applied because
+     * it has an audience: filters are drawn for everyone, so a layer with an audience leaves them
+     * out (see VisageAudience.split).
+     * @param {Token} token
+     * @param {Object} layer
+     * @private
+     */
+    static _noteFiltersLeftOut(token, layer) {
+        if (!game.user.isGM || !VisageTokenMagic.isActive) return;
+        if (!(layer.changes?.effects ?? []).some((e) => e.type === "tmfx" && !e.disabled)) return;
+        console.info(`Visage | "${layer.label}" on ${token.name} has an audience, so its Token Magic FX filters aren't applied (they are drawn for everyone).`);
+    }
+
     static _runTMFX(token, layerId, offsetMS, activeFX) {
         if (!VisageTokenMagic.isActive) return;
 
@@ -638,6 +682,222 @@ export class Visage {
         return stack.some((l) => l.id === maskId);
     }
 
+    // ==========================================
+    // AUDIENCES
+    // ==========================================
+
+    /**
+     * Sets who sees a layer applied to a token. Only an overlay with something an audience can be
+     * shown (see VisageAudience.split) can have an audience; showing a layer to everyone is always
+     * possible. A player can set audiences on tokens they own, unless the GM has turned that off.
+     *
+     * The audience can be given as:
+     * - `null` or `"everyone"`: everyone;
+     * - `{ only: tokens }`: only these tokens;
+     * - `{ except: tokens }`: everyone except these tokens;
+     * - `{ region: name }`: the tokens inside a region attached to the token wearing the layer,
+     *   found by its name or id; `{ region: true }`: inside any region attached to it;
+     * - an audience as getAudience returns it (`{ kind, tokens }`, or `{ kind: "region", region }`
+     *   with null for any region).
+     *
+     * `tokens` is a list of token ids, TokenDocuments or tokens on the canvas, all on the scene of
+     * the token wearing the layer, or `"targets"` for this user's targeted tokens on that scene.
+     *
+     * The layer's effects follow (see _followAudienceChange): given an audience, its shared copies
+     * end and each client plays its own where the layer is shown; shown to everyone again, each
+     * client ends its own and this client plays the shared copies of its looping effects.
+     * @param {Token|string} tokenOrId - The token wearing the layer, or its id.
+     * @param {string} layerId - The layer (the applied Visage's id).
+     * @param {Object|string|null} audience
+     * @returns {Promise<boolean>} True if the token's stack now gives the layer that audience.
+     */
+    static async setAudience(tokenOrId, layerId, audience) {
+        if (!game.user.isGM && game.settings.get(MODULE_ID, "gmOnlyMode")) return false;
+
+        const token = typeof tokenOrId === "string" ? canvas.tokens.get(tokenOrId) : tokenOrId;
+        if (!token) return false;
+
+        if (!game.user.isGM && !this._getVisageData(token, layerId)) {
+            ui.notifications.warn(game.i18n.localize("VISAGE.Notifications.EnforcedVisage"));
+            return false;
+        }
+
+        const resolved = this._resolveAudience(token, audience);
+        if (resolved === undefined) return false;
+
+        return this._queueTask(token.id, async () => {
+            const currentStack = VisageStack.read(token);
+            const layer = currentStack.find((l) => l.id === layerId);
+            if (!layer) return false;
+
+            const identity = token.document.getFlag(DATA_NAMESPACE, "identity") ?? null;
+            const ownRule = VisageAudience.normalise(this._getVisageData(token, layerId)?.data?.audience);
+            if (resolved && !this._mayHaveAudience({ label: layer.label, mode: layer.mode, changes: layer.changes }, layer.id === identity, VisageAudience.same(resolved, ownRule))) return false;
+            if (!resolved && !this._playersMaySetAudiences()) return false;
+
+            const result = await VisageStackWriter.change(token.document, "setAudience", { layerId, audience: resolved });
+            if (!result.ok) return false;
+
+            // Unchanged on the token: another client already made this change, and its effects
+            const written = result.stack?.find((l) => l.id === layerId);
+            if (result.changed && written) await this._followAudienceChange(token, layer, written, currentStack, result.stack);
+            return true;
+        });
+    }
+
+    /**
+     * After the writer has changed who sees a layer: moves its effects between the shared copies
+     * every client sees and each client's own copies (see VisageSequencer), and adds or removes
+     * its Token Magic FX filters, which only a layer shown to everyone has. Each client starts or
+     * ends its own copies as it follows its view, so only the shared copies are handled here.
+     *
+     * Who sees the layer can also change what the token's document shows (an "everyone except"
+     * layer is composed, an "only" layer isn't), so the shared copies of the other layers are
+     * realigned if the token's frame moved.
+     * @param {Token} token
+     * @param {Object} before - The layer as this client had it.
+     * @param {Object} after - The layer as written.
+     * @param {Object[]} currentStack - This client's stack before the change.
+     * @param {Object[]} writtenStack - The stack as written.
+     * @private
+     */
+    static async _followAudienceChange(token, before, after, currentStack, writtenStack) {
+        const { anticipatedState, matrixChanged } = this._evaluateMatrixDiff(token.document, currentStack, writtenStack);
+        if (matrixChanged) {
+            for (const layer of writtenStack) {
+                if (layer.id !== after.id && !layer.disabled) VisageSequencer.refreshMatrix(token, layer.id, anticipatedState);
+            }
+        }
+
+        const wasEveryone = VisageAudience.isEveryone(before);
+        const isEveryone = VisageAudience.isEveryone(after);
+        if (wasEveryone === isEveryone || after.disabled) return;
+
+        if (isEveryone) {
+            VisageSequencer.playShared(token, after, anticipatedState);
+            if (VisageTokenMagic.isActive) await VisageTokenMagic.applyLayer(token, after);
+            return;
+        }
+
+        await VisageSequencer.endShared(token, after.id);
+        if (VisageTokenMagic.isActive) await VisageTokenMagic.removeLayer(token, after);
+        this._noteFiltersLeftOut(token, after);
+    }
+
+    /**
+     * Who sees a layer applied to a token.
+     * @param {Token|string} tokenOrId - The token wearing the layer, or its id.
+     * @param {string} layerId - The layer (the applied Visage's id).
+     * @returns {{kind: "only"|"except", tokens: string[]}|null} The audience, or null when
+     *   everyone sees the layer (or the token has no such layer).
+     */
+    static getAudience(tokenOrId, layerId) {
+        const token = typeof tokenOrId === "string" ? canvas.tokens.get(tokenOrId) : tokenOrId;
+        const layer = token ? VisageStack.read(token).find((l) => l.id === layerId) : null;
+        return VisageAudience.normalise(layer?.audience);
+    }
+
+    /**
+     * Whether this client shows a layer applied to a token now: to everyone, or to a token this
+     * user is looking through (the tokens they control; with none, for a player, the tokens their
+     * vision uses, and for a GM, the public view).
+     * @param {Token|string} tokenOrId - The token wearing the layer, or its id.
+     * @param {string} layerId - The layer (the applied Visage's id).
+     * @returns {boolean} False if the token has no such layer.
+     */
+    static isVisibleHere(tokenOrId, layerId) {
+        const token = typeof tokenOrId === "string" ? canvas.tokens.get(tokenOrId) : tokenOrId;
+        return token ? VisageView.isShownHere(token.document ?? token, layerId) : false;
+    }
+
+    /**
+     * Turns an audience given to the API into its stored shape (see setAudience for the forms).
+     * Warns in the console and returns undefined for anything else, including a token that isn't
+     * on the scene of the token wearing the layer.
+     * @param {Token} token - The token wearing the layer.
+     * @param {*} audience
+     * @returns {{kind: string, tokens: string[]}|{kind: string, region: string|null}|null|undefined}
+     *   Null for everyone.
+     * @private
+     */
+    static _resolveAudience(token, audience) {
+        const notUnderstood = (why) => {
+            console.warn(`Visage | Couldn't use the audience given for ${token.name}: ${why}.`, audience);
+            return undefined;
+        };
+        if (audience === null || audience === "everyone") return null;
+        if (!audience || typeof audience !== "object" || Array.isArray(audience)) return notUnderstood("it isn't an audience");
+
+        const { ONLY, EXCEPT, REGION } = VisageAudience.KINDS;
+        if (audience.kind === REGION || (!Object.hasOwn(audience, "kind") && Object.hasOwn(audience, REGION))) {
+            if (Object.hasOwn(audience, ONLY) || Object.hasOwn(audience, EXCEPT)) return notUnderstood(`give either "${REGION}", "${ONLY}" or "${EXCEPT}"`);
+            const region = audience.region;
+            const named = typeof region === "string" && region.trim().length > 0;
+            if (!named && region !== true && region !== null && !(audience.kind === REGION && region === undefined)) return notUnderstood("its region isn't a name, an id or true");
+            return VisageAudience.normalise({ kind: REGION, region: named ? region : null });
+        }
+        let kind;
+        let list;
+        if (Object.hasOwn(audience, "kind")) [kind, list] = [audience.kind, audience.tokens];
+        else if (Object.hasOwn(audience, ONLY) !== Object.hasOwn(audience, EXCEPT)) [kind, list] = Object.hasOwn(audience, ONLY) ? [ONLY, audience[ONLY]] : [EXCEPT, audience[EXCEPT]];
+        else return notUnderstood(`give either "${ONLY}" or "${EXCEPT}"`);
+
+        const scene = token.document.parent;
+        if (list === "targets") list = [...game.user.targets].filter((target) => target.document.parent === scene);
+        if (!Array.isArray(list)) return notUnderstood("its tokens aren't a list");
+
+        const ids = [];
+        for (const entry of list) {
+            const doc = typeof entry === "string" ? scene.tokens.get(entry) : entry instanceof foundry.abstract.Document ? entry : entry?.document;
+            if (!(doc instanceof foundry.abstract.Document) || doc.documentName !== "Token" || doc.parent !== scene || !scene.tokens.has(doc.id)) {
+                return notUnderstood(`${typeof entry === "string" ? entry : (entry?.name ?? entry)} isn't a token on ${scene.name}`);
+            }
+            ids.push(doc.id);
+        }
+
+        const resolved = { kind, tokens: ids };
+        const problem = VisageAudience.problem(resolved);
+        if (problem) return notUnderstood(problem);
+        return VisageAudience.normalise(resolved);
+    }
+
+    /**
+     * Whether this user may give a Visage an audience, telling them why not: players may be
+     * stopped by the GM (except from a Visage's own rule), an identity is seen by everyone, and a
+     * Visage that only changes what every token shares has nothing to show. A Visage's own rule is
+     * checked the same way, so one that can't apply is refused rather than shown to everyone.
+     * @param {{label: string, mode: string, changes: Object}} visage - The Visage, or its layer.
+     * @param {boolean} isIdentity - It is, or would become, the token's identity.
+     * @param {boolean} [ownRule=false] - The audience is the Visage's own region rule, which is
+     *   part of the Visage rather than a choice, so the GM's setting for players doesn't apply.
+     * @returns {boolean}
+     * @private
+     */
+    static _mayHaveAudience(visage, isIdentity, ownRule = false) {
+        if (!ownRule && !this._playersMaySetAudiences()) return false;
+        if (isIdentity || visage.mode === "identity") {
+            ui.notifications.warn(game.i18n.localize("VISAGE.Notifications.IdentityAudience"));
+            return false;
+        }
+        if (!VisageAudience.canShow(visage.changes)) {
+            ui.notifications.warn(game.i18n.format("VISAGE.Notifications.NothingToShow", { label: visage.label }));
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether this user may set audiences: a GM always may, a player unless the GM has turned it
+     * off (telling them so).
+     * @returns {boolean}
+     * @private
+     */
+    static _playersMaySetAudiences() {
+        if (game.user.isGM || game.settings.get(MODULE_ID, "playerAudiences")) return true;
+        ui.notifications.warn(game.i18n.localize("VISAGE.Notifications.PlayerAudiencesOff"));
+        return false;
+    }
+
     /**
      * Retrieves all available Visage options for a specific token.
      * Combines Actor-specific (local) and World-level (global) options.
@@ -776,14 +1036,16 @@ export class Visage {
     }
 
     /**
-     * Handles applying or removing Token Magic FX for a toggled layer.
+     * Handles applying or removing Token Magic FX for a toggled layer. A layer with an audience
+     * has no filters (they are drawn for everyone).
      * @private
      */
     static async _toggleTMFX(token, layer, isVisible) {
         if (!VisageTokenMagic.isActive) return;
 
-        if (isVisible) await VisageTokenMagic.applyLayer(token, layer);
-        else await VisageTokenMagic.removeLayer(token, layer);
+        if (!isVisible) await VisageTokenMagic.removeLayer(token, layer);
+        else if (VisageAudience.isEveryone(layer)) await VisageTokenMagic.applyLayer(token, layer);
+        else this._noteFiltersLeftOut(token, layer);
     }
 
     /**

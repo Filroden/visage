@@ -7,7 +7,7 @@
         </h4>
         <div class="visage-selector">
             {{#each identities}}
-                {{> "modules/visage/templates/parts/visage-tile.hbs" this}}
+                {{> "modules/visage/templates/parts/visage-card.hbs" this size="tile"}}
             {{/each}}
         </div>
     </div>
@@ -21,7 +21,7 @@
         </h4>
         <div class="visage-selector">
             {{#each overlays}}
-                {{> "modules/visage/templates/parts/visage-tile.hbs" this}}
+                {{> "modules/visage/templates/parts/visage-card.hbs" this size="tile"}}
             {{/each}}
         </div>
     </div>

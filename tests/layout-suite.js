@@ -3,10 +3,11 @@
  *
  * Runs inside a Foundry world as a Game Master, after tests/lib/browser-helpers.js and the system
  * profile. It opens each of Visage's windows in the states a user sees (every layer and view of the
- * Editor, the pickers and timeline it opens, the library, the Selector HUD, the module settings and
- * the sample importer), and checks that every piece of interface text fits its box: nothing cut
- * off by its container, nothing spilling out of its window, no select or placeholder too narrow
- * for its text.
+ * Editor, the pickers and timeline it opens, the library at full and narrow widths, the Selector HUD
+ * and its Show to popover, the module settings and the sample importer), and checks that every
+ * piece of interface text fits its box: nothing cut off by its container, nothing spilling out of
+ * its window, no select or placeholder too narrow for its text. Each check waits for the module's
+ * fonts to load first, so text is measured in the font it's drawn in.
  *
  * It looks for no particular element: each check asks the same question of every element on
  * screen, so a redesign changes what is checked without breaking the suite. Only the steps that
@@ -71,8 +72,10 @@
         ".visage-attribute-list .path",
         // The current value beside each path is data too, and long values are shortened the same way
         ".visage-attribute-list .current-value",
-        // Visage names on the Selector's tiles are the user's own labels, shortened with an ellipsis
-        ".visage-tile-name",
+        // Visage names on cards and tiles are the user's own labels, shortened with an ellipsis
+        ".visage-vcard-name",
+        // So are token names on a card's nameplate
+        ".visage-vcard-plate",
     ];
 
     /** Parts of a window that aren't interface text: the preview stage draws the Visage itself. */
@@ -81,6 +84,12 @@
     const FIXTURE_ACTOR_NAME = "Visage Test Layout Actor";
     const LOCAL_ID = "VisageTestLayoutL";
     const GLOBAL_ID = "VisageTestLayoutG";
+    /** A local overlay with a region audience, for the Editor's Audience view. */
+    const OVERLAY_ID = "VisageTestLayoutO";
+
+    /** The library's narrowest widths, in rems: the icon rail alone, and with the token manager open. */
+    const LIBRARY_MIN_REM = 19;
+    const LIBRARY_MIN_WITH_TOKENS_REM = 36;
 
     /** The effects in the fixture Visage, one of each kind, so the Editor can show each one's settings. */
     const EFFECT_IDS = {
@@ -149,11 +158,21 @@
         automation: { enabled: true, logic: "AND", conditions: conditions() },
     });
 
+    /** The same changes as an overlay seen inside a named region, so every Audience view row shows. */
+    const fixtureOverlay = (id) => ({
+        id,
+        scope: "local",
+        label: "Layout overlay",
+        mode: "overlay",
+        changes: fixtureChanges(),
+        audience: { kind: "region", region: "Layout region" },
+    });
+
     const fixtures = kit.tokenSuiteFixtures({
         actorName: FIXTURE_ACTOR_NAME,
         prototypeToken: { name: "Layout", texture: { src: "icons/svg/mystery-man.svg" }, actorLink: false },
         baseToken: {},
-        visages: [fixtureVisage(LOCAL_ID, "local"), fixtureVisage(GLOBAL_ID, "global")],
+        visages: [fixtureVisage(LOCAL_ID, "local"), fixtureVisage(GLOBAL_ID, "global"), fixtureOverlay(OVERLAY_ID)],
         activateScene: true,
     });
 
@@ -431,6 +450,8 @@
     async function checkWindow(name, selector) {
         const root = document.querySelector(selector);
         if (!root) throw new Error(`The window to check (${selector}) isn't open.`);
+        // Text measured before the module's fonts load is measured in a fallback font
+        await document.fonts?.ready;
         mark("opened");
         // Foundry's notices (such as the headless browser's warning about hardware acceleration)
         // sit over the top of the windows, so they're cleared to keep the screenshots readable
@@ -449,6 +470,8 @@
 
     /** Closes every window the checks open, and the token HUD. */
     async function closeWindows() {
+        // Show to closes on Escape (it's a popover on the page, not a window)
+        document.querySelector(".visage.visage-show-to")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
         for (const app of [...foundry.applications.instances.values()]) {
             if (app.id?.startsWith("visage") || app.id === "settings-config") await app.close({ animate: false }).catch(() => {});
         }
@@ -456,8 +479,8 @@
         await settle();
     }
 
-    async function openEditor(token) {
-        new (kit.api().Editor)({ visageId: LOCAL_ID, actorId: token.actor.id, tokenId: token.id }).render(true);
+    async function openEditor(token, visageId = LOCAL_ID) {
+        new (kit.api().Editor)({ visageId, actorId: token.actor.id, tokenId: token.id }).render(true);
         await waitForElement("#visage-editor .visage-layers-list", "the Editor");
         return document.querySelector("#visage-editor");
     }
@@ -481,6 +504,21 @@
         new (kit.api().Gallery)(options).render(true);
         return waitForElement("#visage-gallery", "the library");
     }
+
+    /** Narrows the open library to a width in rems; its CSS minimum width still applies. */
+    async function narrowGallery(rem) {
+        const app = foundry.applications.instances.get("visage-gallery");
+        const px = rem * Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+        app.setPosition({ width: px });
+        await settle();
+        return document.querySelector("#visage-gallery");
+    }
+
+    /** Whether the library shows its icon rail (the Categories button only shows on the rail). */
+    const showsRail = (gallery) => {
+        const rail = gallery.querySelector(".visage-rail-categories");
+        return Boolean(rail) && isShown(rail);
+    };
 
     /** Where the Selector HUD opens in this suite (viewport pixels). */
     const SELECTOR_POSITION = { top: 80, left: 80 };
@@ -604,6 +642,29 @@
             },
         },
         {
+            name: "Editor: audience, a region",
+            async run(token) {
+                const editor = await openEditor(token, OVERLAY_ID);
+                await click(editor, '[data-action="setEditorView"][data-view="audience"]', "the Audience view");
+                const regionField = editor.querySelector(".visage-audience-region");
+                kit.check(Boolean(regionField) && isShown(regionField), "Expected the region name field to show for a Visage seen inside its region.");
+                kit.check(editor.querySelectorAll(".visage-audience-change-list li.is-left-out").length > 0, "Expected the list of changes to show the light as left out.");
+                await checkWindow("editor-audience", "#visage-editor");
+            },
+        },
+        {
+            name: "Editor: Audience can't be chosen for an identity",
+            async run(token) {
+                const editor = await openEditor(token);
+                const button = editor.querySelector('[data-action="setEditorView"][data-view="audience"]');
+                kit.check(button?.getAttribute("aria-disabled") === "true", "Expected the Audience view's button to be greyed out for an identity.");
+                button.click();
+                await settle();
+                kit.check(!editor.querySelector(".visage-editor-container").classList.contains("mode-audience"), "Expected the Editor to stay in the Design view when Audience is clicked for an identity.");
+                await checkWindow("editor-identity", "#visage-editor");
+            },
+        },
+        {
             name: "Editor: effect timeline",
             async run(token) {
                 const editor = await openEditor(token);
@@ -653,6 +714,25 @@
             },
         },
         {
+            name: "Library: narrow, with the icon rail",
+            async run() {
+                await openGallery({});
+                const gallery = await narrowGallery(LIBRARY_MIN_REM);
+                kit.check(showsRail(gallery), "Expected the library's sidebar to give way to the icon rail at its minimum width.");
+                await checkWindow("library-narrow", "#visage-gallery");
+            },
+        },
+        {
+            name: "Library: narrow, with the token manager",
+            async run() {
+                const opened = await openGallery({});
+                await click(opened, '[data-action="toggleTokenPanel"]', "the token manager");
+                const gallery = await narrowGallery(LIBRARY_MIN_WITH_TOKENS_REM);
+                kit.check(showsRail(gallery), "Expected the icon rail beside the open token manager at the library's minimum width.");
+                await checkWindow("library-tokens-narrow", "#visage-gallery");
+            },
+        },
+        {
             name: "Library: recycle bin",
             async run() {
                 const gallery = await openGallery({});
@@ -666,6 +746,24 @@
                 await kit.applyVisage(token, LOCAL_ID);
                 const selector = await openSelector(token);
                 await checkWindow("selector", `#${selector.id}`);
+            },
+        },
+        {
+            name: "Selector HUD: on this token",
+            async run(token) {
+                await kit.applyVisage(token, LOCAL_ID);
+                const selector = await openSelector(token);
+                await click(selector, '.visage-hud-tab[data-tab="stack"]', "the On this token tab");
+                await checkWindow("selector-stack", `#${selector.id}`);
+            },
+        },
+        {
+            name: "Selector HUD: Show to",
+            async run(token) {
+                const selector = await openSelector(token);
+                await click(selector, '[data-action="openShowTo"]', "Show to");
+                await waitForElement(".visage.visage-show-to", "Show to");
+                await checkWindow("selector-show-to", ".visage.visage-show-to");
             },
         },
         {

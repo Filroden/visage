@@ -1,230 +1,178 @@
-<div class="visage-card {{#if this.isDefault}}is-default{{/if}} mode-{{this.mode}}" data-id="{{this.id}}">
-    
-    {{!-- BODY --}}
-    <div class="card-body">
-        
-        {{!-- LEFT: METADATA --}}
-        <div class="card-zone-left">
-            <div class="metadata-slot {{#unless this.meta.slots.lock.active}}inactive{{/unless}}" data-tooltip="{{localize 'VISAGE.RotationLock.Label'}}">
-                <i class="visage-icon lock visage-icon-nav"></i>
-                <span class="visage-slot-value">{{this.meta.slots.lock.val}}</span>
-            </div>
-            <div class="metadata-slot {{#unless this.meta.slots.scale.active}}inactive{{/unless}}" data-tooltip="{{localize 'VISAGE.Directory.Tooltip.Scale'}}">
-                <i class="visage-icon scale visage-icon-nav"></i>
-                <span class="visage-slot-value">{{this.meta.slots.scale.val}}</span>
-            </div>
-            <div class="metadata-slot {{#unless this.meta.slots.dim.active}}inactive{{/unless}}" data-tooltip="{{localize 'VISAGE.Directory.Tooltip.DimensionsXYZ'}}">
-                <i class="visage-icon dimensions visage-icon-nav"></i>
-                <span class="visage-slot-value">{{this.meta.slots.dim.val}}</span>
-            </div>
-            <div class="metadata-slot {{#unless this.meta.slots.anchor.active}}inactive{{/unless}}" data-tooltip="{{localize 'VISAGE.Config.List.Anchor'}}">
-                <i class="visage-icon anchor visage-icon-nav"></i>
-                <span class="visage-slot-value">{{this.meta.slots.anchor.val}}</span>
-            </div>
-            <div class="metadata-slot" style="justify-content: start;" data-tooltip="{{localize 'VISAGE.Mirror.Label.Horizontal'}} / {{localize 'VISAGE.Mirror.Label.Vertical'}}">
-                <span class="{{#unless this.meta.slots.flipH.active}}sub-inactive{{/unless}}">
-                    <i class="visage-icon flip visage-icon-nav {{this.meta.slots.flipH.cls}}"></i>
-                </span>
-                <span class="visage-separator">/</span>
-                <span class="{{#unless this.meta.slots.flipV.active}}sub-inactive{{/unless}}">
-                    <i class="visage-icon flip visage-icon-nav {{this.meta.slots.flipV.cls}}"></i>
-                </span>
-            </div>
-            <div class="metadata-slot {{#unless this.meta.slots.wildcard.active}}inactive{{/unless}}" data-tooltip="{{localize 'VISAGE.Directory.Tooltip.Wildcard'}}">
-                <i class="visage-icon wildcard visage-icon-nav"></i>
-                <span class="visage-slot-value">{{this.meta.slots.wildcard.val}}</span>
-            </div>
-            <div class="metadata-slot disposition-slot">
-                <div class="visage-disposition-chip {{this.meta.slots.disposition.class}}">
-                    {{this.meta.slots.disposition.val}}
-                </div>
-            </div>
-        </div>
+{{#if (visageEq size "tile")}}
+<div class="visage-vcard visage-tile is-tile {{this.themeClass}} {{#if this.isActive}}active{{/if}}"
+     data-action="selectVisage"
+     data-form-key="{{this.key}}"
+     data-search="{{this.searchText}}"
+     tabindex="0"
+     role="button"
+     aria-label="{{this.label}}"
+     aria-pressed="{{#if this.isActive}}true{{else}}false{{/if}}">
+{{else}}
+<div class="visage-vcard visage-card is-card mode-{{this.mode}} {{#if this.isDefault}}is-default{{/if}}" data-id="{{this.id}}">
+{{/if}}
 
-        {{!-- CENTER: VISUAL PREVIEW --}}
-        <div class="card-zone-center">
-
-            {{!-- Indicators Row --}}
-            <div class="visage-card-indicators-row">
-
-                {{!-- Missing Dependencies Warning --}}
-                {{#if this.meta.hasMissingDependencies}}
-                    <div class="visage-card-effect-indicator warning visage-error-text" data-tooltip="{{this.meta.missingDependencyTooltip}}">
-                        <i class="visage-icon warning"></i>
-                    </div>
-                {{/if}}
-
-                {{!-- Effects --}}
-                {{#if this.meta.showEffectsBadge}}
-                    <div class="visage-card-effect-indicator behavior" data-tooltip="{{{this.meta.effectsTooltip}}}">
-                        <i class="visage-icon wand-stars"></i>
-                    </div>
-                {{/if}}
-
-                {{!-- Automation Toggle --}}
-                {{#if this.automation.conditions.length}}
-                    <div class="visage-card-effect-indicator automation {{#unless this.automation.enabled}}muted{{/unless}}" 
-                         data-action="toggleAutomation" 
-                         data-tooltip="{{this.meta.automationSummary}} {{localize 'VISAGE.Automation.Text.ClickToToggle'}}">
-                        <i class="visage-icon power"></i>
-                    </div>
-                {{/if}}
-
-                {{!-- Portrait --}}
-                {{#if this.meta.hasPortrait}}
-                    <div class="visage-card-effect-indicator portrait" data-tooltip="{{{this.meta.portraitTooltip}}}">
-                        <i class="visage-icon portrait"></i>
-                    </div>
-                {{/if}}
-            </div>           
-
-            {{!-- Main Image --}}
-            <div class="visual-target">
-                {{> "modules/visage/templates/parts/visage-preview.hbs" 
-                    resolvedPath=this.changes.img 
-                    name=this.label
-                    hasCheckerboard=true 
-                    alpha=this.alpha
-                    isVideo=this.isVideo                                    
-                    hasRing=this.meta.hasRing 
-                    hasInvisibility=this.meta.hasInvisibility
-                    hasPulse=this.meta.hasPulse
-                    hasGradient=this.meta.hasGradient
-                    hasWave=this.meta.hasWave
-                    ringColor=this.meta.ringColor
-                    ringBkg=this.meta.ringBkg
-                    forceFlipX=this.meta.forceFlipX
-                    forceFlipY=this.meta.forceFlipY
-                }}
-            </div>
-            {{#if this.meta.tokenName}}
-                 <div class="token-name-label">{{this.meta.tokenName}}</div>
+    {{!-- Art: the stacked edge marks a wildcard image, the plate a token name, the power glyph automation (click to switch it on or off) --}}
+    <div class="visage-vcard-art"
+         data-tooltip-html="{{this.card.tooltip}}"
+         data-tooltip-class="visage-tooltip"
+         data-tooltip-direction="UP">
+        <div class="visage-vcard-stage {{#if this.card.wildcard}}is-wildcard{{/if}}">
+            {{> "modules/visage/templates/parts/visage-preview.hbs"
+                wrapperClass="visage-vcard-preview"
+                hasCheckerboard=true
+                alpha=this.alpha
+                resolvedPath=this.resolvedPath
+                name=this.label
+                isVideo=this.isVideo
+                hasRing=this.meta.hasRing
+                hasInvisibility=this.meta.hasInvisibility
+                hasPulse=this.meta.hasPulse
+                hasGradient=this.meta.hasGradient
+                hasWave=this.meta.hasWave
+                ringColor=this.meta.ringColor
+                ringBkg=this.meta.ringBkg
+                forceFlipX=this.forceFlipX
+                forceFlipY=this.forceFlipY
+            }}
+            {{#if this.card.plate}}
+            <span class="visage-vcard-plate">{{this.card.plate}}</span>
+            {{/if}}
+            {{#if this.automation.conditions.length}}
+            <span class="visage-vcard-glyph automation {{#if this.automation.enabled}}on{{/if}}"
+                  data-action="toggleAutomation"
+                  role="button"
+                  data-tooltip="{{this.meta.automationSummary}} {{localize 'VISAGE.Automation.Text.ClickToToggle'}}">
+                <i class="visage-icon power"></i>
+            </span>
             {{/if}}
         </div>
+    </div>
 
-        {{!-- RIGHT: ACTIONS --}}
-        <div class="card-zone-right">
-            {{#if @root.isBin}}
-                <button class="icon-btn" data-action="restore" data-tooltip="{{localize 'VISAGE.Directory.Tooltip.Restore'}}"><i class="visage-icon restore"></i></button>
-                <button class="icon-btn danger" data-action="destroy" data-tooltip="{{localize 'VISAGE.Directory.Tooltip.Destroy'}}">
-                    <i class="visage-icon close"></i>
-                </button>
+    {{!-- Glyphs: a missing module, a region audience and more changes (automation sits on the art, bottom end corner) --}}
+    <div class="visage-vcard-glyphs">
+        {{#if this.meta.hasMissingDependencies}}
+        <span class="visage-vcard-glyph warning" data-tooltip="{{this.meta.missingDependencyTooltip}}">
+            <i class="visage-icon warning"></i>
+        </span>
+        {{/if}}
+        {{#if this.card.region}}
+        <span class="visage-vcard-glyph region" data-tooltip="{{localize 'VISAGE.ShowTo.Region'}}">
+            <i class="visage-icon region"></i>
+        </span>
+        {{/if}}
+        {{#if this.card.more}}
+        <span class="visage-vcard-glyph more" aria-label="{{localize 'VISAGE.Card.MoreChanges'}}">
+            <i class="visage-icon more-changes"></i>
+        </span>
+        {{/if}}
+    </div>
+
+    {{!-- Corner mark: applied, or the Default Visage --}}
+    {{#if this.isActive}}
+    <span class="visage-vcard-mark applied" data-tooltip="{{localize 'VISAGE.Selector.Active'}}">
+        <i class="visage-icon check-circle"></i>
+    </span>
+    {{else if this.isDefault}}
+    <span class="visage-vcard-mark default" data-tooltip="{{localize 'VISAGE.Selector.Default'}}">
+        <i class="visage-icon stars"></i>
+    </span>
+    {{/if}}
+
+    {{#if (visageEq size "tile")}}
+    <span class="visage-vcard-name" data-tooltip="{{this.label}}">{{this.label}}</span>
+    {{else}}
+    <h4 class="visage-vcard-name card-title" data-tooltip="{{this.label}}">{{this.label}}</h4>
+
+    <div class="visage-vcard-actions">
+        {{!-- Who can see it (GM only) --}}
+        {{#if @root.isGM}}{{#unless @root.isBin}}
+            {{#unless @root.isLocal}}
+                {{#if this.isPublic}}
+                    <i class="visage-icon public visage-vcard-access" data-tooltip="{{localize 'VISAGE.GlobalEditor.Public'}}"></i>
+                {{else}}
+                    <i class="visage-icon private visage-vcard-access" data-tooltip="{{localize 'VISAGE.GlobalEditor.Private'}}"></i>
+                {{/if}}
             {{else}}
-                
-                {{!-- 1. MAIN APPLY (Play Icon) --}}
-                <button class="icon-btn" data-action="apply" 
-                        data-mode="{{this.mode}}"
-                        data-tooltip="{{#if (visageEq this.mode 'identity')}}{{localize 'VISAGE.Actions.ApplyIdentity'}}{{else}}{{localize 'VISAGE.Actions.ApplyOverlay'}}{{/if}}">
-                    <i class="visage-icon play"></i>
+                {{#if (visageEq this.playerVisibility "hidden")}}
+                    <i class="visage-icon visage-hidden visage-vcard-access" data-tooltip="{{localize 'VISAGE.GlobalEditor.PlayerHidden'}}"></i>
+                {{else if (visageEq this.playerVisibility "locked")}}
+                    <i class="visage-icon lock visage-vcard-access" data-tooltip="{{localize 'VISAGE.GlobalEditor.PlayerLocked'}}"></i>
+                {{else}}
+                    <i class="visage-icon visible visage-vcard-access" data-tooltip="{{localize 'VISAGE.GlobalEditor.PlayerVisible'}}"></i>
+                {{/if}}
+            {{/unless}}
+        {{/unless}}{{/if}}
+
+        <span class="visage-vcard-spacer"></span>
+
+        {{#if @root.isBin}}
+            <button type="button" class="icon-btn" data-action="restore" data-tooltip="{{localize 'VISAGE.Directory.Tooltip.Restore'}}">
+                <i class="visage-icon restore"></i>
+            </button>
+            <button type="button" class="icon-btn danger" data-action="destroy" data-tooltip="{{localize 'VISAGE.Directory.Tooltip.Destroy'}}">
+                <i class="visage-icon close"></i>
+            </button>
+        {{else}}
+            <button type="button" class="icon-btn apply" data-action="apply"
+                    data-mode="{{this.mode}}"
+                    data-tooltip="{{#if (visageEq this.mode 'identity')}}{{localize 'VISAGE.Actions.ApplyIdentity'}}{{else}}{{localize 'VISAGE.Actions.ApplyOverlay'}}{{/if}}">
+                <i class="visage-icon play"></i>
+            </button>
+
+            {{#unless this.isDefault}}
+                <button type="button" class="icon-btn" data-action="edit" data-tooltip="{{localize 'VISAGE.Directory.Tooltip.Edit'}}" {{#if this.isLocked}}hidden{{/if}}>
+                    <i class="visage-icon edit"></i>
                 </button>
-                
-                {{#unless this.isDefault}}
-                    {{!-- 2. EDIT --}}
-                    <button class="icon-btn" data-action="edit" data-tooltip="{{localize 'VISAGE.Directory.Tooltip.Edit'}}" {{#if isLocked}}hidden{{/if}}>
-                        <i class="visage-icon edit"></i>
+
+                <div class="visage-popover-menu-container">
+                    <button type="button" class="icon-btn" data-action="toggleMenu" data-tooltip="{{localize 'VISAGE.Directory.Tooltip.MoreActions'}}">
+                        <i class="visage-icon kebab"></i>
                     </button>
-                    
-                    {{!-- 3. MODE TOGGLE (New) --}}
-                    <button class="icon-btn" data-action="toggleMode" 
-                            data-mode="{{this.mode}}"
-                            data-tooltip="{{#if (visageEq this.mode 'identity')}}{{localize 'VISAGE.Directory.Tooltip.ModeIdentity'}}{{else}}{{localize 'VISAGE.Directory.Tooltip.ModeOverlay'}}{{/if}}"
-                            {{#if isLocked}}hidden{{/if}}>
-                        {{#if (visageEq this.mode 'identity')}}
-                            <i class="visage-icon domino"></i> {{!-- Identity Icon --}}
+
+                    <div class="visage-popover-menu">
+                        {{#if (visageEq this.mode "identity")}}
+                            <button type="button" data-action="applyAlternate" data-mode="overlay">
+                                <i class="visage-icon add"></i> {{localize "VISAGE.Actions.ApplyAsOverlay"}}
+                            </button>
                         {{else}}
-                            <i class="visage-icon domino"></i> {{!-- Overlay Icon --}}
+                            <button type="button" data-action="applyAlternate" data-mode="identity">
+                                <i class="visage-icon domino"></i> {{localize "VISAGE.Actions.ApplyAsIdentity"}}
+                            </button>
                         {{/if}}
-                    </button>
+                        {{#unless this.isLocked}}
+                            <button type="button" data-action="toggleMode" data-mode="{{this.mode}}">
+                                <i class="visage-icon sync"></i>
+                                {{#if (visageEq this.mode "identity")}}{{localize "VISAGE.Card.MakeOverlay"}}{{else}}{{localize "VISAGE.Card.MakeIdentity"}}{{/if}}
+                            </button>
+                        {{/unless}}
+                        <hr>
 
-                    {{!-- 4. KEBAB MENU --}}
-                    <div class="visage-popover-menu-container">
-                        <button class="icon-btn" data-action="toggleMenu" data-tooltip="{{localize 'VISAGE.Directory.Tooltip.MoreActions'}}">
-                            <i class="visage-icon kebab"></i>
-                        </button>
+                        <button type="button" data-action="duplicate"><i class="visage-icon copy"></i> {{localize "VISAGE.Actions.Duplicate"}}</button>
+                        <button type="button" data-action="copyMacro"><i class="visage-icon macro"></i> {{localize "VISAGE.Actions.CopyMacro"}}</button>
+                        <button type="button" data-action="exportIndividual"><i class="visage-icon save"></i> {{localize "VISAGE.Actions.Export"}}</button>
 
-                        <div class="visage-popover-menu">
-                            {{!-- Alternate Apply --}}
-                            {{#if (visageEq this.mode "identity")}}
-                                <button data-action="applyAlternate" data-mode="overlay">
-                                    <i class="visage-icon add"></i> {{localize "VISAGE.Actions.ApplyAsOverlay"}}
-                                </button>
-                            {{else}}
-                                <button data-action="applyAlternate" data-mode="identity">
-                                    <i class="visage-icon domino"></i> {{localize "VISAGE.Actions.ApplyAsIdentity"}}
-                                </button>
+                        {{#if @root.isLocal}}
+                            {{#if @root.isGM}}
+                                <button type="button" data-action="promote" data-visage-id="{{this.id}}"><i class="visage-icon domino"></i> {{localize "VISAGE.Actions.Promote"}}</button>
                             {{/if}}
                             <hr>
-
-                            <button data-action="duplicate"><i class="visage-icon copy"></i> {{localize "VISAGE.Actions.Duplicate"}}</button>
-                            <button data-action="copyMacro"><i class="visage-icon macro"></i> {{localize "VISAGE.Actions.CopyMacro"}}</button>
-                            <button data-action="exportIndividual"><i class="visage-icon save"></i> {{localize "VISAGE.Actions.Export"}}</button>
-                            
-                            {{!-- Local-Specific Actions --}}
-                            {{#if @root.isLocal}}
-                                {{#if @root.isGM}}
-                                    <button data-action="promote" data-visage-id="{{this.id}}"><i class="visage-icon domino"></i> {{localize "VISAGE.Actions.Promote"}}</button>
-                                {{/if}}
-                                <hr>
-                                <button data-action="swapDefault" data-visage-id="{{this.id}}">
-                                    <i class="visage-icon sync"></i> {{localize "VISAGE.Actions.MakeDefault"}}
-                                </button>
-                            {{/if}}
-                            
-                            {{!-- Global-Specific Actions --}}
-                            {{#unless @root.isLocal}}
-                                <button data-action="copyToLocal"><i class="visage-icon domino"></i> {{localize "VISAGE.Gallery.Action.CopyToLocal"}}</button>
-                            {{/unless}}
-                            
-                            <hr {{#unless @root.isGM}}{{#if (visageEq this.playerVisibility "locked")}}hidden{{/if}}{{/unless}}>
-                            <button data-action="delete" {{#unless @root.isGM}}{{#if (visageEq this.playerVisibility "locked")}}hidden{{/if}}{{/unless}}>
-                                <i class="visage-icon delete"></i> {{localize "VISAGE.Actions.Delete"}}
+                            <button type="button" data-action="swapDefault" data-visage-id="{{this.id}}">
+                                <i class="visage-icon sync"></i> {{localize "VISAGE.Actions.MakeDefault"}}
                             </button>
-                        </div>
+                        {{/if}}
+
+                        {{#unless @root.isLocal}}
+                            <button type="button" data-action="copyToLocal"><i class="visage-icon domino"></i> {{localize "VISAGE.Gallery.Action.CopyToLocal"}}</button>
+                        {{/unless}}
+
+                        <hr {{#unless @root.isGM}}{{#if (visageEq this.playerVisibility "locked")}}hidden{{/if}}{{/unless}}>
+                        <button type="button" data-action="delete" {{#unless @root.isGM}}{{#if (visageEq this.playerVisibility "locked")}}hidden{{/if}}{{/unless}}>
+                            <i class="visage-icon delete"></i> {{localize "VISAGE.Actions.Delete"}}
+                        </button>
                     </div>
-                {{/unless}}
-            {{/if}}
-        </div>
-
+                </div>
+            {{/unless}}
+        {{/if}}
     </div>
-
-    {{!-- FOOTER --}}
-    <div class="card-footer">
-        {{!-- Row 1: Title & Icons --}}
-        <div class="footer-row title-row">
-            <h4 class="card-title">{{this.label}}</h4>
-
-            {{!-- Visibility Indicators --}}
-            {{#if @root.isGM}}
-                {{#unless @root.isLocal}}
-                    {{!-- Global: Public / Private --}}
-                    {{#if this.isPublic}}
-                        <i class="visage-icon public" data-tooltip="{{localize 'VISAGE.GlobalEditor.Public'}}"></i>
-                    {{else}}
-                        <i class="visage-icon private" data-tooltip="{{localize 'VISAGE.GlobalEditor.Private'}}"></i>
-                    {{/if}}
-                {{else}}
-                    {{!-- Local: Visible / Locked / Hidden --}}
-                    {{#if (visageEq this.playerVisibility "hidden")}}
-                        <i class="visage-icon visage-hidden" data-tooltip="{{localize 'VISAGE.GlobalEditor.PlayerHidden'}}"></i>
-                    {{else if (visageEq this.playerVisibility "locked")}}
-                        <i class="visage-icon lock" data-tooltip="{{localize 'VISAGE.GlobalEditor.PlayerLocked'}}"></i>
-                    {{else}}
-                        <i class="visage-icon visible" data-tooltip="{{localize 'VISAGE.GlobalEditor.PlayerVisible'}}"></i>
-                    {{/if}}
-                {{/unless}}
-            {{/if}}
-        </div>
-
-        {{!-- Row 2: Tags --}}
-        <div class="footer-row tags-row">
-            <div class="card-tags">
-                {{#each this.meta.itemTags}}
-                <span class="tag {{#if this.active}}active{{/if}}" data-action="toggleTag" data-tag="{{this.label}}">{{this.label}}</span>
-                {{/each}}
-                {{#unless this.meta.itemTags}}
-                <span class="no-tags">{{localize "VISAGE.Directory.NoTags"}}</span>
-                {{/unless}}
-            </div>
-        </div>
-    </div>
+    {{/if}}
 </div>

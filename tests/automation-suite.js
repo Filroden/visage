@@ -20,7 +20,8 @@
  *   the largest of several, a change of number resizing the running effect in place (with
  *   Sequencer active), a radius that appears or disappears starting or stopping the effect, the
  *   typed fallback, and a manual apply;
- * - events: combat, targeting, facing, elevation, global light, darkness, regions, time of day
+ * - events: combat, targeting, facing, elevation, global light, darkness, regions (including a
+ *   region moved onto, created over or deleted from a token that doesn't move), time of day
  *   (including Visage's own calendar settings), weather and visibility (including a token hidden
  *   while the canvas is being drawn);
  * - combining conditions with AND and OR, disabled conditions, priority between Visages that trigger
@@ -589,15 +590,23 @@
 
     // ----- Regions -----
 
-    async function createRegion(scene) {
+    const rectangle = (rect) => ({ type: "rectangle", ...rect, rotation: 0, hole: false });
+
+    async function createRegion(scene, rect = REGION_RECT) {
         const [region] = await scene.createEmbeddedDocuments("Region", [
             {
                 name: FIXTURE_REGION_NAME,
-                shapes: [{ type: "rectangle", ...REGION_RECT, rotation: 0, hole: false }],
+                shapes: [rectangle(rect)],
             },
         ]);
         onCleanUp(() => scene.regions.has(region.id) && region.delete());
         return region;
+    }
+
+    /** A rectangle a grid square wider than the token on every side, so it covers the whole token. */
+    function around(token, scene) {
+        const size = scene.grid.size;
+        return { x: token.document.x - size, y: token.document.y - size, width: (token.document.width + 2) * size, height: (token.document.height + 2) * size };
     }
 
     // ======================================================================
@@ -964,6 +973,29 @@
                 await moveTo(token, outside);
                 await expectRemoved(token, byIdVisage, "after leaving the region");
                 await expectRemoved(token, byNameVisage, "after leaving the region");
+            },
+        },
+        {
+            name: "Region: a region moved onto, created over or deleted from a token that doesn't move applies and removes the Visage",
+            async run(token, { scene }) {
+                const id = automationId(62);
+                const region = await createRegion(scene);
+                const start = kit.positionOf(token.document);
+                await automate(token, automatedVisage(id, { conditions: [eventCondition("region", { regionId: FIXTURE_REGION_NAME })] }));
+                await expectNotApplied(token, id, "while the region is elsewhere");
+
+                await region.update({ shapes: [rectangle(around(token, scene))] });
+                await expectApplied(token, id, "after the region was moved onto the token");
+                await region.update({ shapes: [rectangle(REGION_RECT)] });
+                await expectRemoved(token, id, "after the region was moved off the token");
+
+                await region.delete();
+                const covering = await createRegion(scene, around(token, scene));
+                await expectApplied(token, id, "after a region was created over the token");
+                await covering.delete();
+                await expectRemoved(token, id, "after the region over the token was deleted");
+
+                kit.check(kit.describe(kit.positionOf(token.document)) === kit.describe(start), `The token should not have moved; it is at ${kit.describe(kit.positionOf(token.document))}.`);
             },
         },
         {
@@ -1422,6 +1454,26 @@
                 await kit.api().Data.save(automatedVisage(id, { conditions, changes: { alpha: EDITED_ALPHA } }), worldActorOf(token));
                 await expectAlpha(token, EDITED_ALPHA);
                 kit.check(isApplied(token, id), "Expected the edited Visage to still be applied.");
+            },
+        },
+        {
+            name: "Editing an applied automated overlay keeps the audience it was given",
+            async run(token) {
+                const id = automationId(63);
+                const conditions = [statusCondition()];
+                await automate(token, automatedVisage(id, { conditions }));
+                await setStatus(token.actor, true);
+                await expectApplied(token, id, "when the status is added");
+                // "Except" layers are part of the token's own appearance, so the edit can be seen on it
+                const exceptBearer = { kind: "except", tokens: [token.id] };
+                kit.check((await kit.api().setAudience(token.id, id, exceptBearer)) === true, "Expected the overlay to take an audience.");
+                await kit.api().Data.save(automatedVisage(id, { conditions, changes: { alpha: EDITED_ALPHA } }), worldActorOf(token));
+                await expectAlpha(token, EDITED_ALPHA);
+                await kit.expectEventually(
+                    "the refreshed overlay to keep its audience",
+                    () => kit.describe(kit.api().getAudience(token.id, id)) === kit.describe(exceptBearer),
+                    () => kit.api().getAudience(token.id, id),
+                );
             },
         },
         {

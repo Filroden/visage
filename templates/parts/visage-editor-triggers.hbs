@@ -13,7 +13,7 @@
     <header class="visage-automation-header">
         {{!-- The same power toggle as on Gallery cards and Selector HUD tiles: green while
               automation is on, greyed out while it is off --}}
-        <button type="button" class="visage-card-effect-indicator automation visage-automation-toggle {{#unless automation.enabled}}muted{{/unless}}" data-action="toggleAutomation" aria-pressed="{{#if automation.enabled}}true{{else}}false{{/if}}" aria-labelledby="visage-automation-enable-{{appId}}" data-tooltip="{{localize 'VISAGE.Automation.Text.ClickToToggle'}}">
+        <button type="button" class="visage-automation-toggle {{#unless automation.enabled}}muted{{/unless}}" data-action="toggleAutomation" aria-pressed="{{#if automation.enabled}}true{{else}}false{{/if}}" aria-labelledby="visage-automation-enable-{{appId}}" data-tooltip="{{localize 'VISAGE.Automation.Text.ClickToToggle'}}">
             <i class="visage-icon power"></i>
         </button>
         <span class="visage-automation-enable" id="visage-automation-enable-{{appId}}">{{localize "VISAGE.Automation.Editor.Enable"}}</span>

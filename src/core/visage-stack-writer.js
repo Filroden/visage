@@ -10,6 +10,7 @@ import { VisageStackOps } from "./visage-stack-ops.js";
 import { VisageVisibility } from "./visage-visibility.js";
 import { VisageUtilities } from "../utils/visage-utilities.js";
 import { VisageStack } from "./visage-stack.js";
+import { VisageAudience } from "./visage-audience.js";
 
 const MESSAGES = {
     request: "stack.request",
@@ -23,6 +24,12 @@ const MESSAGES = {
  */
 const REPLY_TIMEOUT_MS = 5000;
 
+/**
+ * What a waiting request resolves to when this client has become the writer while it waited (it
+ * is now the active GM, or no GM is left), so the change is written here without a warning.
+ */
+const WRITE_HERE = Symbol("write here");
+
 /** Why the writer refused a request. Shown in the writer's console only. */
 const REFUSALS = {
     unknownUser: "the sender isn't a connected user",
@@ -34,6 +41,9 @@ const REFUSALS = {
     hidden: "the Visage is hidden from the sender",
     hiddenIdentity: "the token's identity is hidden from the sender",
     clearsHidden: "clearing the stack would remove Visages hidden from the sender",
+    identityAudience: "an identity is seen by everyone, so it can't have an audience",
+    nothingToShow: "the Visage only changes what every token shares, so it can't have an audience",
+    playerAudiences: "players can't set audiences in this world",
 };
 
 /**
@@ -61,7 +71,9 @@ const REFUSALS = {
  *
  * With no GM connected, each client writes its own changes, as a player can only change tokens
  * they own. If the GM doesn't reply in time, the requesting client writes the change itself
- * (each change is safe to repeat, so it doesn't matter if the GM wrote it too).
+ * (each change is safe to repeat, so it doesn't matter if the GM wrote it too). If the GM it asked
+ * leaves, or reloads, while the request waits, the request is sent again at once to whichever GM
+ * is now active, or written here if that is this client (see _onUserConnected).
  *
  * The GM's client checks every request against the user who sent it, as Foundry's server
  * reports them (never an id in the message): the user must own the token, GM-only mode must
@@ -78,8 +90,9 @@ export class VisageStackWriter {
     static _queues = new Map();
 
     /**
-     * This client's requests still waiting for a reply, keyed by request id.
-     * @type {Map<string, (result: StackResult) => void>}
+     * This client's requests still waiting for a reply, keyed by request id: the message sent, the
+     * GM it was last sent to, the timer for its wait, and the function that ends the wait.
+     * @type {Map<string, {message: Object, gmId: string|null, timer: number|null, resolve: (result: StackResult|null|symbol) => void}>}
      * @private
      */
     static _pending = new Map();
@@ -90,31 +103,37 @@ export class VisageStackWriter {
         remove: "_writeRemove",
         setDisabled: "_writeSetDisabled",
         setEffectValues: "_writeSetEffectValues",
+        setAudience: "_writeSetAudience",
         reorder: "_writeReorder",
         revert: "_writeRevert",
     };
 
-    /** Listens for requests and replies on Visage's socket channel. */
+    /**
+     * Listens for requests and replies on Visage's socket channel, and for GMs connecting and
+     * disconnecting while this client's requests wait (see _onUserConnected).
+     */
     static registerMessages() {
         VisageSocket.on(MESSAGES.request, (message, senderId) => this._onRequest(message, senderId), { anyScene: true });
         VisageSocket.on(MESSAGES.reply, (message) => this._onReply(message), { anyScene: true });
+        Hooks.on("userConnected", (user, connected) => this._onUserConnected(user, connected));
     }
 
     /**
      * Makes a change to a token's stack: written here when this client is the writer, otherwise
      * sent to the active GM.
      * @param {TokenDocument} tokenDoc
-     * @param {"apply"|"remove"|"setDisabled"|"setEffectValues"|"reorder"|"revert"} change
+     * @param {"apply"|"remove"|"setDisabled"|"setEffectValues"|"setAudience"|"reorder"|"revert"} change
      * @param {Object} [payload] - apply: `{ layer, switchIdentity, clearStack }`; remove:
      *   `{ layerId }`; setDisabled: `{ layerId, disabled }`; setEffectValues: `{ layerId, values }`
-     *   (a radius for each effect, by effect id); reorder: `{ order }`; revert: none.
+     *   (a radius for each effect, by effect id); setAudience: `{ layerId, audience }` (null for
+     *   everyone); reorder: `{ order }`; revert: none.
      * @returns {Promise<StackResult>}
      */
     static async change(tokenDoc, change, payload = {}) {
         if (!this._isWriter()) {
             const result = await this._send(tokenDoc, change, payload);
-            if (result) return result;
-            console.warn(`Visage | No reply from the GM for a "${change}" change to ${tokenDoc.name}. Writing it here instead.`);
+            if (result && result !== WRITE_HERE) return result;
+            if (!result) console.warn(`Visage | No reply from the GM for a "${change}" change to ${tokenDoc.name}. Writing it here instead.`);
         }
         return this._queue(tokenDoc.uuid, () => this._write(tokenDoc, change, payload, game.user));
     }
@@ -131,34 +150,72 @@ export class VisageStackWriter {
 
     /**
      * Sends a change to the active GM and waits for the reply.
-     * @returns {Promise<StackResult|null>} Null if no reply came in time.
+     * @returns {Promise<StackResult|null|symbol>} Null if no reply came in time; WRITE_HERE if
+     *   this client became the writer while it waited.
      * @private
      */
     static _send(tokenDoc, change, payload) {
-        const requestId = foundry.utils.randomID();
+        const message = { requestId: foundry.utils.randomID(), change, tokenSceneId: tokenDoc.parent?.id, tokenId: tokenDoc.id, payload };
         return new Promise((resolve) => {
-            const timer = setTimeout(() => {
-                this._pending.delete(requestId);
-                resolve(null);
-            }, REPLY_TIMEOUT_MS);
-
-            this._pending.set(requestId, (result) => {
-                clearTimeout(timer);
-                resolve(result);
-            });
-
-            VisageSocket.emit(MESSAGES.request, { requestId, change, tokenSceneId: tokenDoc.parent?.id, tokenId: tokenDoc.id, payload });
+            const entry = {
+                message,
+                gmId: null,
+                timer: null,
+                resolve: (result) => {
+                    clearTimeout(entry.timer);
+                    this._pending.delete(message.requestId);
+                    resolve(result);
+                },
+            };
+            this._pending.set(message.requestId, entry);
+            this._dispatch(entry);
         });
+    }
+
+    /**
+     * Sends a waiting request to the active GM, and starts its wait for the reply again.
+     * @param {{message: Object, gmId: string|null, timer: number|null, resolve: Function}} entry
+     * @private
+     */
+    static _dispatch(entry) {
+        clearTimeout(entry.timer);
+        entry.gmId = game.users.activeGM?.id ?? null;
+        entry.timer = setTimeout(() => entry.resolve(null), REPLY_TIMEOUT_MS);
+        VisageSocket.emit(MESSAGES.request, entry.message);
     }
 
     /** A reply from the GM: hands it to the request waiting for it. Replies to other users are ignored. @private */
     static _onReply({ requestId, toUserId, result }) {
         if (toUserId !== game.user.id) return;
 
-        const resolve = this._pending.get(requestId);
-        if (!resolve) return; // Already timed out and written here
-        this._pending.delete(requestId);
-        resolve(result);
+        // Gone if it already timed out and was written here, or a GM it was sent to before replied first
+        this._pending.get(requestId)?.resolve(result);
+    }
+
+    /**
+     * A GM connected or disconnected. A request still waiting for a GM who is no longer the
+     * active GM (it left, or another GM took over), or for a GM who has just connected again (a
+     * reload, so its new session never saw the request), would otherwise wait out the timeout:
+     * it is sent again at once to the GM who is active now. If that is this client, or no GM is
+     * left, the change is written here.
+     *
+     * A request can so reach two GMs (the one it was first sent to may have written it just
+     * before leaving, or reply just after another took over). Every change is safe to repeat, and
+     * only the first reply is used.
+     * @param {User} user
+     * @param {boolean} connected
+     * @private
+     */
+    static _onUserConnected(user, connected) {
+        if (!user?.isGM || this._pending.size === 0) return;
+        const activeId = game.users.activeGM?.id ?? null;
+
+        for (const entry of [...this._pending.values()]) {
+            const reconnected = connected && user.id === entry.gmId;
+            if (entry.gmId === activeId && !reconnected) continue;
+            if (this._isWriter()) entry.resolve(WRITE_HERE);
+            else this._dispatch(entry);
+        }
     }
 
     // ==========================================
@@ -260,6 +317,9 @@ export class VisageStackWriter {
     static async _writeApply(tokenDoc, current, { layer, switchIdentity = false, clearStack = false }, user) {
         if (typeof layer?.id !== "string") return refused(REFUSALS.badPayload);
 
+        const audienceRefusal = this._audienceRefusal(tokenDoc, current, layer, { switchIdentity, clearStack }, user);
+        if (audienceRefusal) return refused(audienceRefusal);
+
         const refusal = this._applyRefusal(tokenDoc, current, layer.id, { switchIdentity, clearStack }, user);
         if (refusal) return refused(refusal);
 
@@ -298,6 +358,85 @@ export class VisageStackWriter {
         if (!switchIdentity || !current.identity || current.identity === layerId) return null;
         const identity = VisageVisibility.find(tokenDoc.actor, current.identity);
         return !identity || VisageVisibility.isHiddenFrom(identity, user) ? REFUSALS.hiddenIdentity : null;
+    }
+
+    /**
+     * Why a layer being applied can't have the audience it carries, or null. A layer without an
+     * `audience` key keeps the one it replaces (see VisageStackOps.apply); null is everyone.
+     * @param {TokenDocument} tokenDoc
+     * @param {{stack: Object[]}} current - The token's stack as it is.
+     * @param {Object} layer
+     * @param {{switchIdentity: boolean, clearStack: boolean}} options
+     * @param {User} user
+     * @returns {string|null} One of REFUSALS.
+     * @private
+     */
+    static _audienceRefusal(tokenDoc, current, layer, { switchIdentity, clearStack }, user) {
+        if (!Object.hasOwn(layer, "audience")) return null;
+        if (layer.audience !== null && VisageAudience.problem(layer.audience)) return REFUSALS.badPayload;
+        if (!VisageAudience.normalise(layer.audience)) return this._clearsAudience(tokenDoc, current, layer.id, user) ? REFUSALS.playerAudiences : null;
+        return this._newAudienceRefusal(tokenDoc, layer, layer.audience, switchIdentity || clearStack, user);
+    }
+
+    /**
+     * Whether showing a layer to everyone would set aside an audience, for a player the world
+     * setting stops from setting audiences: its Visage's own region rule, or the audience the
+     * layer already has on the token. That is a choice of audience too, as it is through
+     * setAudience, so a hidden aura or an illusion can't be shown to everyone by applying it again
+     * with no audience.
+     * @param {TokenDocument} tokenDoc
+     * @param {{stack: Object[]}} current - The token's stack as it is.
+     * @param {string} visageId - The layer's id (its Visage's).
+     * @param {User} user
+     * @returns {boolean}
+     * @private
+     */
+    static _clearsAudience(tokenDoc, current, visageId, user) {
+        if (user.isGM || game.settings.get(MODULE_ID, "playerAudiences")) return false;
+        const applied = current.stack?.find((l) => l.id === visageId);
+        if (VisageAudience.normalise(applied?.audience)) return true;
+        const found = VisageVisibility.find(tokenDoc.actor, visageId);
+        return Boolean(VisageAudience.normalise(found?.data?.audience));
+    }
+
+    /**
+     * Why a layer can't be given an audience (other than everyone), or null: an identity is seen
+     * by everyone, a Visage with nothing an audience can be shown would show nothing to anyone,
+     * and the world setting can stop players setting audiences (see _playerMaySet).
+     *
+     * A Visage's own region rule is refused like any other audience on an identity or a Visage
+     * with nothing to show, so a hidden aura is never shown to everyone instead.
+     * @param {TokenDocument} tokenDoc
+     * @param {Object} layer - The layer as it is (for its mode and changes).
+     * @param {Object} audience - The audience it would have.
+     * @param {boolean} isIdentity - The layer is, or is becoming, the token's identity.
+     * @param {User} user
+     * @returns {string|null} One of REFUSALS.
+     * @private
+     */
+    static _newAudienceRefusal(tokenDoc, layer, audience, isIdentity, user) {
+        if (!this._playerMaySet(tokenDoc, layer.id, audience, user)) return REFUSALS.playerAudiences;
+        if (isIdentity || layer.mode === "identity") return REFUSALS.identityAudience;
+        if (!VisageAudience.canShow(layer.changes)) return REFUSALS.nothingToShow;
+        return null;
+    }
+
+    /**
+     * Whether a user may give a layer this audience as far as the world setting goes: a GM
+     * always may, and a player when the setting allows it. A Visage's own region rule is part of
+     * the Visage, not a choice, so a player may apply it (or set it back) with the setting off.
+     * @param {TokenDocument} tokenDoc
+     * @param {string} visageId - The layer's id (its Visage's).
+     * @param {Object|null} audience
+     * @param {User} user
+     * @returns {boolean}
+     * @private
+     */
+    static _playerMaySet(tokenDoc, visageId, audience, user) {
+        if (user.isGM || game.settings.get(MODULE_ID, "playerAudiences")) return true;
+        if (!VisageAudience.isRegion({ audience })) return false;
+        const found = VisageVisibility.find(tokenDoc.actor, visageId);
+        return Boolean(found) && VisageAudience.same(found.data?.audience, audience);
     }
 
     /** @private */
@@ -343,6 +482,37 @@ export class VisageStackWriter {
 
         const next = { stack, identity: current.identity };
         await this._writeStack(tokenDoc, next, current);
+        return written(next, current, []);
+    }
+
+    /**
+     * Sets who sees a layer (see VisageStackOps.setAudience). Only an overlay with something an
+     * audience can be shown can have an audience, and only a GM when the world setting stops
+     * players (except the Visage's own region rule, see _playerMaySet). A layer the stack doesn't
+     * have changes nothing, as for setDisabled.
+     *
+     * A layer with an audience leaves the portrait out, so the portrait is worked out again.
+     * @private
+     */
+    static async _writeSetAudience(tokenDoc, current, { layerId, audience }, user) {
+        if (typeof layerId !== "string" || audience === undefined || VisageAudience.problem(audience)) return refused(REFUSALS.badPayload);
+        if (this._isHiddenLayer(tokenDoc, layerId, user)) return refused(REFUSALS.hidden);
+
+        const layer = current.stack.find((l) => l.id === layerId);
+        if (!layer) return unchanged(current);
+        if (!this._playerMaySet(tokenDoc, layerId, audience, user)) return refused(REFUSALS.playerAudiences);
+        if (VisageAudience.normalise(audience)) {
+            const refusal = this._newAudienceRefusal(tokenDoc, layer, audience, layerId === current.identity, user);
+            if (refusal) return refused(refusal);
+        }
+
+        const { stack, changed } = VisageStackOps.setAudience(current.stack, layerId, audience);
+        if (!changed) return unchanged(current);
+
+        const originalState = tokenDoc.getFlag(DATA_NAMESPACE, "originalState");
+        const next = { stack, identity: current.identity };
+        await this._writeStack(tokenDoc, next, current);
+        await this._updatePortrait(tokenDoc, VisageComposer.resolvePortrait(next.stack, originalState, originalState?.portrait ?? tokenDoc.actor?.img));
         return written(next, current, []);
     }
 
