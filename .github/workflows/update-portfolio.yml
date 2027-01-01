@@ -4,13 +4,13 @@ on:
   release:
     types: [published]
   gollum:
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Run on any wiki edit, or on a release that isn't a pre-release
-    if: github.event_name == 'gollum' || github.event.release.prerelease == false
+    # Run on any wiki edit or manual run, or on a release that isn't a pre-release
+    if: github.event_name != 'release' || github.event.release.prerelease == false
     steps:
       - name: Ping Cloudflare Pages
-        run: curl -X POST "${{ secrets.CLOUDFLARE_DEPLOY_HOOK }}"
-        
+        run: curl --fail -X POST "${{ secrets.CLOUDFLARE_DEPLOY_HOOK }}"
